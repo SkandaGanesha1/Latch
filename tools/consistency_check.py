@@ -4622,6 +4622,426 @@ def verify_rt_health_is_reported():
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _c_call_arguments(code, open_paren):
+    """The arguments of the call whose '(' is at `open_paren`.
+
+    Returns a list of the argument texts, or None if the parentheses do
+    not balance (which means the caller matched something that is not a
+    call at all -- a declaration, or a mismatched bracket).
+
+    The code passed in must already have its string literals masked
+    (`_c_code_only`), so a comma inside a literal cannot split an
+    argument.
+    """
+    depth = 0
+    args = []
+    cur = []
+    i = open_paren
+    n = len(code)
+    while i < n:
+        ch = code[i]
+        if ch == "(":
+            depth += 1
+            if depth == 1:
+                i += 1
+                continue
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                args.append("".join(cur).strip())
+                return args
+        elif ch == "," and depth == 1:
+            args.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    return None
+
+
+def verify_infer_uses_absolute_angle():
+    """The inference program tracks an ABSOLUTE angle, not an accumulated delta.
+
+    NEW-7.  The experimental in-guest inference program keeps a running
+    angle that it puts into the PROMPT, so the model can plan from the
+    plant's current state.  It used to update that number with
+
+        theta += d.action.u_mrad;
+
+    and `u_mrad` is the PROPOSED POSITION, not a step.  Three parts of
+    this tree say so, and the gate checks all three:
+
+      * `qnx/latch_protocol.h` calls the field "Proposed position in
+        manifest units" and "Proposed joint angle in milliradians";
+      * the SUPERVISOR computes the step as the DIFFERENCE, in 64 bits:
+        `v_step = (int64_t)u_mrad - (int64_t)theta_cur`;
+      * the applied angle is the plant's NEW ANGLE, not the step, so the
+        third number on the wire is an absolute angle.
+
+    So the guest was adding a POSITION to a POSITION.  After k proposals
+    p_1..p_k from a start angle s, the guest believed the arm was at
+    s + p_1 + ... + p_k while the arm was at p_k -- an error that grew by
+    p_k at every step and never came back, and the PROMPT (the only
+    thing the model ever saw about the plant) carried it back to the
+    model.
+
+    THE DECISION IS SHIPPED, NOT INLINED
+    -------------------------------------
+    The rule now lives in the shipped `guest/latch_infer_angle.h`, and
+    `guest/latch_infer.cpp` CALLS it.  The header carries the NaN case
+    too: `LATCH_NAN_MRAD` is INT32_MIN, the supervisor flags it and the
+    PLANT DOES NOT MOVE, so the tracked angle stays where it was rather
+    than becoming "not a number".
+
+    The gate checks the STRUCTURE (the program calls the shipped
+    decision, and the proposal can reach the tracked angle ONLY through
+    it) and the BEHAVIOUR (the shipped host test runs, and it is proved
+    non-vacuous against the defective accumulator).
+    """
+    guest_dir = os.path.join(REPO_ROOT, "guest")
+    qnx_dir = os.path.join(REPO_ROOT, "qnx")
+    angle_h_path = os.path.join(guest_dir, "latch_infer_angle.h")
+    infer_path = os.path.join(guest_dir, "latch_infer.cpp")
+    guest_mk_path = os.path.join(guest_dir, "Makefile")
+    test_path = os.path.join(qnx_dir, "latch_infer_angle_test.c")
+    makefile_path = os.path.join(qnx_dir, "Makefile")
+    proto_path = os.path.join(qnx_dir, "latch_protocol.h")
+    latchd_path = os.path.join(qnx_dir, "latchd.c")
+
+    for p in (angle_h_path, infer_path, guest_mk_path, test_path,
+              makefile_path, proto_path, latchd_path):
+        if not os.path.isfile(p):
+            fail("Required artifact missing: %s" % p)
+
+    with io.open(angle_h_path, encoding="utf-8", errors="replace") as f:
+        angle_h = f.read()
+    with io.open(infer_path, encoding="utf-8", errors="replace") as f:
+        infer_raw = f.read()
+    with io.open(guest_mk_path, encoding="utf-8", errors="replace") as f:
+        guest_mk = f.read()
+    with io.open(test_path, encoding="utf-8", errors="replace") as f:
+        test_src = f.read()
+    with io.open(makefile_path, encoding="utf-8", errors="replace") as f:
+        makefile_text = f.read()
+    with io.open(proto_path, encoding="utf-8", errors="replace") as f:
+        proto_raw = f.read()
+    with io.open(latchd_path, encoding="utf-8", errors="replace") as f:
+        latchd_raw = f.read()
+
+    angle_code = _c_code_only(angle_h)
+    infer_code = _c_code_only(infer_raw)
+    test_code = _c_code_only(test_src)
+    latchd_code = _c_code_only(latchd_raw)
+
+    # --- 1. THE DECISION IS SHIPPED --------------------------------------
+    body = _c_inline_func_body(angle_code, "latch_infer_next_angle")
+    if not body:
+        fail("guest/latch_infer_angle.h does not define "
+             "latch_infer_next_angle(): the tracked-angle decision has to "
+             "be decided in the SHIPPED header, or the inference program "
+             "and the host test can disagree about it.")
+    if not re.search(r"\breturn\s+proposed\s*;", body):
+        fail("guest/latch_infer_angle.h: latch_infer_next_angle() must "
+             "RETURN THE PROPOSAL. `u_mrad` is the proposed POSITION, so "
+             "it REPLACES the tracked angle -- it is not added to it. A "
+             "decision that returns anything else is the defect this gate "
+             "is about.")
+    # The NaN branch has to be a POSITIVE test on the sentinel, and the
+    # `current` return has to be INSIDE it.  An inverted test would
+    # ignore every REAL proposal and apply the sentinel; a `current`
+    # return outside the branch would be dead code.
+    m_nan = re.search(
+        r"if\s*\(\s*(?:latch_infer_angle_is_nan\s*\(\s*proposed\s*\)|"
+        r"proposed\s*==\s*LATCH_INFER_NAN_MRAD)\s*\)\s*\{(.*?)\}",
+        body, re.S)
+    if not m_nan:
+        fail("guest/latch_infer_angle.h: latch_infer_next_angle() must "
+             "TEST THE NaN SENTINEL with a POSITIVE test -- either "
+             "`latch_infer_angle_is_nan(proposed)` or "
+             "`proposed == LATCH_INFER_NAN_MRAD`. The supervisor flags the "
+             "sentinel (LATCH_FAULT_NAN) and the PLANT DOES NOT MOVE, so "
+             "the tracked angle must be left alone on exactly that value.")
+    if not re.search(r"\breturn\s+current\s*;", m_nan.group(1)):
+        fail("guest/latch_infer_angle.h: the NaN branch of "
+             "latch_infer_next_angle() must RETURN THE CURRENT ANGLE. The "
+             "plant did not move to an impossible angle -- it stayed where "
+             "it was -- so the tracked angle must not become the sentinel "
+             "either.")
+    if not re.search(r"#define\s+LATCH_INFER_NAN_MRAD", angle_code):
+        fail("guest/latch_infer_angle.h must define LATCH_INFER_NAN_MRAD. "
+             "The guest is freestanding and cannot include "
+             "qnx/latch_protocol.h, so it carries its own copy of the "
+             "wire's NaN sentinel -- and the host test asserts the two "
+             "copies are EQUAL at compile time.")
+
+    # --- 2. THE PROGRAM CALLS THE SHIPPED DECISION -----------------------
+    #
+    # The include is read out of the RAW source: `_c_code_only` masks the
+    # CONTENTS of a string literal, and the header's name IS a string
+    # literal -- so the masked text cannot answer this question.
+    if not re.search(r'#\s*include\s*[<"]latch_infer_angle\.h[>"]',
+                     infer_raw):
+        fail("guest/latch_infer.cpp must #include \"latch_infer_angle.h\". "
+             "The decision is shipped in the header so that the program "
+             "and the host test run the SAME rule; a program that "
+             "re-implements it is a second source of truth that can "
+             "disagree with the first.")
+    calls = list(re.finditer(r"\blatch_infer_next_angle\s*\(", infer_code))
+    if not calls:
+        fail("guest/latch_infer.cpp does not CALL the shipped decision "
+             "latch_infer_next_angle(). The tracked angle was updated with "
+             "`theta += d.action.u_mrad;`, which adds a POSITION to a "
+             "POSITION: after k proposals the guest believed the arm was "
+             "at s + p_1 + ... + p_k while the arm was at p_k, and the "
+             "PROMPT carried that lie back to the model on every "
+             "iteration.")
+    if len(calls) != 1:
+        fail("guest/latch_infer.cpp calls latch_infer_next_angle() %d "
+             "times; the tracked angle has exactly ONE update point. Two "
+             "update points are two places for the rule to be applied "
+             "differently, and only one of them would be the one the "
+             "gate read." % len(calls))
+
+    m_call = calls[0]
+    i_paren = infer_code.index("(", m_call.start())
+    args = _c_call_arguments(infer_code, i_paren)
+    if not args or len(args) != 2:
+        fail("guest/latch_infer.cpp: latch_infer_next_angle() must be "
+             "called with the TRACKED ANGLE and the PROPOSAL. It takes "
+             "exactly two arguments; the call has %s."
+             % ("none" if not args else str(len(args))))
+    tracked, proposal = args[0], args[1]
+
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", tracked):
+        fail("guest/latch_infer.cpp: the first argument of "
+             "latch_infer_next_angle() must be the tracked angle ITSELF "
+             "(a plain variable), not an expression. An expression in the "
+             "first argument would change the angle by something other "
+             "than the proposal -- which is the accumulation this gate "
+             "exists to remove. The call passes %r." % tracked)
+    # The proposal is READ, not computed.  A member-access chain that
+    # ENDS in `.u_mrad`, with no arithmetic anywhere in it.
+    p_clean = proposal.replace("->", ".")
+    if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\s*\.\s*"
+                         r"[A-Za-z_][A-Za-z0-9_]*)*", p_clean)
+            or not p_clean.rstrip().endswith(".u_mrad")):
+        fail("guest/latch_infer.cpp: the second argument of "
+             "latch_infer_next_angle() must be the model's PROPOSAL, read "
+             "as it is -- a member access ending in `.u_mrad`, with no "
+             "arithmetic applied to it. The call passes %r. A proposal "
+             "that is negated, scaled or offset on the way in is not the "
+             "proposal the supervisor will see." % proposal)
+
+    # --- 3. THE PROPOSAL REACHES THE ANGLE ONLY THROUGH THE DECISION ------
+    #
+    # The invariant: the tracked angle is written in ONE place, by ONE
+    # statement, and that statement IS the shipped call.  Everything else
+    # that writes the variable is its DECLARATION, which cannot mention
+    # the proposal.
+    writes = _c_assignments_to(infer_code, tracked)
+    update_stmts = []
+    for off in writes:
+        line_start = infer_code.rfind("\n", 0, off) + 1
+        semi = infer_code.find(";", off)
+        stmt = infer_code[line_start:semi + 1 if semi > 0 else off + 200]
+        if "latch_infer_next_angle(" in stmt:
+            update_stmts.append((off, stmt))
+        elif re.search(r"\bu_mrad\b", stmt):
+            fail("guest/latch_infer.cpp: the tracked angle `%s` is written "
+                 "by a statement that mentions the proposal WITHOUT going "
+                 "through the shipped decision:\n%s\nThe proposal may only "
+                 "reach the tracked angle through "
+                 "latch_infer_next_angle() -- otherwise the rule and the "
+                 "program can disagree." % (tracked, stmt.strip()))
+    if len(update_stmts) != 1:
+        fail("guest/latch_infer.cpp: the tracked angle `%s` is updated by "
+             "the shipped decision %d times; it must be updated exactly "
+             "ONCE, in ONE statement. The other writes to it are its "
+             "declaration." % (tracked, len(update_stmts)))
+    off, stmt = update_stmts[0]
+    norm = re.sub(r"\s+", " ", stmt).strip()
+    expected = re.sub(
+        r"\s+", " ",
+        "%s = latch_infer_next_angle(%s, %s);" % (tracked, tracked, proposal)
+    ).strip()
+    if norm != expected:
+        fail("guest/latch_infer.cpp: the tracked angle's update must be "
+             "EXACTLY the shipped decision:\n    %s\ngot:\n    %s\nAnything "
+             "else -- an extra term, a reordering, a cast -- is a second "
+             "place where the rule is applied, and the rule this gate "
+             "checks is the SHIPPED one." % (expected, norm))
+
+    # A COMPOUND assignment would accumulate, whatever the right-hand
+    # side says.  `theta += ...` is the defect this whole gate is about.
+    for m in re.finditer(r"\b%s\b\s*(\+=|-=|\*=|/=|%%=|<<=|>>=|&=|\|=|\^=)"
+                         % re.escape(tracked), infer_code):
+        fail("guest/latch_infer.cpp: the tracked angle `%s` is updated with "
+             "a COMPOUND assignment (`%s`). A compound assignment "
+             "ACCUMULATES, and the model's proposal is a POSITION, not a "
+             "delta: after k proposals the guest would believe the arm "
+             "was at s + p_1 + ... + p_k while the arm was at p_k."
+             % (tracked, m.group(1)))
+
+    # The tracked angle is the number that goes into the PROMPT -- that is
+    # the whole reason the program keeps it.
+    prompt_ok = False
+    for m in re.finditer(r"\bbuild_prompt\s*\(", infer_code):
+        i_p = infer_code.index("(", m.start())
+        a = _c_call_arguments(infer_code, i_p)
+        if a and a[0] == tracked:
+            prompt_ok = True
+    if not prompt_ok:
+        fail("guest/latch_infer.cpp: the tracked angle `%s` is not what "
+             "goes into the PROMPT. The prompt is the only thing the "
+             "model ever sees about the plant, so the angle the program "
+             "keeps and the angle the model is told must be THE SAME "
+             "NUMBER." % tracked)
+
+    # --- 4. THE PROTOCOL STILL SAYS "POSITION" ---------------------------
+    #
+    # If the protocol ever renames the field's MEANING, the supervisor's
+    # arithmetic and the guest's arithmetic stop describing the same
+    # thing -- and the two are on opposite sides of the trust boundary.
+    if "Proposed position in manifest units" not in proto_raw:
+        fail("qnx/latch_protocol.h must keep declaring u_mrad a "
+             "POSITION (`Proposed position in manifest units`). The "
+             "supervisor computes the step as the DIFFERENCE, and the "
+             "guest's inference program tracks the position; if the two "
+             "disagree about what the field MEANS, the guest's frame and "
+             "the supervisor's frame are not the same number.")
+    if "Proposed joint angle in milliradians" not in proto_raw:
+        fail("qnx/latch_protocol.h must keep declaring u_mrad a POSITION "
+             "(`Proposed joint angle in milliradians`).")
+
+    # --- 5. THE SUPERVISOR STILL COMPUTES THE DIFFERENCE -----------------
+    if not re.search(r"\(int64_t\)\s*u_mrad\s*-\s*\(int64_t\)\s*theta_cur",
+                     latchd_code):
+        fail("qnx/latchd.c must still compute the step as the DIFFERENCE: "
+             "`(int64_t)u_mrad - (int64_t)theta_cur`. That subtraction is "
+             "what makes `u_mrad` a POSITION, and the guest's inference "
+             "program now relies on the same reading. If the supervisor "
+             "stopped subtracting, the two sides of the wire would be "
+             "describing different quantities.")
+
+    # --- 6. THE CROSS-BOUNDARY CONSTANT IS ASSERTED AT COMPILE TIME ------
+    if not re.search(r"_Static_assert\s*\(\s*LATCH_INFER_NAN_MRAD\s*==\s*"
+                     r"LATCH_NAN_MRAD", test_code):
+        fail("qnx/latch_infer_angle_test.c must assert, AT COMPILE TIME, "
+             "that the guest's NaN sentinel and the supervisor's NaN "
+             "sentinel are the SAME value. The guest is freestanding and "
+             "cannot include qnx/latch_protocol.h, so the constant is "
+             "written down twice -- and two copies of one constant are "
+             "two sources of truth.")
+
+    # --- 7. THE SUITE IS WIRED IN ----------------------------------------
+    if "latch-infer-angle-check" not in makefile_text:
+        fail("qnx/Makefile must carry the `latch-infer-angle-check` "
+             "target, or the tracked angle's host test is a file nobody "
+             "runs.")
+    if "latch_infer_angle_test.c" not in makefile_text:
+        fail("qnx/Makefile must build latch_infer_angle_test.c.")
+    m_cg = re.search(r"(?ms)^check-governor:(.*?)(?=^\S)", makefile_text)
+    if not m_cg:
+        fail("qnx/Makefile has no `check-governor` target, so there is no "
+             "suite for CI to run.")
+    elif "latch-infer-angle-check" not in m_cg.group(1):
+        fail("qnx/Makefile: the `check-governor` recipe must run "
+             "`latch-infer-angle-check`. A target that exists but is never "
+             "called is a file nobody runs.")
+    m_rule = re.search(r"(?ms)^\$\(BUILD_DIR\)/host-sim/latch_infer_angle_test:"
+                       r"(.*?)\n\n", makefile_text)
+    if not m_rule:
+        fail("qnx/Makefile has no rule for the tracked angle's host test.")
+    elif "../guest/latch_infer_angle.h" not in m_rule.group(1):
+        fail("qnx/Makefile: the tracked angle's host-test rule must depend "
+             "on `../guest/latch_infer_angle.h`, so a change to the shipped "
+             "decision rebuilds the test that runs it.")
+    m_guest = re.search(r"(?ms)^latch_infer:(.*?)\n\n", guest_mk)
+    if not m_guest:
+        fail("guest/Makefile has no rule for `latch_infer`.")
+    elif "latch_infer_angle.h" not in m_guest.group(1):
+        fail("guest/Makefile: the `latch_infer` rule must depend on "
+             "`latch_infer_angle.h`, so a change to the shipped decision "
+             "rebuilds the inference binary that runs it.")
+
+    # --- 8. THE COMPILED HALF --------------------------------------------
+    cc = _c_compiler()
+    if cc is None:
+        fail("no C compiler is available, so the tracked angle was NOT "
+             "proved: the shipped guest/latch_infer_angle.h has to compile "
+             "against its own host test and the test has to PASS. A "
+             "skipped proof is a hole in the proof.")
+    else:
+        tmp = tempfile.mkdtemp(prefix="latch_infer_angle_")
+        try:
+            test_bin = os.path.join(tmp, "latch_infer_angle_test")
+            comp = subprocess.run(
+                [cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                 "-D_POSIX_C_SOURCE=200809L", "-DLATCH_HOST_SIM",
+                 "-I", qnx_dir, "-I", guest_dir, test_path,
+                 "-o", test_bin, "-lpthread", "-lrt", "-lm"],
+                capture_output=True, text=True, timeout=180)
+            if comp.returncode != 0:
+                fail("the shipped guest/latch_infer_angle.h does not "
+                     "compile against its own host test: %s. The guest's "
+                     "copy of the NaN sentinel and the supervisor's copy "
+                     "are asserted EQUAL at compile time, so a drift "
+                     "between them stops the build here."
+                     % (comp.stderr.strip() or comp.stdout.strip()))
+            else:
+                run = subprocess.run([test_bin], capture_output=True, text=True,
+                                     timeout=180)
+                if run.returncode != 0:
+                    detail = (run.stdout.strip() or run.stderr.strip() or
+                              "exit status %d" % run.returncode)
+                    fail("the inference program's tracked angle does NOT "
+                         "hold: %s. A proposal is a POSITION, so it must "
+                         "REPLACE the tracked angle; the NaN sentinel must "
+                         "leave it alone, because the supervisor flags it "
+                         "and the PLANT DOES NOT MOVE." % detail)
+                else:
+                    # The check COUNT is part of the proof: a gutted test
+                    # that still exits 0 must not pass the gate.
+                    m_counts = re.search(r"==\s*(\d+)\s+checks,\s*(\d+)\s+"
+                                         r"failures\s*==", run.stdout)
+                    if not m_counts:
+                        fail("the tracked angle's host test did not report "
+                             "its check count. The gate cannot tell a "
+                             "gutted test from a real one without it: %s"
+                             % run.stdout.strip())
+                    else:
+                        n_checks = int(m_counts.group(1))
+                        n_fail = int(m_counts.group(2))
+                        if n_fail != 0:
+                            fail("the tracked angle's host test reported %d "
+                                 "failures." % n_fail)
+                        if n_checks < 40:
+                            fail("the tracked angle's host test ran only %d "
+                                 "checks. The suite has to cover the NaN "
+                                 "sentinel, the position rule, the "
+                                 "accumulation, and the proof that the "
+                                 "DEFECTIVE accumulator is caught -- so a "
+                                 "gutted test that still exits 0 cannot "
+                                 "pass this gate." % n_checks)
+                        pass_check("NEW-7: the inference program's tracked "
+                                   "angle is the PROPOSED POSITION, not an "
+                                   "accumulated delta -- the shipped "
+                                   "decision is called by the program "
+                                   "itself, the proposal can reach the "
+                                   "angle ONLY through it, the NaN "
+                                   "sentinel leaves the angle alone (the "
+                                   "supervisor flags it and the PLANT DOES "
+                                   "NOT MOVE), the guest's copy of the "
+                                   "sentinel and the protocol's copy are "
+                                   "asserted EQUAL AT COMPILE TIME, and "
+                                   "the DEFECTIVE accumulator is proved to "
+                                   "disagree -- the shipped host test ran "
+                                   "%d checks" % n_checks)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 def verify_guestctl_is_guarded():
     """The guest-control node: TWO independent gates, and a named grant."""
     qnx_dir = os.path.join(REPO_ROOT, "qnx")
@@ -10108,6 +10528,15 @@ def main():
     # priority, so no second manifest key can disagree with it.
     # See `verify_rt_health_is_reported()`.
     verify_rt_health_is_reported()
+
+    # --- THE INFERENCE PROGRAM'S TRACKED ANGLE (NEW-7) -------------------
+    #
+    # The guest's inference program put a PROPOSED POSITION into a running
+    # angle with `+=`, so the prompt it showed the model drifted without
+    # bound.  The decision now lives in the shipped
+    # `guest/latch_infer_angle.h`, and `guest/latch_infer.cpp` CALLS it.
+    # See `verify_infer_uses_absolute_angle()`.
+    verify_infer_uses_absolute_angle()
 
 
 

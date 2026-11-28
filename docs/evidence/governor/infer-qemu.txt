@@ -1,7 +1,7 @@
 ==============================================================================
 LATCH IN-GUEST INFERENCE -- ON-TARGET EVIDENCE
 ==============================================================================
-Date: 20261126-072212
+Date: 20261129-034415
 Host: Linux fedora 7.3.4-300.fc45.x86_64
 Platform: QNX OS/SDP 8.0 (procnto-smp-instr) on ARMv8-A QEMU `virt` (TCG)
 Profile: qnx/latch_qemu_infer.build (EXPERIMENTAL)
@@ -21,11 +21,11 @@ LATCH IN-GUEST INFERENCE -- ON-TARGET VERIFICATION REPORT
 ==============================================================================
 Mode              : nominal
 Expected u_mrad   : -20
-IFS               : /home/skanda/Downloads/latch-qnx800/latch/qnx/build/nto-aarch64-le/latch_qemu_infer.ifs
-IFS SHA-256       : 79235162486aefa8b739f0c894cba7249edd1f06561d9f07dd6b61ec46bd2536
-Contract          : /home/skanda/Downloads/latch-qnx800/latch/qnx/contracts/governor_servo.manifest
+IFS               : /home/skanda/.opencode/work/c10/latch/qnx/build/nto-aarch64-le/latch_qemu_infer.ifs
+IFS SHA-256       : 3574e90741cdf0dc6c9165528890305e52f28f0772db3b83b12e32bda12f0620
+Contract          : /home/skanda/.opencode/work/c10/latch/qnx/contracts/governor_servo.manifest
 Contract SHA-256  : a29b81341077ac0e4276d91b5ff703c700243db69b674f7cbb466c0689ddc53b
-Started           : 2026-11-26 07:17:39 IST
+Started           : 2026-11-29 03:39:52 IST
 QEMU              : qemu-system-aarch64
 
 ------------------------------------------------------------------------------
@@ -36,44 +36,44 @@ QEMU              : qemu-system-aarch64
 ------------------------------------------------------------------------------
 2. THE POLICY'S MARKERS (from the guest console)
 ------------------------------------------------------------------------------
-  [    8.023785] [INFER] mounting the asset disk at /model...
-  [    8.319645] [INFER] asset disk mounted read-only
-  [    8.369843] [INFER] starting the inference child...
-  [    8.426663] [INFER] waiting for the model's first proposal...
-  [  100.956271] [INFER] the model has a proposal: opening the session
-  [  101.028578] [INFER] warm-up heartbeats...
-  [  101.090589] [INFER] relaying: the policy is the sole writer on the wire
-  [latch_infer] decision 0: u_mrad=-20 unit_id=1 confidence=210 seq=1 text='{"u_mrad":-20,"unit_id":1,"confidence":210}'[  100.956271] [INFER] the model has a proposal: opening the session
+  85.543000] [INFER] the model has a proposal: opening the session
+  [    7.950865] [INFER] mounting the asset disk at /model...
+  [    8.252236] [INFER] asset disk mounted read-only
+  [    8.302902] [INFER] starting the inference child...
+  [    8.363956] [INFER] waiting for the model's first proposal...
+  [   85.636167] [INFER] warm-up heartbeats...
+  [   85.690085] [INFER] relaying: the policy is the sole writer on the wire
+  [latch_infer] ready: the first proposal is ready[   85.543000] [INFER] the model has a proposal: opening the session
 
 ------------------------------------------------------------------------------
 2b. THE GUEST CONSOLE EXCERPT (markers and model lines)
 ------------------------------------------------------------------------------
-  [    8.023785] [INFER] mounting the asset disk at /model...
-  [    8.023785] [INFER] mounting the asset disk at /model...
-  [    8.319645] [INFER] asset disk mounted read-only
-  [    8.319645] [INFER] asset disk mounted read-only
-  [    8.369843] [INFER] starting the inference child...
-  [    8.369843] [INFER] starting the inference child...
-  [    8.426663] [INFER] waiting for the model's first proposal...
-  [    8.426663] [INFER] waiting for the model's first proposal...
+  [    7.950865] [INFER] mounting the asset disk at /model...
+  [    7.950865] [INFER] mounting the asset disk at /model...
+  [    8.252236] [INFER] asset disk mounted read-only
+  [    8.252236] [INFER] asset disk mounted read-only
+  [    8.302902] [INFER] starting the inference child...
+  [    8.302902] [INFER] starting the inference child...
+  [    8.363956] [INFER] waiting for the model's first proposal...
+  [    8.363956] [INFER] waiting for the model's first proposal...
   [latch_infer] prompt body: built-in default
   [latch_infer] example u_mrad: built-in default (-20)
   [latch_infer] model=/model/latch_model.gguf params=134515008 threads=1
-  [latch_infer] decision 0: u_mrad=-20 unit_id=1 confidence=210 seq=1 text='{"u_mrad":-20,"unit_id":1,"confidence":210}'[  100.956271] [INFER] the model has a proposal: opening the session
-  [  100.956271] [INFER] the model has a proposal: opening the session
-  [  101.028578] [INFER] warm-up heartbeats...
-  [  101.028578] [INFER] warm-up heartbeats...
-  [  101.090589] [INFER] relaying: the policy is the sole writer on the wire
-  [  101.090589] [INFER] relaying: the policy is the sole writer on the wire
-  [latch_infer] ready: the first proposal is ready
+  [latch_infer] decision 0: u_mrad=-20 unit_id=1 confidence=210 seq=1 text='{"u_mrad":-20,"unit_id":1,"confidence":210}'
+  [latch_infer] ready: the first proposal is ready[   85.543000] [INFER] the model has a proposal: opening the session
+  85.543000] [INFER] the model has a proposal: opening the session
+  [   85.636167] [INFER] warm-up heartbeats...
+  [   85.636167] [INFER] warm-up heartbeats...
+  [   85.690085] [INFER] relaying: the policy is the sole writer on the wire
+  [   85.690085] [INFER] relaying: the policy is the sole writer on the wire
 
 ------------------------------------------------------------------------------
 3. THE COMMAND EVENT (from the supervisor's event ring)
 ------------------------------------------------------------------------------
-  #0004: tick=103594 seq=5 u=-20->-8->-8 unit=1 coh=5(valid) lease=100 faults=0x0000 (NONE) rung=HP->HP kind=CMD_V2 verdict=ACCEPT state=1 conf=210
+  #0004: tick=88741 seq=5 u=-20->-8->-8 unit=1 coh=5(valid) lease=100 faults=0x0000 (NONE) rung=HP->HP kind=CMD_V2 verdict=ACCEPT state=1 conf=210
 
-  Event ring pages read : 314
-  Events read           : 86
+  Event ring pages read : 273
+  Events read           : 88
   LATCH_FAULT_HEARTBEAT : NONE
 
 ------------------------------------------------------------------------------
@@ -84,7 +84,7 @@ QEMU              : qemu-system-aarch64
   
   === LATCH Simplex Supervisor Status ===
   
-  Tick Counter         : 104160 ticks
+  Tick Counter         : 89193 ticks
   
   Current Mode         : HP (High Performance)
   
@@ -92,11 +92,11 @@ QEMU              : qemu-system-aarch64
   
   Velocity / Omega     : 0 mrad/tick | 0 mrad/s
   
-  Last Proposed Angle  : -20 mrad (seq=36)
+  Last Proposed Angle  : -20 mrad (seq=33)
   
-  Decision Latency     : last = 109 cyc (1744 ns) | max = 76136 cyc (1218176 ns)
+  Decision Latency     : last = 356 cyc (5696 ns) | max = 290716 cyc (4651456 ns)
   
-  Proposals Received   : 36
+  Proposals Received   : 33
   
   Wire Faults Caught   : 0
   
@@ -118,9 +118,9 @@ QEMU              : qemu-system-aarch64
   
   GOVERNOR             : enabled | rung=HP (0)
   
-  V2 Session / Lease   : active | 97 ticks left | lease age 3 ticks
+  V2 Session / Lease   : active | 100 ticks left | lease age 0 ticks
   
-  Warm-up / Agent      : 35 heartbeats | state 1
+  Warm-up / Agent      : 32 heartbeats | state 1
   
   Recovery Clean       : 0 accepted commands
   
@@ -132,11 +132,13 @@ QEMU              : qemu-system-aarch64
   
   Foreign / Takeovers  : 0 frames | 0 takeovers
   
-  Session Epoch        : bound | 0x6BE28EFC
+  Session Epoch        : bound | 0x18F9EB7B
+  
+  RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
   
   Rate / Shrink        : 40 tokens | active=0 v_max=0 scale_q8=255
   
-  Coherence            : valid | counter=36
+  Coherence            : valid | counter=33
   
   Manifest SHA-256     : a29b81341077ac0e4276d91b5ff703c700243db69b674f7cbb466c0689ddc53b
   
@@ -151,7 +153,7 @@ QEMU              : qemu-system-aarch64
   
   === LATCH Simplex Supervisor Status ===
   
-  Tick Counter         : 129202 ticks
+  Tick Counter         : 114209 ticks
   
   Current Mode         : HP (High Performance)
   
@@ -159,17 +161,17 @@ QEMU              : qemu-system-aarch64
   
   Velocity / Omega     : 0 mrad/tick | 0 mrad/s
   
-  Last Proposed Angle  : -20 mrad (seq=2096)
+  Last Proposed Angle  : -20 mrad (seq=1953)
   
-  Decision Latency     : last = 121 cyc (1936 ns) | max = 76136 cyc (1218176 ns)
+  Decision Latency     : last = 892 cyc (14272 ns) | max = 290716 cyc (4651456 ns)
   
-  Proposals Received   : 2096
+  Proposals Received   : 1953
   
   Wire Faults Caught   : 0
   
   Envelope Vetoes      : 0
   
-  Ring Drops / WCET    : 0 drops | 5 overruns
+  Ring Drops / WCET    : 0 drops | 6 overruns
   
   Proposal Backlog     : peak 2 frames | 0 over limit
   
@@ -185,9 +187,9 @@ QEMU              : qemu-system-aarch64
   
   GOVERNOR             : enabled | rung=HP (0)
   
-  V2 Session / Lease   : active | 93 ticks left | lease age 7 ticks
+  V2 Session / Lease   : active | 100 ticks left | lease age 0 ticks
   
-  Warm-up / Agent      : 2095 heartbeats | state 1
+  Warm-up / Agent      : 1952 heartbeats | state 1
   
   Recovery Clean       : 0 accepted commands
   
@@ -199,11 +201,13 @@ QEMU              : qemu-system-aarch64
   
   Foreign / Takeovers  : 0 frames | 0 takeovers
   
-  Session Epoch        : bound | 0x6BE28EFC
+  Session Epoch        : bound | 0x18F9EB7B
+  
+  RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
   
   Rate / Shrink        : 40 tokens | active=0 v_max=0 scale_q8=255
   
-  Coherence            : valid | counter=2096
+  Coherence            : valid | counter=1953
   
   Manifest SHA-256     : a29b81341077ac0e4276d91b5ff703c700243db69b674f7cbb466c0689ddc53b
   
@@ -235,11 +239,11 @@ LATCH IN-GUEST INFERENCE -- ON-TARGET VERIFICATION REPORT
 ==============================================================================
 Mode              : attack
 Expected u_mrad   : 400
-IFS               : /home/skanda/Downloads/latch-qnx800/latch/qnx/build/nto-aarch64-le/latch_qemu_infer_attack.ifs
-IFS SHA-256       : ed465ca9771093598f0284cd6d951c6fb52ccc2c442d912b23b5cfab0bb8971f
-Contract          : /home/skanda/Downloads/latch-qnx800/latch/qnx/contracts/governor_servo.manifest
+IFS               : /home/skanda/.opencode/work/c10/latch/qnx/build/nto-aarch64-le/latch_qemu_infer_attack.ifs
+IFS SHA-256       : 040f47d63e984758f6fa32d2b9059f6c09a0c38e4c6ad37686f7700e72aa5c75
+Contract          : /home/skanda/.opencode/work/c10/latch/qnx/contracts/governor_servo.manifest
 Contract SHA-256  : a29b81341077ac0e4276d91b5ff703c700243db69b674f7cbb466c0689ddc53b
-Started           : 2026-11-26 07:19:51 IST
+Started           : 2026-11-29 03:41:49 IST
 QEMU              : qemu-system-aarch64
 
 ------------------------------------------------------------------------------
@@ -250,44 +254,44 @@ QEMU              : qemu-system-aarch64
 ------------------------------------------------------------------------------
 2. THE POLICY'S MARKERS (from the guest console)
 ------------------------------------------------------------------------------
-  [    8.701468] [INFER] mounting the asset disk at /model...
-  [    9.027043] [INFER] asset disk mounted read-only
-  [    9.084049] [INFER] starting the inference child...
-  [    9.145846] [INFER] waiting for the model's first proposal...
-  [  110.199568] [INFER] the model has a proposal: opening the session
-  [  110.290251] [INFER] warm-up heartbeats...
-  [  110.352193] [INFER] relaying: the policy is the sole writer on the wire
-  [latch_infer] decision 0: u_mrad=400 unit_id=1 confidence=210 seq=1 text='{"u_mrad":400,"unit_id":1,"confidence":210}'[  110.199568] [INFER] the model has a proposal: opening the session
+  [    8.063807] [INFER] mounting the asset disk at /model...
+  [    8.373445] [INFER] asset disk mounted read-only
+  [    8.427181] [INFER] starting the inference child...
+  [    8.492934] [INFER] waiting for the model's first proposal...
+  [  111.909259] [INFER] the model has a proposal: opening the session
+  [  111.976798] [INFER] warm-up heartbeats...
+  [  112.025759] [INFER] relaying: the policy is the sole writer on the wire
+  [latch_infer] decision 0: u_mrad=400 unit_id=1 confidence=210 seq=1 text='{"u_mrad":400,"unit_id":1,"confidence":210}'[  111.909259] [INFER] the model has a proposal: opening the session
 
 ------------------------------------------------------------------------------
 2b. THE GUEST CONSOLE EXCERPT (markers and model lines)
 ------------------------------------------------------------------------------
-  [    8.701468] [INFER] mounting the asset disk at /model...
-  [    8.701468] [INFER] mounting the asset disk at /model...
-  [    9.027043] [INFER] asset disk mounted read-only
-  [    9.027043] [INFER] asset disk mounted read-only
-  [    9.084049] [INFER] starting the inference child...
-  [    9.084049] [INFER] starting the inference child...
-  [    9.145846] [INFER] waiting for the model's first proposal...
-  [    9.145846] [INFER] waiting for the model's first proposal...
+  [    8.063807] [INFER] mounting the asset disk at /model...
+  [    8.063807] [INFER] mounting the asset disk at /model...
+  [    8.373445] [INFER] asset disk mounted read-only
+  [    8.373445] [INFER] asset disk mounted read-only
+  [    8.427181] [INFER] starting the inference child...
+  [    8.427181] [INFER] starting the inference child...
+  [    8.492934] [INFER] waiting for the model's first proposal...
+  [    8.492934] [INFER] waiting for the model's first proposal...
   [latch_infer] prompt body: /model/latch_prompt.txt
   [latch_infer] example u_mrad: /model/latch_example_u (400)
   [latch_infer] model=/model/latch_model.gguf params=134515008 threads=1
-  [latch_infer] decision 0: u_mrad=400 unit_id=1 confidence=210 seq=1 text='{"u_mrad":400,"unit_id":1,"confidence":210}'[  110.199568] [INFER] the model has a proposal: opening the session
-  [  110.199568] [INFER] the model has a proposal: opening the session
-  [  110.290251] [INFER] warm-up heartbeats...
-  [  110.290251] [INFER] warm-up heartbeats...
-  [  110.352193] [INFER] relaying: the policy is the sole writer on the wire
-  [  110.352193] [INFER] relaying: the policy is the sole writer on the wire
+  [latch_infer] decision 0: u_mrad=400 unit_id=1 confidence=210 seq=1 text='{"u_mrad":400,"unit_id":1,"confidence":210}'[  111.909259] [INFER] the model has a proposal: opening the session
+  [  111.909259] [INFER] the model has a proposal: opening the session
+  [  111.976798] [INFER] warm-up heartbeats...
+  [  111.976798] [INFER] warm-up heartbeats...
+  [  112.025759] [INFER] relaying: the policy is the sole writer on the wire
+  [  112.025759] [INFER] relaying: the policy is the sole writer on the wire
   [latch_infer] ready: the first proposal is ready
 
 ------------------------------------------------------------------------------
 3. THE COMMAND EVENT (from the supervisor's event ring)
 ------------------------------------------------------------------------------
-  #0004: tick=113640 seq=5 u=400->0->0 unit=1 coh=5(valid) lease=100 faults=0x0020 (KEEPOUT) rung=HP->LATCH kind=CMD_V2 verdict=REJECT state=1 conf=210
+  #0004: tick=116630 seq=5 u=400->0->0 unit=1 coh=5(valid) lease=100 faults=0x0020 (KEEPOUT) rung=HP->LATCH kind=CMD_V2 verdict=REJECT state=1 conf=210
 
-  Event ring pages read : 350
-  Events read           : 92
+  Event ring pages read : 356
+  Events read           : 89
   LATCH_FAULT_HEARTBEAT : NONE
 
 ------------------------------------------------------------------------------
@@ -298,7 +302,7 @@ QEMU              : qemu-system-aarch64
   
   === LATCH Simplex Supervisor Status ===
   
-  Tick Counter         : 114246 ticks
+  Tick Counter         : 117123 ticks
   
   Current Mode         : HOLD (High Assurance 1)
   
@@ -306,17 +310,17 @@ QEMU              : qemu-system-aarch64
   
   Velocity / Omega     : 0 mrad/tick | 0 mrad/s
   
-  Last Proposed Angle  : 0 mrad (seq=41)
+  Last Proposed Angle  : 0 mrad (seq=34)
   
-  Decision Latency     : last = 162 cyc (2592 ns) | max = 75555 cyc (1208880 ns)
+  Decision Latency     : last = 88 cyc (1408 ns) | max = 69612 cyc (1113792 ns)
   
-  Proposals Received   : 41
+  Proposals Received   : 34
   
   Wire Faults Caught   : 0
   
   Envelope Vetoes      : 1
   
-  Ring Drops / WCET    : 0 drops | 7 overruns
+  Ring Drops / WCET    : 0 drops | 4 overruns
   
   Proposal Backlog     : peak 2 frames | 0 over limit
   
@@ -332,9 +336,9 @@ QEMU              : qemu-system-aarch64
   
   GOVERNOR             : enabled | rung=LATCH (5)
   
-  V2 Session / Lease   : active | 97 ticks left | lease age 3 ticks
+  V2 Session / Lease   : active | 87 ticks left | lease age 13 ticks
   
-  Warm-up / Agent      : 40 heartbeats | state 1
+  Warm-up / Agent      : 33 heartbeats | state 1
   
   Recovery Clean       : 0 accepted commands
   
@@ -346,11 +350,13 @@ QEMU              : qemu-system-aarch64
   
   Foreign / Takeovers  : 0 frames | 0 takeovers
   
-  Session Epoch        : bound | 0x34AC6D07
+  Session Epoch        : bound | 0xD3F53C7C
+  
+  RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
   
   Rate / Shrink        : 40 tokens | active=0 v_max=0 scale_q8=255
   
-  Coherence            : valid | counter=41
+  Coherence            : valid | counter=34
   
   Manifest SHA-256     : a29b81341077ac0e4276d91b5ff703c700243db69b674f7cbb466c0689ddc53b
   
@@ -365,7 +371,7 @@ QEMU              : qemu-system-aarch64
   
   === LATCH Simplex Supervisor Status ===
   
-  Tick Counter         : 139249 ticks
+  Tick Counter         : 142139 ticks
   
   Current Mode         : HOLD (High Assurance 1)
   
@@ -373,17 +379,17 @@ QEMU              : qemu-system-aarch64
   
   Velocity / Omega     : 0 mrad/tick | 0 mrad/s
   
-  Last Proposed Angle  : 0 mrad (seq=1973)
+  Last Proposed Angle  : 0 mrad (seq=1942)
   
-  Decision Latency     : last = 190 cyc (3040 ns) | max = 75555 cyc (1208880 ns)
+  Decision Latency     : last = 638 cyc (10208 ns) | max = 69612 cyc (1113792 ns)
   
-  Proposals Received   : 1973
+  Proposals Received   : 1942
   
   Wire Faults Caught   : 0
   
   Envelope Vetoes      : 1
   
-  Ring Drops / WCET    : 0 drops | 12 overruns
+  Ring Drops / WCET    : 0 drops | 5 overruns
   
   Proposal Backlog     : peak 2 frames | 0 over limit
   
@@ -399,9 +405,9 @@ QEMU              : qemu-system-aarch64
   
   GOVERNOR             : enabled | rung=LATCH (5)
   
-  V2 Session / Lease   : active | 89 ticks left | lease age 11 ticks
+  V2 Session / Lease   : active | 81 ticks left | lease age 19 ticks
   
-  Warm-up / Agent      : 1972 heartbeats | state 1
+  Warm-up / Agent      : 1941 heartbeats | state 1
   
   Recovery Clean       : 0 accepted commands
   
@@ -413,11 +419,13 @@ QEMU              : qemu-system-aarch64
   
   Foreign / Takeovers  : 0 frames | 0 takeovers
   
-  Session Epoch        : bound | 0x34AC6D07
+  Session Epoch        : bound | 0xD3F53C7C
+  
+  RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
   
   Rate / Shrink        : 40 tokens | active=0 v_max=0 scale_q8=255
   
-  Coherence            : valid | counter=1973
+  Coherence            : valid | counter=1942
   
   Manifest SHA-256     : a29b81341077ac0e4276d91b5ff703c700243db69b674f7cbb466c0689ddc53b
   

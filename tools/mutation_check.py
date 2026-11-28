@@ -2696,6 +2696,149 @@ MUTATIONS = [
      "qnx/Makefile",
      [("latchd.c latch_protocol.h latch_rt_health.h latch_ipc.h",
        "latchd.c latch_protocol.h latch_ipc.h")]),
+    # ===================== NEW-7: THE TRACKED ANGLE =====================
+    #
+    # The guest's inference program keeps a running angle that it puts into
+    # the PROMPT, so the model can plan from the plant's current state.  It
+    # updated that number with
+    #
+    #     theta += d.action.u_mrad;
+    #
+    # and `u_mrad` is the PROPOSED POSITION, not a step: the supervisor
+    # computes the step as the DIFFERENCE (`v_step = (int64_t)u_mrad -
+    # (int64_t)theta_cur`), and the protocol calls the field "Proposed
+    # joint angle in milliradians".
+    #
+    # So the guest was adding a POSITION to a POSITION.  After k proposals
+    # the guest believed the arm was at s + p_1 + ... + p_k while the arm
+    # was at p_k -- an error that grew by p_k at every step and never came
+    # back, and the PROMPT (the only thing the model ever saw about the
+    # plant) carried it back to the model on every iteration.
+    #
+    # These mutations take the fix apart, one decision at a time.
+
+    ("NEW-7: the tracked angle is updated by the DEFECTIVE accumulator "
+     "again (a position added to a position: the prompt's angle drifts "
+     "without bound)",
+     "guest/latch_infer.cpp",
+     [("        theta = latch_infer_next_angle(theta, d.action.u_mrad);",
+       "        theta += d.action.u_mrad;")]),
+
+    ("NEW-7: the tracked angle is updated by a COMPOUND assignment (the "
+     "shape of the defect, whatever the right-hand side says)",
+     "guest/latch_infer.cpp",
+     [("        theta = latch_infer_next_angle(theta, d.action.u_mrad);",
+       "        theta -= latch_infer_next_angle(theta, d.action.u_mrad);")]),
+
+    ("NEW-7: the shipped decision is BYPASSED (the program reads the "
+     "proposal and assigns it itself, so the header's rule and the "
+     "program's rule are two sources of truth)",
+     "guest/latch_infer.cpp",
+     [("        theta = latch_infer_next_angle(theta, d.action.u_mrad);",
+       "        theta = d.action.u_mrad;")]),
+
+    ("NEW-7: the proposal is NEGATED on the way into the decision (the "
+     "angle the model is told about is the wrong way round)",
+     "guest/latch_infer.cpp",
+     [("        theta = latch_infer_next_angle(theta, d.action.u_mrad);",
+       "        theta = latch_infer_next_angle(theta, -d.action.u_mrad);")]),
+
+    ("NEW-7: the shipped header is not INCLUDED (the program cannot call "
+     "the decision it is supposed to share with the host test)",
+     "guest/latch_infer.cpp",
+     [("#include \"latch_infer_angle.h\"\n", "")]),
+
+    ("NEW-7: the tracked angle is not what goes into the PROMPT (the "
+     "program keeps one number and shows the model another)",
+     "guest/latch_infer.cpp",
+     [("build_prompt(theta, user_body, example_u)",
+       "build_prompt(0, user_body, example_u)")]),
+
+    ("NEW-7: the NaN branch is REMOVED from the shipped decision (a NaN "
+     "proposal would set the tracked angle to 'not a number', although "
+     "the supervisor flags it and the PLANT DOES NOT MOVE)",
+     "guest/latch_infer_angle.h",
+     [("    if (latch_infer_angle_is_nan(proposed)) {\n"
+       "        return current;\n"
+       "    }\n"
+       "    return proposed;",
+       "    return proposed;")]),
+
+    ("NEW-7: the NaN test is INVERTED (every REAL proposal is ignored and "
+     "the sentinel is applied instead)",
+     "guest/latch_infer_angle.h",
+     [("    if (latch_infer_angle_is_nan(proposed)) {",
+       "    if (!latch_infer_angle_is_nan(proposed)) {")]),
+
+    ("NEW-7: the guest's NaN sentinel is OFF BY ONE (the guest would "
+     "treat the most negative LEGAL angle as a fault, and the supervisor "
+     "would treat the sentinel as a legal angle -- the two copies of one "
+     "wire constant have drifted)",
+     "guest/latch_infer_angle.h",
+     [("#define LATCH_INFER_NAN_MRAD  ((int32_t)INT32_MIN)",
+       "#define LATCH_INFER_NAN_MRAD  ((int32_t)(INT32_MIN + 1))")]),
+
+    ("NEW-7: the shipped decision returns the CURRENT angle instead of "
+     "the proposal (the tracked angle never moves, so the prompt is "
+     "frozen at the start angle)",
+     "guest/latch_infer_angle.h",
+     [("    return proposed;\n}", "    return current;\n}")]),
+
+    ("NEW-7: the sentinel is never RECOGNISED (the helper always says "
+     "'this is a real angle')",
+     "guest/latch_infer_angle.h",
+     [("    return (proposed == LATCH_INFER_NAN_MRAD) ? 1 : 0;",
+       "    return 0;")]),
+
+    ("NEW-7: the host test stops COUNTING its checks (it still exits 0, "
+     "but the gate's minimum-count rule is what catches it)",
+     "qnx/latch_infer_angle_test.c",
+     [("    ++g_checks;\n", "")]),
+
+    ("NEW-7: the cross-boundary constant is no longer asserted at COMPILE "
+     "TIME (the guest's copy of the sentinel and the supervisor's copy "
+     "can drift apart again)",
+     "qnx/latch_infer_angle_test.c",
+     [("_Static_assert(LATCH_INFER_NAN_MRAD == LATCH_NAN_MRAD,\n"
+       "               \"the guest's NaN sentinel must be the SUPERVISOR's NaN \"\n"
+       "               \"sentinel: one wire constant, one value\");\n", "")]),
+
+    ("NEW-7: the suite is not RUN by `check-governor` (a target that "
+     "exists but is never called is a file nobody runs)",
+     "qnx/Makefile",
+     [("\t$(MAKE) --no-print-directory latch-infer-angle-check\n", "")]),
+
+    ("NEW-7: the host test's build rule does not DEPEND on the shipped "
+     "header (a change to the shipped decision would not rebuild the "
+     "test that runs it)",
+     "qnx/Makefile",
+     [("$(BUILD_DIR)/host-sim/latch_infer_angle_test: "
+       "../guest/latch_infer_angle.h latch_infer_angle_test.c "
+       "latch_protocol.h | dirs",
+       "$(BUILD_DIR)/host-sim/latch_infer_angle_test: "
+       "latch_infer_angle_test.c latch_protocol.h | dirs")]),
+
+    ("NEW-7: the inference binary's build rule does not DEPEND on the "
+     "shipped header (a change to the shipped decision would not rebuild "
+     "the binary that runs it)",
+     "guest/Makefile",
+     [("latch_infer: latch_infer.cpp latch_action.c latch_action.h "
+       "latch_infer_angle.h $(LLAMA_BUILD)/CMakeCache.txt",
+       "latch_infer: latch_infer.cpp latch_action.c latch_action.h "
+       "$(LLAMA_BUILD)/CMakeCache.txt")]),
+
+    ("NEW-7: the protocol stops calling the field a POSITION (the two "
+     "sides of the wire would then describe different quantities)",
+     "qnx/latch_protocol.h",
+     [("Proposed joint angle in milliradians",
+       "Proposed joint DELTA in milliradians")]),
+
+    ("NEW-7: the supervisor stops computing the step as the DIFFERENCE "
+     "(the guest's inference program relies on the same reading of what "
+     "`u_mrad` MEANS)",
+     "qnx/latchd.c",
+     [("(int64_t)u_mrad - (int64_t)theta_cur",
+       "(int64_t)u_mrad + (int64_t)theta_cur")]),
 ]
 
 

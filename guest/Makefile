@@ -118,7 +118,7 @@ $(LLAMA_BUILD)/CMakeCache.txt: | sysroot
 # --------------------------------------------------------------------------
 infer: latch_infer
 
-latch_infer: latch_infer.cpp latch_action.c latch_action.h $(LLAMA_BUILD)/CMakeCache.txt
+latch_infer: latch_infer.cpp latch_action.c latch_action.h latch_infer_angle.h $(LLAMA_BUILD)/CMakeCache.txt
 	@mkdir -p $(GUEST_BUILD)
 	$(CXX) $(CXXFLAGS) -I$(LLAMA_CPP_DIR)/include -I$(LLAMA_CPP_DIR)/ggml/include \
 		-o $(GUEST_BUILD)/latch_infer latch_infer.cpp latch_action.c \

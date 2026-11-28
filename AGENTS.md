@@ -2287,6 +2287,97 @@ between "nothing right now", "something went wrong" and "stop".
 
 ---
 
+### 4n. Facts about the INFERENCE PROGRAM'S TRACKED ANGLE (NEW-7)
+
+- **`u_mrad` IS A POSITION, AND THREE PARTS OF THIS TREE SAY SO.** The
+  protocol calls the field "Proposed position in manifest units" and
+  "Proposed joint angle in milliradians" (`qnx/latch_protocol.h`); the
+  supervisor computes the step as the **DIFFERENCE**, and in 64 bits
+  because the difference overflows in 32:
+
+  ```c
+  int64_t v_step = (int64_t)u_mrad - (int64_t)theta_cur;
+  ```
+
+  and the applied angle is the plant's **NEW ANGLE**, not the step — so
+  the third number on the wire is an absolute angle. Read those three
+  together before touching anything that consumes the field: the guest
+  and the supervisor must agree about what it **means**, and they sit on
+  opposite sides of the trust boundary.
+
+- **THE DEFECT WAS INVISIBLE IN THE FIRST FRAME AND WRONG IN EVERY FRAME
+  AFTER IT.** The inference program kept a running angle for the PROMPT
+  and updated it with
+
+  ```c
+  theta += d.action.u_mrad;
+  ```
+
+  — a **position added to a position**. After *k* proposals
+  p₁..p_k from a start angle s, the guest believed the arm was at
+  s + p₁ + … + p_k while the arm was at p_k. The error grew by p_k at
+  every step and never came back, and the **PROMPT** — the only thing
+  the model ever saw about the plant — carried that lie back to the
+  model, which then planned from it. The first proposal agrees under
+  both rules, which is exactly why it survived review: the bug is only
+  visible from the **second** proposal on.
+
+- **THE DECISION IS SHIPPED, NOT INLINED.** It lives in
+  `guest/latch_infer_angle.h` as `latch_infer_next_angle(current,
+  proposed)`, and `guest/latch_infer.cpp` **CALLS** it. The guest policy
+  is freestanding and the inference program is C++, so the rule is
+  written where both can reach it — the same arrangement
+  `guest/latch_fb_decode.h` and `guest/latch_soak_pace.h` already use.
+  A host test runs the **shipped** function; it is not a copy.
+
+- **THE NaN SENTINEL LEAVES THE ANGLE ALONE, AND THAT IS A SEPARATE
+  RULE.** `LATCH_NAN_MRAD` is `INT32_MIN`; the supervisor flags it
+  (`LATCH_FAULT_NAN`) and the **PLANT DOES NOT MOVE**. So the tracked
+  angle must not become "not a number" either: the arm did not move to
+  an impossible angle, it stayed where it was. This is the second case,
+  and it is why the decision is a function rather than a one-liner.
+
+- **THE TRACKED ANGLE IS THE LAST PROPOSED POSITION — NOT THE PLANT'S
+  MEASURED ANGLE.** This profile has **no feedback channel** from the
+  supervisor back to the guest, so the guest cannot know what was
+  applied, and the supervisor owns the envelope and the slew limit: it
+  may clamp or veto a proposal the guest has already recorded. The
+  honest statement is "the last target the model asked for", and the
+  header says so. The guest deliberately does **not** clamp the tracked
+  angle to the envelope: the envelope lives in the **signed contract**,
+  in the QNX tree, and a clamp here would be a **second source of truth**
+  for a limit the supervisor already enforces — the same rule the
+  real-time requirement follows (derive it from the one source that
+  already carries it).
+
+- **THE NaN SENTINEL IS THE ONE PROTOCOL CONSTANT THAT APPEARS ON BOTH
+  SIDES OF THE TRUST BOUNDARY.** The guest is freestanding and cannot
+  include `qnx/latch_protocol.h`, so it carries its own copy. Two copies
+  of one constant are two sources of truth, so
+  `qnx/latch_infer_angle_test.c` includes **both** headers and asserts
+  them **EQUAL AT COMPILE TIME** — and the gate checks that the
+  assertion is there. A drift between the copies would mean the guest
+  treated a legal angle as a fault while the supervisor treated a fault
+  as a legal angle, and the guest is the untrusted side.
+
+- **THE HOST TEST IS PROVED NON-VACUOUS AGAINST THE DEFECTIVE
+  ACCUMULATOR.** The test implements `current + proposed` and asserts
+  that it **agrees** with the shipped decision on the **first**
+  proposal and **disagrees** from the second on — the shape of the bug.
+  A test that only exercised the shipped function would pass with the
+  shipped function replaced by anything at all.
+
+- **THE ARCHIVED INFER EVIDENCE IS REGENERATED, NOT HAND-EDITED.** The
+  inference program is the only thing that exercises this path, so a
+  change to it means the `governor/infer-qemu.txt` and
+  `governor/infer-qemu-console.txt` archive has to be recaptured —
+  `make -C qnx evidence-governor-infer` (~15 min, two boots). The
+  archive is **not** part of `make -C qnx evidence` (it needs QEMU, the
+  language model and the guest asset disk), so it has to be asked for
+  by name.
+
+---
+
 ### 4m. Facts about the REAL-TIME SETUP's HEALTH (C-3 / RT-DEGRADE)
 
 - **THE REQUIREMENT IS DERIVED FROM THE SIGNED CONTRACT, AND THAT IS A

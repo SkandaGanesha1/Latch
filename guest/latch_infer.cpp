@@ -47,6 +47,7 @@
 
 #include "llama.h"
 #include "latch_action.h"
+#include "latch_infer_angle.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -738,7 +739,29 @@ int main(int argc, char **argv) {
 
         seq++;
         coherence++;
-        theta += d.action.u_mrad;
+        /*
+         * THE TRACKED ANGLE IS THE PROPOSED POSITION.  (NEW-7)
+         *
+         * `u_mrad` is the model's proposed POSITION, not a step: the
+         * supervisor computes the step as the difference
+         * (`v_step = (int64_t)u_mrad - (int64_t)theta_cur`), and the
+         * protocol calls the field "Proposed joint angle in
+         * milliradians".  This used to be
+         *
+         *     theta += d.action.u_mrad;
+         *
+         * which added a POSITION to a POSITION: after k proposals the
+         * guest believed the arm was at s + p_1 + ... + p_k while the arm
+         * was at p_k, and the PROMPT -- the only thing the model ever saw
+         * about the plant -- carried that lie back to the model on the
+         * next iteration.
+         *
+         * The decision lives in guest/latch_infer_angle.h, because the
+         * NaN sentinel is a case with its own rule: the supervisor flags
+         * it and the PLANT DOES NOT MOVE, so the tracked angle stays
+         * where it was rather than becoming "not a number".
+         */
+        theta = latch_infer_next_angle(theta, d.action.u_mrad);
         emitted++;
     }
 
