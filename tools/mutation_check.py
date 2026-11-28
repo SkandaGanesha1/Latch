@@ -147,6 +147,44 @@ def _plan_sample_count_wrong(text):
     return "**%d supervisor ticks** sampled" % (int(m.group(1)) + 1)
 
 
+def _plan_u4_verified(text):
+    """The plan's U-4 row's VERIFIED token, as it stands.
+
+    THE DATE IS NOT PART OF THE ANCHOR, AND THAT IS THE WHO POINT OF
+    THIS FUNCTION.
+
+    The anchor used to be the LITERAL string "**VERIFIED** 2026-11-27:
+    the full 35-minute soak ran", and a literal goes STALE the moment the
+    measurement is re-run -- because a fresh measurement carries a fresh
+    date.  A stale anchor is a hole in the proof in BOTH directions: the
+    battery reports a SKIP (and a skip is a failure, so the commit looks
+    broken for a reason that has nothing to do with the gate), and a
+    mutation that mutates nothing proves nothing.
+
+    So the anchor is DERIVED from the row itself, exactly as the gate
+    reads it.  The phrase "the full 35-minute soak ran" is UNIQUE in the
+    plan -- it names the U-4 row and nothing else -- so the anchor is
+    pinned to the right row without naming the date.
+    """
+    import re
+    m = re.search(r"\*\*VERIFIED\*\*[^\n]*?the full 35-minute soak ran", text)
+    return m.group(0) if m else None
+
+
+def _plan_u4_open(text):
+    """The same token, with VERIFIED replaced by OPEN.
+
+    This is the defect the mutation injects: the plan's U-4 row claims
+    the item is still OPEN while the archive carries a measurement, so
+    the plan UNDERSTATES what has been done.
+    """
+    import re
+    m = re.search(r"\*\*VERIFIED\*\*[^\n]*?the full 35-minute soak ran", text)
+    if not m:
+        return None
+    return m.group(0).replace("**VERIFIED**", "**OPEN**", 1)
+
+
 def _lat_p50_line(text):
     """The archived report's own decision-path p50 line."""
     import re
@@ -638,8 +676,7 @@ MUTATIONS = [
     ("U-4: the plan's U-4 row is left OPEN while the archive carries a "
      "measurement (the plan understates what has been done)",
      "docs/plan/04_CORRECTIONS_ADDENDUM_AND_TIMELINE.md",
-     [("**VERIFIED** 2026-11-27: the full 35-minute soak ran",
-       "**OPEN** 2026-11-27: the full 35-minute soak ran")]),
+     [(_plan_u4_verified, _plan_u4_open)]),
 
     ("U-4: the plan's U-4 row quotes a sample count the archive does not "
      "carry (the plan claims a measurement that was never made)",

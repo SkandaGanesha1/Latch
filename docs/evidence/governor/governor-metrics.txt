@@ -3,7 +3,7 @@
  Execution: host-sim build (qnx/build/host-sim/latchd) of the QNX SDP 8.0
            supervisor sources, run on the x86_64 build host.
            On-target proof: governor-qemu-verify.txt / governor-qemu-console.txt.
- Test Date: 2026-11-28
+ Test Date: 2026-11-29
 ================================================================================
 
 EXECUTIVE SUMMARY:
@@ -28,7 +28,7 @@ ATTACK SCORECARD BREAKDOWN:
 2. Attack A2: Rate Flood Attack
    - Evaluated Ticks : 5
    - Target Parameter: Delta u = 500 mrad in 1 ms (exceeding v_max=25 mrad/tick)
-   - Invariant Result: LATCH_FAULT_RATE (bit 7, 0x0080) asserted
+   - Invariant Result: LATCH_FAULT_RATE (bit 7, 0x0080) | LATCH_FAULT_DOSE (bit 15, 0x8000) (faults=0x8080) asserted
    - Actuator Control: Clamped to 0 mrad step (within legal boundary)
    - Envelope Safety : Keep-out [250, 650] mrad breach count = 0
    - Verdict         : PASS
