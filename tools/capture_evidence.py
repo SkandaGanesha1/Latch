@@ -58,7 +58,12 @@ DEFAULT_OUT = os.path.join(REPO_ROOT, "docs", "evidence")
 DEFAULT_SDP_ENV = os.path.expanduser("~/qnx800/qnxsdp-env.sh")
 
 # The Linux 6.12 AArch64 kernel Image the guest boots. Override with GUEST_IMAGE.
-DEFAULT_GUEST_IMAGE = "/home/skanda/Downloads/linux-6.12/arch/arm64/boot/Image"
+#
+# DERIVED from the user's own home directory, for the same reason as
+# DEFAULT_SDP_ENV on the line above: a repository that names ONE person's
+# home directory is a repository that only runs on that person's machine.
+DEFAULT_GUEST_IMAGE = os.path.expanduser(
+    "~/Downloads/linux-6.12/arch/arm64/boot/Image")
 
 TAPE_WINDOW_ROWS = 200   # tape rows to keep around the guest suite
 

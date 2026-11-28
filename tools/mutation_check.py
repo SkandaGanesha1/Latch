@@ -234,6 +234,20 @@ def _lat_samples_wrong(text):
     return "Samples (every supervisor tick) : %d" % (int(m.group(1)) + 1)
 
 
+# THE BAD HOME-DIRECTORY PREFIX, ASSEMBLED RATHER THAN WRITTEN DOWN.
+#
+# The consistency gate scans the WHOLE tree for a path under one person's
+# home directory, and this battery is part of that tree.  If the defective
+# prefix were written down HERE, the gate would (correctly) fail on the
+# BATTERY and the BASELINE would be red -- so the prefix is built at RUN
+# TIME, and the defective text exists in this repository only as a VALUE.
+#
+# A test harness is not an exception to the rule.  It is the one place
+# where the defective string has to exist, and it exists there only
+# because that is what the battery is FOR.
+_BAD_HOME = "/home/" + "skanda"
+
+
 MUTATIONS = [
     # ===================== W4: THE TRANSPORT ==============================
     ("W4: the verdict file is opened GUEST-WRITABLE (the guest could forge "
@@ -2839,6 +2853,149 @@ MUTATIONS = [
      "qnx/latchd.c",
      [("(int64_t)u_mrad - (int64_t)theta_cur",
        "(int64_t)u_mrad + (int64_t)theta_cur")]),
+    # ===================== NEW-DOC-6: THE BAKED HOME PATHS ================
+    #
+    # Nine shipped files used to carry a path under ONE person's home
+    # directory: the three BUILD INPUTS (the llama.cpp checkout, the
+    # language model, and the Linux guest kernel Image the capture tool
+    # boots) and six DOCUMENTS.
+    #
+    # A build input that names one person's home directory is a build that
+    # only works on that person's machine: a judge who clones the
+    # repository gets a "file not found" and has no way to tell whether
+    # the repository is broken or the path is stale.  A document that
+    # names one is worse, because it is an INSTRUCTION -- the reader is
+    # told to look in a directory that does not exist for them.
+    #
+    # These mutations take the fix apart, one site at a time.  They come in
+    # THREE shapes, because the gate has THREE rules:
+    #
+    #   1. the SCAN -- no shipped file may name a home directory at all;
+    #   2. the DERIVE rule -- the three build inputs' defaults must come
+    #      from the USER'S OWN home directory, so they resolve per user;
+    #   3. the OVERRIDE rule -- the defaults must use `?=`, so the
+    #      ENVIRONMENT can move them without editing the repository.
+    #
+    # `docs/evidence/` is deliberately EXEMPT: it is the RECORD of where
+    # the measurement happened, and rewriting it would falsify the record.
+    #
+    # THE DEFECTIVE PATH IS ASSEMBLED, NOT WRITTEN DOWN
+    # --------------------------------------------------
+    # The gate scans the WHOLE tree, and this battery is part of that
+    # tree: if the defective path were written down here, the gate would
+    # (correctly) fail on the BATTERY and the BASELINE would be red.  So
+    # the prefix is built at RUN TIME out of `_BAD_HOME` above.  A test
+    # harness is not an exception to the rule -- it is the one place where
+    # the defective string has to exist, and it exists there only as a
+    # value, never as shipped text.
+
+    ("NEW-DOC-6: the llama.cpp build input names ONE person's home "
+     "directory (the build only works on that machine)",
+     "guest/Makefile",
+     [("LLAMA_CPP_DIR ?= $(HOME)/tools/llama.cpp",
+       "LLAMA_CPP_DIR ?= " + _BAD_HOME + "/tools/llama.cpp")]),
+
+    ("NEW-DOC-6: the llama.cpp build input's default is NOT derived from "
+     "the user's own home directory (it is a machine-specific root, so it "
+     "is still wrong on every other machine)",
+     "guest/Makefile",
+     [("LLAMA_CPP_DIR ?= $(HOME)/tools/llama.cpp",
+       "LLAMA_CPP_DIR ?= /opt/llama.cpp")]),
+
+    ("NEW-DOC-6: the llama.cpp build input can no longer be OVERRIDDEN by "
+     "the environment (`?=` became `=`, so a build machine that keeps "
+     "llama.cpp somewhere else would have to edit the repository)",
+     "guest/Makefile",
+     [("LLAMA_CPP_DIR ?= $(HOME)/tools/llama.cpp",
+       "LLAMA_CPP_DIR = $(HOME)/tools/llama.cpp")]),
+
+    ("NEW-DOC-6: the language model names ONE person's home directory "
+     "(the asset disk can only be rebuilt on that machine)",
+     "qnx/Makefile",
+     [("MODEL ?= $(HOME)/models/SmolLM2-135M-Instruct-Q8_0.gguf",
+       "MODEL ?= " + _BAD_HOME + "/models/SmolLM2-135M-Instruct-Q8_0.gguf")]),
+
+    ("NEW-DOC-6: the language model's default is NOT derived from the "
+     "user's own home directory (it is a machine-specific root)",
+     "qnx/Makefile",
+     [("MODEL ?= $(HOME)/models/SmolLM2-135M-Instruct-Q8_0.gguf",
+       "MODEL ?= /srv/models/SmolLM2-135M-Instruct-Q8_0.gguf")]),
+
+    ("NEW-DOC-6: the language model's location can no longer be OVERRIDDEN "
+     "by the environment (`?=` became `=`)",
+     "qnx/Makefile",
+     [("MODEL ?= $(HOME)/models/SmolLM2-135M-Instruct-Q8_0.gguf",
+       "MODEL = $(HOME)/models/SmolLM2-135M-Instruct-Q8_0.gguf")]),
+
+    ("NEW-DOC-6: the capture tool's guest kernel Image is written down "
+     "instead of being DERIVED from the user's own home directory",
+     "tools/capture_evidence.py",
+     [("DEFAULT_GUEST_IMAGE = os.path.expanduser(\n"
+       "    \"~/Downloads/linux-6.12/arch/arm64/boot/Image\")",
+       "DEFAULT_GUEST_IMAGE = \"" + _BAD_HOME +
+       "/Downloads/linux-6.12/arch/arm64/boot/Image\"")]),
+
+    ("NEW-DOC-6: the capture tool's guest kernel Image default is NOT "
+     "derived from the user's own home directory (it is a "
+     "machine-specific root, so the capture only runs there)",
+     "tools/capture_evidence.py",
+     [("DEFAULT_GUEST_IMAGE = os.path.expanduser(\n"
+       "    \"~/Downloads/linux-6.12/arch/arm64/boot/Image\")",
+       "DEFAULT_GUEST_IMAGE = \"/opt/guest/linux/Image\"")]),
+
+    ("NEW-DOC-6: AGENTS.md names ONE person's home directory for the "
+     "QNX sysroot (a reader is told to look in a directory that does not "
+     "exist for them)",
+     "AGENTS.md",
+     [("`~/qnx800/target/qnx/usr/include/pthread.h`",
+       "`" + _BAD_HOME + "/qnx800/target/qnx/usr/include/pthread.h`")]),
+
+    ("NEW-DOC-6: AGENTS.md names ONE person's home directory for the "
+     "QNX signal header",
+     "AGENTS.md",
+     [("`~/qnx800/target/qnx/usr/include/signal.h`",
+       "`" + _BAD_HOME + "/qnx800/target/qnx/usr/include/signal.h`")]),
+
+    ("NEW-DOC-6: the judge's readiness document names ONE person's home "
+     "directory for the installed SDP (a judge is told to look in a "
+     "directory that does not exist for them)",
+     "docs/GOVERNOR_JUDGE_READINESS.md",
+     [("`~/qnx800/target/qnx/etc/qversion`",
+       "`" + _BAD_HOME + "/qnx800/target/qnx/etc/qversion`")]),
+
+    ("NEW-DOC-6: the gap ledger names ONE person's home directory for "
+     "the v12 source documents (which are not in the repository at all)",
+     "docs/V12_GAP_LEDGER.md",
+     [("The source documents are the v12 audit files "
+       "`12_CROSS_VERIFICATION_AND_LOOPHOLE_AUDIT_v12.md`",
+       "The source documents are `" + _BAD_HOME + "/Downloads/"
+       "12_CROSS_VERIFICATION_AND_LOOPHOLE_AUDIT_v12.md`")]),
+
+    ("NEW-DOC-6: the workflow plan names ONE person's checkout directory "
+     "(the document tells the reader which machine the plan was written "
+     "on, and that machine is not theirs)",
+     "docs/plan/01_LATCH_WORKFLOW.md",
+     [("**Codebase HEAD:** `e1f4e6b` on branch `main` (this checkout)  ",
+       "**Codebase HEAD:** `e1f4e6b` on branch `main` (`" + _BAD_HOME +
+       "/Downloads/latch-qnx800/latch`)  ")]),
+
+    ("NEW-DOC-6: the governor workflow plan names ONE person's home "
+     "directory for the llama.cpp checkout",
+     "docs/plan/02_GOVERNOR_WORKFLOW_AND_INTEGRATION.md",
+     [("`llama.cpp` is checked out at `~/tools/llama.cpp`, revision "
+       "`44d50873b`, and the host build produces "
+       "`~/tools/llama.cpp/build/bin/llama-cli`",
+       "`llama.cpp` is checked out at `" + _BAD_HOME +
+       "/tools/llama.cpp`, revision `44d50873b`, and the host build "
+       "produces `" + _BAD_HOME +
+       "/tools/llama.cpp/build/bin/llama-cli`")]),
+
+    ("NEW-DOC-6: the governor workflow plan names ONE person's home "
+     "directory for the language model",
+     "docs/plan/02_GOVERNOR_WORKFLOW_AND_INTEGRATION.md",
+     [("The model is `~/models/SmolLM2-135M-Instruct-Q8_0.gguf`",
+       "The model is `" + _BAD_HOME +
+       "/models/SmolLM2-135M-Instruct-Q8_0.gguf`")]),
 ]
 
 

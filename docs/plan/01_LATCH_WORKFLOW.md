@@ -2,7 +2,7 @@
 
 **Generated:** 2026-11-23  
 **Target Platform:** QNX SDP 8.0 (`procnto-smp-instr`) + QNX Hypervisor 8.0 (QEMU AArch64 `virt` & Raspberry Pi 4B)  
-**Codebase HEAD:** `e1f4e6b` on branch `main` (`/home/skanda/Downloads/latch-qnx800/latch`)  
+**Codebase HEAD:** `e1f4e6b` on branch `main` (this checkout)  
 **Core Invariant:** The AI may propose; only QNX moves.
 
 ---

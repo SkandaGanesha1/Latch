@@ -79,6 +79,6 @@ scripted guest profiles are unchanged, and the experimental profile is
 judged by the **same** signed contract (`governor_servo.manifest`, byte for
 byte).
 
-The source documents are `/home/skanda/Downloads/12_CROSS_VERIFICATION_AND_LOOPHOLE_AUDIT_v12.md`, `13_MANUAL_HUMAN_TEST_PLAN_v12.md`, `14_IMPLEMENTATION_PLAN_v12.md`, and `15_RESEARCH_SOURCES_AND_LINKS_v12.md`. This ledger identifies open verification work; it is not a substitute for archived command output.
+The source documents are the v12 audit files `12_CROSS_VERIFICATION_AND_LOOPHOLE_AUDIT_v12.md`, `13_MANUAL_HUMAN_TEST_PLAN_v12.md`, `14_IMPLEMENTATION_PLAN_v12.md`, and `15_RESEARCH_SOURCES_AND_LINKS_v12.md`. **They are the author's working copies and are NOT tracked in this repository**, so this ledger names them by file name rather than by a path on one machine. This ledger identifies open verification work; it is not a substitute for archived command output.
 
 To repeat the QNX QEMU checks, source the SDP environment, run `make -C qnx ifs-qemu-writer-test ifs-qemu-audit-probe GUEST_IMAGE=/absolute/path/to/linux/Image`, then run `python3 tools/run_target_probe.py writer` and `python3 tools/run_target_probe.py audit`. Raw console logs and generator outputs are written under `qnx/build/`, which is a disposable build directory. The audit image runs unrestricted and must never be deployed.

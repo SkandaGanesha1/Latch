@@ -22,7 +22,18 @@
 # This Makefile builds #2.  #1 is built by qnx/Makefile (it needs the
 # QNX cross toolchain and the initramfs plumbing).
 
-LLAMA_CPP_DIR ?= /home/skanda/tools/llama.cpp
+# WHERE LLAMA.CPP LIVES.
+#
+# The default is DERIVED from the user's own home directory rather than
+# written down: a repository that names ONE person's home directory is a
+# repository that only builds on that person's machine.  `?=` means the
+# ENVIRONMENT overrides it, so a build machine that keeps llama.cpp
+# somewhere else sets `LLAMA_CPP_DIR` and nothing else has to change:
+#
+#     LLAMA_CPP_DIR=/opt/llama.cpp make -C guest infer
+#
+# The check below names the variable to set when the default is wrong.
+LLAMA_CPP_DIR ?= $(HOME)/tools/llama.cpp
 LLAMA_CPP_REV ?= 44d50873b
 
 # Every path here is ABSOLUTE.  A relative path is a trap in this

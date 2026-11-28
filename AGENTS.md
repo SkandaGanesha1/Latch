@@ -1820,7 +1820,7 @@ v14 P0 finding C-3. Read them before touching
   call the `fb_pub_primitives_ready()` guard.
 
 - **`pthread_once` IS IN THE INSTALLED QNX SDP 8.0.** Confirmed in
-  `/home/skanda/qnx800/target/qnx/usr/include/pthread.h` (the sysroot
+  `~/qnx800/target/qnx/usr/include/pthread.h` (the sysroot
   has no per-architecture `usr/include`; the include lives one level up,
   under `target/qnx/usr/include`): `PTHREAD_ONCE_INIT` is defined as
   `{ .__once=0, .__mutex=PTHREAD_MUTEX_INITIALIZER }`, and
@@ -2050,7 +2050,7 @@ them before touching `qnx/latch_guestd.c`.
 
 - **`SA_RESTART` DOES NOT EXIST IN SDP 8.0, SO EVERY BLOCKING CALL IS
   INTERRUPTIBLE.** The installed
-  `/home/skanda/qnx800/target/qnx/usr/include/signal.h` carries the line
+  `~/qnx800/target/qnx/usr/include/signal.h` carries the line
   `#define SA_RESTART      0x0040 (not supported yet)` **commented out**,
   and the other `SA_*` flags it does define are `SA_SIGINFO`,
   `SA_RESETHAND`, `SA_ONSTACK` and `SA_NODEFER`. There is therefore **no
@@ -2375,6 +2375,89 @@ between "nothing right now", "something went wrong" and "stop".
   archive is **not** part of `make -C qnx evidence` (it needs QEMU, the
   language model and the guest asset disk), so it has to be asked for
   by name.
+
+---
+
+### 4o. Facts about PATHS (NEW-DOC-6)
+
+- **A REPOSITORY MUST NOT NAME ONE PERSON'S HOME DIRECTORY.** Nine
+  shipped files used to carry a path under one user's home directory:
+  the three **build inputs** (the llama.cpp checkout, the language
+  model, and the Linux guest kernel `Image` the capture tool boots)
+  and six **documents**. A build input that names one home directory is
+  a build that only works on that one machine — a judge who clones the
+  repository gets a "file not found" and has no way to tell whether the
+  repository is broken or the path is stale. A document that names one
+  is worse, because a document is an **instruction**: the reader is
+  told to look in a directory that does not exist for them.
+
+- **THE THREE BUILD INPUTS DERIVE THEIR DEFAULTS; THE DOCUMENTS USE THE
+  `~/...` CONVENTION.** The build inputs are machine-specific by
+  nature, so their defaults come from the **user's own** home
+  directory:
+
+  ```make
+  LLAMA_CPP_DIR ?= $(HOME)/tools/llama.cpp          # guest/Makefile
+  MODEL          ?= $(HOME)/models/SmolLM2-135M-Instruct-Q8_0.gguf
+  ```
+
+  and the capture tool follows the convention **the line above it
+  already used** for the SDP:
+
+  ```python
+  DEFAULT_GUEST_IMAGE = os.path.expanduser(
+      "~/Downloads/linux-6.12/arch/arm64/boot/Image")
+  ```
+
+  The documents use `~/qnx800/...`, the convention the tree already
+  uses for the SDP in `README.md`, `AGENTS.md` and `docs/SBOM.md`.
+
+- **`?=` IS LOAD-BEARING, NOT COSMETIC.** A plain `=` does **not** let
+  the environment override the value (only `make -e` does that), so
+  `?=` is what makes the input **configurable without editing the
+  repository**:
+
+  ```sh
+  LLAMA_CPP_DIR=/opt/llama.cpp make -C guest infer
+  MODEL=/srv/models/SmolLM2-135M-Instruct-Q8_0.gguf make -C qnx ...
+  ```
+
+  A `?=` that is quietly changed to `=` takes that property away, and
+  the gate checks for it.
+
+- **`docs/evidence/` IS DELIBERATELY EXEMPT, AND THE REASON MATTERS.**
+  The archive is the **record** of what was measured, including
+  **where** it was measured: its transcripts quote the build machine's
+  absolute paths, and rewriting them would **falsify the record**. The
+  rest of the tree is **instructions**; the archive is **evidence**.
+  The build outputs (`build/`, `qnx/build/`) are excluded because they
+  are not tracked at all.
+
+- **THE MUTATION BATTERY ASSEMBLES THE DEFECTIVE PATH AT RUN TIME; IT
+  DOES NOT WRITE IT DOWN.** The gate scans the **whole** tree, and the
+  battery is part of that tree — so if the defective prefix were written
+  down in `tools/mutation_check.py`, the gate would (correctly) fail on
+  the **battery** and the baseline would be red. The prefix is
+  therefore built at run time:
+
+  ```python
+  _BAD_HOME = "/home/" + "skanda"
+  ```
+
+  A test harness is **not** an exception to the rule. It is the one
+  place where the defective string has to exist, and it exists there
+  only as a **value**, never as shipped text. (This was found by the
+  gate itself, on the first run of the NEW-DOC-6 family: the battery
+  was carrying the very path it was testing for.)
+
+- **THE GATE IS `verify_no_baked_home_paths()`, AND IT HAS THREE
+  RULES.** The **scan** (no shipped file may name a home directory at
+  all), the **derive** rule (the three build inputs' defaults must come
+  from the user's own home directory), and the **override** rule (they
+  must use `?=`, so the environment can move them). The scan alone
+  would pass a machine-specific root like `/opt/llama.cpp`; the derive
+  rule alone would miss a document. Both are needed, and each has its
+  own mutations.
 
 ---
 

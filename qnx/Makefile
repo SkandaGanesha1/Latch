@@ -779,7 +779,19 @@ guest-governor-infer-initrd:
 #
 # builds the disk whose model asks for 400 mrad -- straight through the
 # signed PERSON keep-out -- so the supervisor can be shown refusing it.
-MODEL ?= /home/skanda/models/SmolLM2-135M-Instruct-Q8_0.gguf
+# WHERE THE LANGUAGE MODEL LIVES.
+#
+# The default is DERIVED from the user's own home directory rather than
+# written down: a repository that names ONE person's home directory is a
+# repository that only builds on that person's machine.  `?=` means the
+# ENVIRONMENT overrides it, so a build machine that keeps the model
+# somewhere else sets `MODEL` and nothing else has to change:
+#
+#     MODEL=/srv/models/SmolLM2-135M-Instruct-Q8_0.gguf make -C qnx ...
+#
+# The model is a BUILD INPUT and is not tracked in this repository: it is
+# 138 MiB, and it is delivered to the guest out of band.
+MODEL ?= $(HOME)/models/SmolLM2-135M-Instruct-Q8_0.gguf
 EXAMPLE_U ?=
 PROMPT ?=
 
