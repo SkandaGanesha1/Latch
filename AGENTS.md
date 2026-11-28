@@ -2181,6 +2181,110 @@ them before touching `qnx/latch_guestd.c`.
   **fails**. The question may only be asked after the restore: before it,
   the handler cannot have run and the answer would be a guess.
 
+### 4l. Facts about the GUEST CONSOLE'S FOLLOW LOOP (C-15)
+
+`latchctl console -f` mirrors the guest kernel console to the operator's
+terminal. It is the **only** way to read what the guest printed: the
+minimal IFS ships no `cat`, no `tail` and no `grep`. The old
+implementation was an endless `for (;;)` with **four** defects, and all
+of them had the same shape — the loop could not tell the difference
+between "nothing right now", "something went wrong" and "stop".
+
+- **`SA_RESTART` DOES NOT EXIST IN SDP 8.0** (already recorded above), so
+  **every** blocking call in a follow loop must handle `EINTR`
+  explicitly. The QNX 8.0 C Library Reference for `nanosleep()`:
+  "The `nanosleep()` function was interrupted by a signal (errno is
+  set)", and `EINTR` is "The `nanosleep()` function was interrupted by a
+  signal". The old code wrote `(void)nanosleep(&ts, NULL)` — it threw
+  away the fact that a signal had just arrived, slept again, and the loop
+  could not be woken by a signal **at all**. A discarded sleep result is
+  the defect in its purest form, and no amount of "the handler runs"
+  fixes it.
+
+- **`read()` RETURNS -1 WITH `errno == EINTR` WHEN IT IS INTERRUPTED
+  BEFORE IT READS ANY DATA.** The QNX 8.0 `read()` reference says so
+  explicitly. `fgets()` therefore returns `NULL` for **three** different
+  reasons — end of file, a read error, and an interrupted read — and
+  only `feof()` / `ferror()` **plus** the `errno` tell them apart. The
+  old code read a `NULL` as "end of file", which silently ends a follow
+  that still had data to deliver.
+
+- **THE END OF FILE IS FINAL ONLY FOR A PIPE OR A FIFO.** The QNX 8.0
+  `read()` reference: "When attempting to read from an empty pipe or
+  FIFO: If no process has the pipe open for writing, `read()` returns 0
+  to indicate the end of file" — and for a device special file "the end
+  of file is **transitory**", because subsequent reads "will work, based
+  on the then-current state of the device". A regular file behaves the
+  same way: it may be appended to at any moment. **The shipped console is
+  a regular file** under `/dev/shmem`, written by the hypervisor's
+  `hostdev >` redirect — so its end of file is TRANSIENT, and a follow
+  that ends there takes the console away from the operator. A socket is
+  treated like a FIFO: the peer closed. The rule is a property of the
+  **source's type**, so the CLI derives it with `fstat()` and the
+  shipped `latch_console_source_eof_is_final()` rather than assuming it.
+
+- **MEASURED: `sigaction(SIGINT, handler)` REPLACES AN INHERITED
+  `SIG_IGN` DISPOSITION** on both SDP 8.0 and glibc — it does **not**
+  fail with `EINVAL`. The strict-POSIX "EINVAL when SIGINT is ignored"
+  rule is not enforced by either implementation. So a `latchctl console
+  -f` started from a script that traps `INT` gets its Ctrl-C back.
+  **Measured consequence, old code vs new code:** with `SIGINT`
+  inherited as ignored, the old command had to be **KILLED** (it never
+  exited); the new one ends itself with status 0 and says "console
+  follow interrupted". `SIGTERM` is installed **first** and is the one
+  that matters: nothing inherits `SIGTERM` as ignored, so it is the
+  signal that *guarantees* the follow is interruptible, and a failure
+  to install it means the follow must refuse to start.
+
+- **THE HANDLER CANNOT DO THE WORK ITSELF.** It cannot print (the stdio
+  functions are not async-signal-safe) and it cannot close the stream.
+  So it sets a **flag**, and the ordinary code reads the flag. The flag
+  is a `volatile sig_atomic_t` because POSIX says that is the only kind
+  of object a signal handler may refer to.
+
+- **THE INSTALL BELONGS TO THE CODE THAT NEEDS IT.** The install lives
+  in the shipped follow loop, **not** in the CLI. A CLI-owned install
+  can be skipped — by a forgotten call, or by a condition that is false
+  — and the follow then loses its only interrupt path while the source
+  still shows an install call. One install path, in the code that needs
+  it, is the arrangement that cannot drift.
+
+- **THE BACKLOG DRAIN AND THE FOLLOW DRAIN HAVE DIFFERENT JOBS.** The
+  backlog drain answers "is there anything left to mirror **right
+  now**?" — for a following command the answer is "no, not right now",
+  which is a CONTINUE. The follow drain answers "has this source
+  reached its **final** end?", and that is the question the source's
+  type answers. Conflating the two makes the in-loop final end
+  **unreachable**: if the backlog drain consumes the final end, the
+  follow ends before it ever starts following, and the decision the
+  source's type makes is never exercised. (This was found by the
+  mutation battery, not by reading — the mutation that removed the
+  in-loop final-end check was **not caught** until the test grew a FIFO
+  whose writer closes *after* the follow has started.)
+
+- **A SOURCE THAT CANNOT BE READ IS AN ERROR, NOT A HANG.** A directory
+  is a real such source: POSIX allows it to be *opened* for reading, and
+  the failure comes at the read (`EISDIR`). A follow that swallowed the
+  error would keep polling a source that can never produce a byte —
+  a hang with a polite-looking face, and the operator would never learn
+  that the console died.
+
+- **THE EXIT STATUS IS A SHIPPED DECISION.** The two outcomes that mean
+  "the follow ended as it should" — the operator's signal, and the
+  source's final end — are zero; **everything else** is non-zero,
+  including the `UNKNOWN` outcome, which was never established and
+  therefore establishes nothing. Deciding "success" at the call site is
+  how an unestablished outcome becomes a zero exit status, and a script
+  would then believe the follow completed normally.
+
+- **A GATE THAT READS A FUNCTION BODY MATCHES ITS DEFINITION'S HEAD —
+  THE RETURN TYPE, THE NAME AND THE OPEN PARENTHESIS.** So the return
+  type and the function name are on **one line** in the shipped headers
+  (the convention every shipped header here already follows), and only
+  the parameter list wraps. A definition whose name starts on the next
+  line is simply not found, and the failure looks like a missing
+  implementation rather than a reformat.
+
 ---
 
 ## 5. What this project must never claim

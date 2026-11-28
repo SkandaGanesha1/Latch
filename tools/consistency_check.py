@@ -3626,6 +3626,558 @@ def verify_guestd_lifecycle():
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+def verify_console_follow_exits():
+    """The guest console's follow loop: it must be able to EXIT (C-15).
+
+    `latchctl console -f` mirrors the guest kernel console to the
+    operator's terminal.  It is the ONLY way to read what the guest
+    printed -- the minimal IFS ships no `cat`, no `tail` and no `grep` --
+    and the old implementation was an endless `for (;;)` with FOUR
+    defects, all of them the same shape:
+
+      * it had NO EXIT CONDITION at all;
+      * it DISCARDED the sleep's result -- and SDP 8.0 has no
+        `SA_RESTART`, so a signal interrupts the sleep, the old code
+        slept again, and the loop could not be woken by a signal AT ALL;
+      * it read a NULL from `fgets()` as "end of file", which is also
+        what an INTERRUPTED read looks like (`errno == EINTR`); and
+      * it treated the end of the file as FINAL, which is wrong for the
+        shipped source: the console is a REGULAR FILE under /dev/shmem
+        that the hypervisor appends to, and the QNX 8.0 `read()`
+        reference says a device special file's end of file is
+        "transitory".
+
+    THE GATE HAS TWO HALVES, AND ONLY ONE OF THEM IS ENOUGH ON ITS OWN.
+
+    The STRUCTURAL half reads the CLI's source and the shipped header:
+    it requires the CLI to CALL the shipped loop (and not to keep its
+    own), the handler to be installed with `sigaction()`, the sleep's
+    result to be DECIDED, the read's NULL to be classified with
+    `feof()`/`ferror()` AND the errno, and the end of the source to be
+    FINAL only where the platform says it is.
+
+    The COMPILED half compiles the shipped header against its own host
+    test and RUNS it.  The test follows a REAL FIFO whose writer
+    closes, follows a REAL growing regular file, and interrupts a REAL
+    child process running the shipped loop with a REAL SIGINT -- so it
+    proves the things the source cannot.
+    """
+    qnx_dir = os.path.join(REPO_ROOT, "qnx")
+    follow_h_path = os.path.join(qnx_dir, "latch_console_follow.h")
+    ctl_path = os.path.join(qnx_dir, "latchctl.c")
+    test_path = os.path.join(qnx_dir, "latch_console_follow_test.c")
+    makefile_path = os.path.join(qnx_dir, "Makefile")
+
+    for p in (follow_h_path, ctl_path, test_path, makefile_path):
+        if not os.path.isfile(p):
+            fail("Required artifact missing: %s" % p)
+
+    with io.open(follow_h_path, encoding="utf-8", errors="replace") as f:
+        follow_h = f.read()
+    with io.open(ctl_path, encoding="utf-8", errors="replace") as f:
+        ctl = f.read()
+    with io.open(test_path, encoding="utf-8", errors="replace") as f:
+        test_src = f.read()
+    with io.open(makefile_path, encoding="utf-8", errors="replace") as f:
+        makefile_text = f.read()
+
+    follow_code = strip_c_comments(follow_h)
+    ctl_code = strip_c_comments(ctl)
+    test_code = strip_c_comments(test_src)
+
+    # --- 1. THE CLI RUNS THE SHIPPED LOOP --------------------------------
+    #
+    # A CLI that keeps its own loop has a follow path that can drift away
+    # from the tested one, and a test of a COPY proves nothing about the
+    # command the operator runs.
+    if "latch_console_follow.h" not in ctl:
+        fail("qnx/latchctl.c must include the shipped "
+             "qnx/latch_console_follow.h, so the operator's command and the "
+             "host test run the SAME loop.")
+    if "latch_console_follow_stream(" not in ctl_code:
+        fail("qnx/latchctl.c must follow the console through the shipped "
+             "latch_console_follow_stream(). A CLI that keeps its own loop "
+             "has a follow path that can drift away from the tested one, "
+             "and a test of a copy proves nothing about the command.")
+
+    console_body = _c_inline_func_body(ctl_code, "do_console")
+    if not console_body:
+        fail("qnx/latchctl.c does not define do_console(): the console "
+             "follow cannot be checked.")
+        return
+    # The follow loop itself must NOT be in the CLI: an endless
+    # `for (;;)` there is the defect this finding is about.
+    if re.search(r"for\s*\(\s*;\s*;\s*\)", console_body):
+        fail("qnx/latchctl.c: do_console() must NOT contain an endless "
+             "`for (;;)` of its own. That loop had NO exit condition, and "
+             "the follow belongs to the shipped "
+             "latch_console_follow_stream(), which can end.")
+
+    # --- 2. THE HANDLER --------------------------------------------------
+    #
+    # `sigaction()`, not `signal()`: the QNX 8.0 C Library Reference
+    # points new applications at it, it makes the handler's lifetime
+    # explicit, and `sa_flags = 0` is the honest spelling on a platform
+    # that has no `SA_RESTART` at all.
+    for sig_name in ("SIGINT", "SIGTERM"):
+        if not re.search(r"sigaction\s*\(\s*" + sig_name + r"\s*,", follow_code):
+            fail("qnx/latch_console_follow.h: %s must be installed with "
+                 "sigaction(). The QNX 8.0 C Library Reference points new "
+                 "applications at sigaction() over signal(), it makes the "
+                 "handler's lifetime explicit (a second %s does the same "
+                 "thing as the first), and `sa_flags = 0` is the honest "
+                 "spelling on a platform with no SA_RESTART."
+                 % (sig_name, sig_name))
+    if re.search(r"signal\s*\(\s*SIG(?:INT|TERM)\s*,", follow_code):
+        fail("qnx/latch_console_follow.h: SIGINT and SIGTERM must be "
+             "installed with sigaction(), not signal(). signal() is the "
+             "BSD-style interface whose handler lifetime is not spelled "
+             "out, and the follow depends on the handler staying "
+             "installed.")
+    if not re.search(r"sa_flags\s*=\s*0\s*;", follow_code):
+        fail("qnx/latch_console_follow.h: the handler's sa_flags must be 0 "
+             "EXPLICITLY. SDP 8.0 has no SA_RESTART at all, so there is no "
+             "restart to ask for, and a flag that is left at whatever the "
+             "compiler put there is not a decision.")
+
+    # The handler may not do the work itself: it cannot print and it
+    # cannot close the stream.  It sets a FLAG, and the loop reads it.
+    handler_body = _c_inline_func_body(follow_code, "latch_console_signal_handler")
+    if not handler_body:
+        fail("qnx/latch_console_follow.h does not define "
+             "latch_console_signal_handler(): the interrupt path cannot be "
+             "checked.")
+        return
+    if "latch_console_terminate_request(" not in handler_body:
+        fail("qnx/latch_console_follow.h: the signal handler must set the "
+             "termination FLAG. The handler cannot do the work itself -- it "
+             "cannot print and it cannot close the stream -- so it says "
+             "WHAT happened and the ordinary code decides what to do.")
+
+    # The flag is shared with the handler, so POSIX says it must be a
+    # `volatile sig_atomic_t` and nothing else.
+    if not re.search(r"static\s+volatile\s+sig_atomic_t\s+"
+                     r"latch_console_terminate_flag\b", follow_code):
+        fail("qnx/latch_console_follow.h: the termination flag shared with "
+             "the signal handler must be declared `static volatile "
+             "sig_atomic_t`. POSIX says a signal handler may refer to NO "
+             "object other than a `volatile sig_atomic_t` one (and errno, "
+             "and only if it restores it).")
+
+    # THE SETTER MUST SET, AND THE READER MUST READ.  The whole
+    # interrupt path is the pair: if the setter does not SET, the signal
+    # is swallowed; if the reader does not READ, the signal is swallowed.
+    # Both are one line each, and both are checked, so neither can be
+    # quietly broken.
+    setter_body = _c_inline_func_body(follow_code,
+                                      "latch_console_terminate_request")
+    if not setter_body:
+        fail("qnx/latch_console_follow.h does not define "
+             "latch_console_terminate_request(): the interrupt path cannot "
+             "be checked.")
+        return
+    m_set = re.search(r"latch_console_terminate_flag\s*=\s*([^;]+);",
+                       setter_body)
+    if not m_set:
+        fail("qnx/latch_console_follow.h: latch_console_terminate_request() "
+             "must SET the termination flag. A setter that does not set it "
+             "means the signal is swallowed -- and a follow that cannot be "
+             "interrupted is a hang.")
+    elif not re.search(r"[1-9][0-9]*", m_set.group(1)):
+        fail("qnx/latch_console_follow.h: latch_console_terminate_request() "
+             "must set the termination flag to a NON-ZERO value. Setting it "
+             "to zero means the flag never changes, so the signal is "
+             "swallowed.")
+
+    reader_body = _c_inline_func_body(follow_code,
+                                      "latch_console_terminate_requested")
+    if not reader_body:
+        fail("qnx/latch_console_follow.h does not define "
+             "latch_console_terminate_requested(): the interrupt path "
+             "cannot be checked.")
+        return
+    if "latch_console_terminate_flag" not in reader_body:
+        fail("qnx/latch_console_follow.h: "
+             "latch_console_terminate_requested() must READ the termination "
+             "flag. A reader that does not read it means the signal is "
+             "swallowed -- and a follow that cannot be interrupted is a "
+             "hang.")
+
+    # --- 3. THE LOOP READS THE FLAG --------------------------------------
+    loop_body = _c_inline_func_body(follow_code, "latch_console_follow_stream")
+    if not loop_body:
+        fail("qnx/latch_console_follow.h does not define "
+             "latch_console_follow_stream(): the shipped follow loop is "
+             "missing, so there is no single tested implementation of it.")
+        return
+    if "latch_console_terminate_requested(" not in loop_body:
+        fail("qnx/latch_console_follow.h: the follow loop must READ the "
+             "termination flag. A loop that cannot be interrupted is a "
+             "HANG, and the operator's Ctrl-C is the way out.")
+
+    # --- 4. THE SLEEP'S RESULT IS DECIDED, NOT DISCARDED -----------------
+    #
+    # This is the defect in its purest form: `(void)nanosleep(...)` threw
+    # away the fact that SDP 8.0 (which has no SA_RESTART) had just told
+    # us a signal arrived.
+    if re.search(r"\(\s*void\s*\)\s*nanosleep\s*\(", follow_code):
+        fail("qnx/latch_console_follow.h: the sleep's result must NOT be "
+             "discarded. SDP 8.0 has no SA_RESTART, so a signal interrupts "
+             "the sleep and nanosleep() returns -1 with errno == EINTR; "
+             "throwing that away is what made the loop impossible to wake.")
+    if "nanosleep(" not in loop_body:
+        fail("qnx/latch_console_follow.h: the follow loop must poll with "
+             "nanosleep(), so it waits between reads instead of spinning.")
+    if "latch_console_sleep_decide(" not in loop_body:
+        fail("qnx/latch_console_follow.h: the follow loop must DECIDE the "
+             "sleep's result through latch_console_sleep_decide(), so an "
+             "interrupted sleep is a RETRY and not a silent repeat.")
+
+    # --- 5. THE READ'S NULL IS CLASSIFIED -------------------------------
+    drain_body = _c_inline_func_body(follow_code, "latch_console_drain")
+    if not drain_body:
+        fail("qnx/latch_console_follow.h does not define "
+             "latch_console_drain(): the shipped drain is missing, so the "
+             "errno is read in no single place.")
+        return
+    if "feof(" not in drain_body or "ferror(" not in drain_body:
+        fail("qnx/latch_console_follow.h: a NULL from fgets() must be "
+             "classified with feof() and ferror(). fgets() returns NULL for "
+             "THREE reasons -- end of file, a read error, and an "
+             "interrupted read -- and only feof()/ferror() tell the first "
+             "two apart.")
+    if not re.search(r"errno\s*=\s*0\s*;", drain_body):
+        fail("qnx/latch_console_follow.h: the errno must be CLEARED before "
+             "the read, or a stale errno would be read as the read's own.")
+    if not re.search(r"(?:int|read_errno)\s+\w*\s*=\s*errno\s*;", drain_body):
+        fail("qnx/latch_console_follow.h: the errno must be READ "
+             "immediately after the read. waitpid()-style reasoning "
+             "applies here: a NULL from fgets() does not say WHETHER the "
+             "read was interrupted (EINTR) or failed, and only the errno "
+             "tells them apart.")
+    if "latch_console_read_decide(" not in drain_body:
+        fail("qnx/latch_console_follow.h: the drain must DECIDE the read's "
+             "outcome through latch_console_read_decide(), so an "
+             "interrupted read is retried rather than mistaken for the end "
+             "of the file.")
+
+    # --- 5b. EVERY STEP THE LOOP TAKES MUST BE CHECKED FOR AN ERROR -----
+    #
+    # A step that can be an ERROR must be RETURNED on.  A follow that
+    # swallows a failed read keeps polling a source that can never
+    # produce another byte, and the operator never learns that the
+    # console died.
+    #
+    # The COMPILED half cannot reach this one on its own: the first
+    # failed read is caught by the BACKLOG drain's error check, so the
+    # IN-LOOP drain's error check is only reachable for a source that
+    # reads once and then fails -- which is not something a portable
+    # host test can manufacture.  So the structural half carries it.
+    #
+    # The check is per-STEP, not per-count: for every call that
+    # produces a step, the text between that call and the next one must
+    # check the ERROR outcome and RETURN on it.  A count would be
+    # brittle -- a harmless refactor would change it -- while the
+    # property itself cannot be refactored away.
+    step_calls = [m.start() for m in
+                  re.finditer(r"latch_console_(?:drain|sleep_decide)\s*\(",
+                              loop_body)]
+    for i, pos in enumerate(step_calls):
+        end = step_calls[i + 1] if i + 1 < len(step_calls) else len(loop_body)
+        segment = loop_body[pos:end]
+        if "LATCH_CONSOLE_STEP_ERROR" not in segment:
+            fail("qnx/latch_console_follow.h: every step the follow loop "
+                 "takes must be checked for LATCH_CONSOLE_STEP_ERROR, and "
+                 "an error must END the follow. A follow that swallows a "
+                 "failed read keeps polling a source that can never "
+                 "produce another byte, and the operator never learns "
+                 "that the console died.")
+            break
+        if not re.search(r"return\s+res\s*;", segment):
+            fail("qnx/latch_console_follow.h: an ERROR outcome must END "
+                 "the follow -- the loop must RETURN on it, not carry on "
+                 "polling a source that just failed.")
+            break
+
+    # --- 6. THE END OF THE SOURCE IS FINAL ONLY WHERE IT IS --------------
+    read_body = _c_inline_func_body(follow_code, "latch_console_read_decide")
+    if not read_body:
+        fail("qnx/latch_console_follow.h does not define "
+             "latch_console_read_decide(): the end-of-file decision is "
+             "missing.")
+        return
+    if "stop_at_eof" not in read_body:
+        fail("qnx/latch_console_follow.h: the end-of-file decision must be "
+             "conditioned on whether THIS source's end is final. The QNX "
+             "8.0 read() reference says a device special file's end of "
+             "file is \"transitory\", and the shipped console is a regular "
+             "file the hypervisor appends to -- so ending the follow there "
+             "would take the console away from the operator.")
+    if not re.search(r"stop_at_eof\s*\?\s*LATCH_CONSOLE_STEP_STOP_EOF", read_body):
+        fail("qnx/latch_console_follow.h: the final end of the source must "
+             "be the STOP_EOF outcome, and the transient one must not be.")
+
+    # THE TWO DRAINS HAVE DIFFERENT JOBS.
+    #
+    # The BACKLOG drain answers "is there anything left to mirror RIGHT
+    # NOW?" -- and for a following command the answer is "no, not right
+    # now".  The FOLLOW drain answers "has this source reached its FINAL
+    # end?", and that is the question the source's TYPE answers.
+    #
+    # Conflating the two is how the in-loop final end becomes
+    # UNREACHABLE: if the backlog drain consumes the final end, the
+    # follow ends before it ever starts following, and the decision the
+    # source's type makes is never exercised.
+    m_backlog = re.search(r"bool\s+stop_at_eof\s*=\s*([^;]+);", loop_body)
+    if not m_backlog:
+        fail("qnx/latch_console_follow.h: the follow loop must decide the "
+             "BACKLOG drain's end-of-file condition explicitly, with a "
+             "`stop_at_eof` of its own.")
+    elif "follow" not in m_backlog.group(1):
+        fail("qnx/latch_console_follow.h: the BACKLOG drain's end-of-file "
+             "condition must be conditioned on `follow`. A non-following "
+             "read ends at the end of the data; a following one keeps "
+             "waiting, and the source's permanence is the FOLLOW drain's "
+             "question to answer.")
+    if not re.search(r"latch_console_drain\s*\([^;]*?opt->eof_is_final",
+                     loop_body, re.S):
+        fail("qnx/latch_console_follow.h: the FOLLOW drain must be given "
+             "`opt->eof_is_final`, so the decision the source's type "
+             "makes is the one the loop acts on.")
+
+    # The rule itself: a FIFO and a socket have a FINAL end; a regular
+    # file and a device do not.
+    src_body = _c_inline_func_body(follow_code,
+                                   "latch_console_source_eof_is_final")
+    if not src_body:
+        fail("qnx/latch_console_follow.h does not define "
+             "latch_console_source_eof_is_final(): the rule that decides "
+             "whether a source's end is final is missing.")
+        return
+    for macro, why in (("S_ISFIFO", "a FIFO's end is final -- no writer "
+                                   "means no more bytes"),
+                       ("S_ISSOCK", "a socket's end is final -- the peer "
+                                   "closed")):
+        if macro not in src_body:
+            fail("qnx/latch_console_follow.h: the source's end-of-file rule "
+                 "must consult %s, because %s." % (macro, why))
+    for macro, why in (("S_ISREG", "a regular file's end is TRANSIENT -- "
+                                  "the shipped console is one"),
+                       ("S_ISCHR", "a device special file's end is "
+                                  "TRANSIENT -- the QNX 8.0 read() "
+                                  "reference says so")):
+        if re.search(macro + r"\s*\)", src_body):
+            fail("qnx/latch_console_follow.h: the source's end-of-file rule "
+                 "must NOT treat %s as final, because %s." % (macro, why))
+
+    # The CLI must DERIVE the rule from the source, not assume it.
+    if "fstat(" not in console_body:
+        fail("qnx/latchctl.c: do_console() must fstat() the source, so "
+             "whether its end-of-file is final is DERIVED from the "
+             "source's type rather than assumed.")
+    if "latch_console_source_eof_is_final(" not in console_body:
+        fail("qnx/latchctl.c: do_console() must use the shipped "
+             "latch_console_source_eof_is_final() rather than deciding the "
+             "rule itself -- a second implementation of the rule can drift "
+             "away from the tested one.")
+
+    # ... and it must USE the rule's answer, not merely CALL it.  A CLI
+    # that calls the predicate and then overwrites the answer with a
+    # hard-coded `true` would pass every check above and still treat a
+    # growing regular file as a dead pipe -- which is the defect this
+    # finding is about.
+    m_derive = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"
+                         r"latch_console_source_eof_is_final\s*\(",
+                         console_body)
+    if not m_derive:
+        fail("qnx/latchctl.c: do_console() must ASSIGN the shipped "
+             "latch_console_source_eof_is_final()'s answer to a variable. "
+             "A CLI that calls the rule and then hard-codes the answer "
+             "treats a growing regular file as a dead pipe -- which is the "
+             "defect this finding is about.")
+    else:
+        lhs = m_derive.group(1)
+        if not re.search(r"\.eof_is_final\s*=\s*" + re.escape(lhs) + r"\b",
+                         console_body):
+            fail("qnx/latchctl.c: do_console() must pass the shipped rule's "
+                 "answer (`%s`) to the follow as its `eof_is_final`, not a "
+                 "different value. A hard-coded answer would treat the "
+                 "shipped console -- a growing regular file -- as a dead "
+                 "pipe." % lhs)
+
+    # The install belongs to the SHIPPED LOOP, and to nothing else.
+    # A CLI that owned the install could forget it -- or could guard it
+    # behind a condition that is false -- and the follow would silently
+    # lose its only interrupt path while the source still showed an
+    # install call.
+    if "latch_console_install_handler(" in console_body:
+        fail("qnx/latchctl.c: do_console() must NOT install the signal "
+             "handler itself. The install belongs to the shipped follow "
+             "loop, which is the code that NEEDS it: a CLI-owned install "
+             "can be skipped by a condition and the follow would then "
+             "lose its only interrupt path while the source still showed "
+             "an install call.")
+    if "latch_console_install_handler(" not in loop_body:
+        fail("qnx/latch_console_follow.h: the shipped follow loop must "
+             "install the signal handler with latch_console_install_handler(). "
+             "A follow with no handler can only end at a final end of file, "
+             "so the operator's Ctrl-C would do nothing at all.")
+
+    # --- 6b. THE EXIT STATUS IS A SHIPPED DECISION -----------------------
+    #
+    # The command's exit status says whether the follow SUCCEEDED, and
+    # the UNKNOWN outcome -- an outcome that was never established -- must
+    # NOT be a success.  The decision lives in the shipped header so that
+    # there is ONE definition of "this follow succeeded".
+    if "latch_console_step_exit_status(" not in console_body:
+        fail("qnx/latchctl.c: do_console() must take its exit status from "
+             "the shipped latch_console_step_exit_status(). Deciding "
+             "\"success\" at the call site is how an UNESTABLISHED outcome "
+             "becomes a zero exit status -- and a script would believe the "
+             "follow completed normally when nothing established that.")
+    exit_body = _c_inline_func_body(follow_code,
+                                    "latch_console_step_exit_status")
+    if not exit_body:
+        fail("qnx/latch_console_follow.h does not define "
+             "latch_console_step_exit_status(): the rule that decides "
+             "whether the follow succeeded is missing.")
+        return
+    for good in ("LATCH_CONSOLE_STEP_STOP_SIGNAL",
+                 "LATCH_CONSOLE_STEP_STOP_EOF"):
+        if good not in exit_body:
+            fail("qnx/latch_console_follow.h: %s must be a SUCCESSFUL exit "
+                 "-- the follow ended as it should." % good)
+    if "LATCH_CONSOLE_STEP_UNKNOWN" in exit_body:
+        fail("qnx/latch_console_follow.h: the UNKNOWN outcome must NOT be "
+             "named in latch_console_step_exit_status(). An outcome that "
+             "was never established establishes NOTHING, so it must fail "
+             "closed rather than be reported as a success.")
+
+    # --- 7. THE DECISIONS FAIL CLOSED ------------------------------------
+    if not re.search(r"LATCH_CONSOLE_STEP_UNKNOWN\s*=\s*0", follow_code):
+        fail("qnx/latch_console_follow.h: the ZERO value of the outcome "
+             "enum must be LATCH_CONSOLE_STEP_UNKNOWN. A decision "
+             "variable that was never assigned must establish NOTHING -- "
+             "a zeroed outcome must not be mistaken for 'keep going'.")
+    if re.search(r"LATCH_CONSOLE_STEP_CONTINUE\s*=\s*0", follow_code):
+        fail("qnx/latch_console_follow.h: LATCH_CONSOLE_STEP_CONTINUE must "
+             "NOT be the zero value. A zeroed decision variable must "
+             "establish nothing, not continue.")
+
+    # --- 8. THE TEST, THE SUITE, AND THE BUILD ---------------------------
+    for fn in ("latch_console_sleep_decide(", "latch_console_read_decide(",
+               "latch_console_source_eof_is_final(",
+               "latch_console_follow_stream(", "latch_console_install_handler(",
+               "latch_console_step_exit_status("):
+        if fn not in test_code:
+            fail("qnx/latch_console_follow_test.c must call the shipped %s. "
+                 "A test that re-implements the decision proves nothing "
+                 "about the decision." % fn)
+
+    if "latch-console-follow-check" not in makefile_text:
+        fail("qnx/Makefile has no `latch-console-follow-check` target: the "
+             "console follow has no proof at all.")
+    gov_target = ""
+    m_gov = re.search(r"(?ms)^check-governor:(.*?)(?=^\S)", makefile_text)
+    if m_gov:
+        gov_target = m_gov.group(1)
+    if "latch-console-follow-check" not in gov_target:
+        fail("qnx/Makefile's check-governor target must RUN "
+             "latch-console-follow-check, or the console follow is not part "
+             "of the regression suite.")
+    if "latch_console_follow_test" not in makefile_text:
+        fail("qnx/Makefile does not build qnx/latch_console_follow_test.c: "
+             "the host test is a file nobody runs.")
+
+    # The CLI's build rule must DEPEND on the shipped header.
+    m_rule = re.search(r"(?ms)^\$\(LATCHCTL_BIN\):(.*?)\n\n", makefile_text)
+    if not m_rule:
+        fail("qnx/Makefile has no rule for $(LATCHCTL_BIN): the console "
+             "command is not built.")
+    elif "latch_console_follow.h" not in m_rule.group(1):
+        fail("qnx/Makefile's $(LATCHCTL_BIN) rule must depend on "
+             "latch_console_follow.h, so a change to the shipped decisions "
+             "rebuilds the command that runs them.")
+
+    # --- 9. THE COMPILED HALF ---------------------------------------------
+    cc = _c_compiler()
+    if cc is None:
+        fail("no C compiler is available, so the console follow was NOT "
+             "proved: the shipped qnx/latch_console_follow.h has to "
+             "compile against its own host test and the test has to PASS. "
+             "A skipped proof is a hole in the proof.")
+    else:
+        tmp = tempfile.mkdtemp(prefix="latch_console_follow_")
+        try:
+            test_bin = os.path.join(tmp, "latch_console_follow_test")
+            comp = subprocess.run(
+                [cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                 "-D_POSIX_C_SOURCE=200809L", "-DLATCH_HOST_SIM",
+                 "-I", qnx_dir, test_path, "-o", test_bin,
+                 "-lpthread", "-lrt", "-lm"],
+                capture_output=True, text=True, timeout=180)
+            if comp.returncode != 0:
+                fail("the shipped qnx/latch_console_follow.h does not "
+                     "compile against its own host test: %s. The console "
+                     "follow has to be reachable from a HOST test, or the "
+                     "properties it encodes cannot be proved off-target."
+                     % (comp.stderr.strip() or comp.stdout.strip()))
+            else:
+                run = subprocess.run([test_bin], capture_output=True, text=True,
+                                     timeout=180)
+                if run.returncode != 0:
+                    detail = (run.stdout.strip() or run.stderr.strip() or
+                              "exit status %d" % run.returncode)
+                    fail("the console follow does NOT hold: %s. A follow "
+                         "loop must be interruptible (a REAL SIGINT must "
+                         "end it), it must not end at a TRANSIENT end of "
+                         "file (the shipped console is a growing regular "
+                         "file), it must end at a FINAL end (a FIFO whose "
+                         "writer closed), and an interrupted read or sleep "
+                         "must be a RETRY and not an error."
+                         % detail)
+                else:
+                    # The check COUNT is part of the proof: a gutted test
+                    # that still exits 0 must not pass the gate.
+                    m_counts = re.search(r"==\s*(\d+)\s+checks,\s*(\d+)\s+"
+                                         r"failures\s*==", run.stdout)
+                    if not m_counts:
+                        fail("the console follow's host test did not report "
+                             "its check count. The gate cannot tell a "
+                             "gutted test from a real one without it: %s"
+                             % run.stdout.strip())
+                    else:
+                        n_checks = int(m_counts.group(1))
+                        n_fail = int(m_counts.group(2))
+                        if n_fail != 0:
+                            fail("the console follow's host test reported %d "
+                                 "failures." % n_fail)
+                        if n_checks < 35:
+                            fail("the console follow's host test ran only %d "
+                                 "checks. The suite has to cover the "
+                                 "decisions AND the behavioural half (the "
+                                 "real FIFO, the real growing file, the "
+                                 "real SIGINT), so a gutted test that still "
+                                 "exits 0 cannot pass this gate."
+                                 % n_checks)
+                        pass_check("C-15 console follow: the loop is the "
+                                   "SHIPPED one, the handler is installed "
+                                   "with sigaction() and sets a flag, the "
+                                   "sleep's result is DECIDED (SDP 8.0 has "
+                                   "no SA_RESTART, so an interrupted sleep "
+                                   "is a RETRY), a NULL from fgets() is "
+                                   "classified with feof()/ferror() AND the "
+                                   "errno, the end of the source is FINAL "
+                                   "only for a FIFO or a socket, and the "
+                                   "follow ENDS on a signal or on a final "
+                                   "end -- the shipped host test ran %d "
+                                   "checks against REAL inputs, including a "
+                                   "REAL SIGINT to a REAL child"
+                                   % n_checks)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 def verify_guestctl_is_guarded():
     """The guest-control node: TWO independent gates, and a named grant."""
     qnx_dir = os.path.join(REPO_ROOT, "qnx")
@@ -9061,6 +9613,28 @@ def main():
     # host test runs the daemon's own code against REAL child processes.
     # See `verify_guestd_lifecycle()`.
     verify_guestd_lifecycle()
+
+    # --- THE GUEST CONSOLE'S FOLLOW LOOP MUST BE ABLE TO EXIT (C-15) ----
+    #
+    # `latchctl console -f` mirrors the guest kernel console to the
+    # operator's terminal -- the ONLY way to read what the guest
+    # printed, because the minimal IFS ships no `cat`, no `tail` and no
+    # `grep`.  The old implementation was an endless `for (;;)` with FOUR
+    # defects, all of them the same shape: it had no exit condition at
+    # all; it DISCARDED the sleep's result (and SDP 8.0 has no
+    # `SA_RESTART`, so a signal interrupted the sleep and the old code
+    # slept again -- the loop could not be woken by a signal AT ALL); it
+    # read a NULL from `fgets()` as "end of file", which is also what an
+    # INTERRUPTED read looks like; and it treated the end of the file as
+    # final, which is wrong for the shipped source -- the console is a
+    # REGULAR FILE under /dev/shmem that the hypervisor appends to.
+    #
+    # The decisions AND the loop now live in the shipped
+    # `qnx/latch_console_follow.h`, and `qnx/latchctl.c` CALLS them -- so
+    # a host test runs the operator's own command, against REAL inputs.
+    # See `verify_console_follow_exits()`.
+    verify_console_follow_exits()
+
 
 
     # --- THE LPR2 PROPOSAL'S SIZE, AND WHAT THE DOCUMENTS SAY (NEW-DOC-4)

@@ -23,12 +23,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <time.h>
 
 #include "latch_protocol.h"
 #include "latch_manifest.h"
 #include "latch_hex.h"
+#include "latch_console_follow.h"
 
 static const char *mode_name(uint16_t m) {
     switch (m) {
@@ -85,6 +87,7 @@ static void print_usage(const char *prog) {
             "  manifest-verify <path> [sha256]    Verify manifest integrity, admissibility & sidecar\n"
             "  console [path] [-f]                Mirror the guest kernel console (default\n"
             "                                      /dev/shmem/guest_console.log); -f follows\n"
+            "                                      until Ctrl-C or the source's final end\n"
             "  guest-status                       Report the guest VM lifecycle state\n"
             "  guest-restart [--timeout <sec>]    Stop the guest VM, OBSERVE the writer-session\n"
             "                                      handoff, then start it again\n",
@@ -98,6 +101,25 @@ static void print_usage(const char *prog) {
  * `hostdev >/dev/shmem/guest_console.log`. The minimal IFS ships no `cat`,
  * `tail` or `grep`, so this is the supported way for an operator (or a judge)
  * to read what the guest kernel printed.
+ *
+ * THE FOLLOW LOOP IS NOT HERE (C-15).  It lives in the shipped header
+ * `qnx/latch_console_follow.h`, and this function CALLS it -- so the host
+ * test exercises the operator's own code and not a copy of it.
+ *
+ * The old implementation was an endless `for (;;)` that slept, cleared the
+ * error indicator and read again, and it had FOUR defects: it had no exit
+ * condition at all; it DISCARDED the sleep's result (and SDP 8.0 has no
+ * `SA_RESTART`, so a signal interrupts the sleep and the old code slept
+ * again -- the loop could not be woken by a signal AT ALL); it read a NULL
+ * from `fgets()` as "end of file" (which is also what an INTERRUPTED read
+ * looks like); and it treated the end of the file as final, which is wrong
+ * for the shipped source -- the console is a REGULAR FILE under /dev/shmem
+ * that the hypervisor appends to, and the QNX 8.0 `read()` reference says
+ * a device special file's end of file is "transitory".
+ *
+ * The follow now ends when the operator interrupts it (Ctrl-C), or when
+ * the source reaches a FINAL end (a FIFO whose writer closed), or when it
+ * fails -- and it says which.
  */
 static int do_console(const char *path, bool follow) {
     FILE *fp = fopen(path, "r");
@@ -108,28 +130,102 @@ static int do_console(const char *path, bool follow) {
     printf("=== LATCH guest console: %s ===\n", path);
     fflush(stdout);
 
+    /*
+     * IS THIS SOURCE'S END-OF-FILE FINAL?
+     *
+     * The rule is the PLATFORM's, and it is DERIVED from the source's
+     * type rather than assumed: a FIFO (no writer means no more bytes)
+     * and a socket (the peer closed) have a final end, while a regular
+     * file and a device special file do not -- the QNX 8.0 `read()`
+     * reference says of a device that "the end of file is transitory",
+     * and the shipped console is a regular file under /dev/shmem that
+     * the hypervisor appends to.
+     */
+    bool eof_is_final = false;
+    struct stat st;
+    if (fstat(fileno(fp), &st) == 0) {
+        eof_is_final = latch_console_source_eof_is_final(st.st_mode);
+    } else {
+        /* Not knowing is NOT a reason to stop: a follow that ends
+         * early takes the console away from the operator. */
+        fprintf(stderr, "latchctl: cannot stat '%s' (%s); assuming the "
+                        "console may still produce data.\n",
+                path, strerror(errno));
+    }
+
+    /*
+     * THE SIGNAL HANDLER IS INSTALLED BY THE SHIPPED FOLLOW LOOP, NOT
+     * HERE.
+     *
+     * The install belongs to the code that NEEDS it.  If the CLI owned
+     * it, the CLI could forget it -- or could guard it behind a
+     * condition that is false -- and the follow would silently lose its
+     * only interrupt path while the source still showed an install
+     * call.  The shipped loop installs it when it is following, and
+     * refuses to start if the install FAILS: a follow with no reliable
+     * interrupt path is the hang this finding is about, so it must not
+     * be entered at all.
+     *
+     * The handler cannot do the work itself -- it cannot print and it
+     * cannot close the stream -- so it sets a FLAG, and the follow loop
+     * reads the flag.  The handler is installed with `sigaction()`, with
+     * `sa_flags = 0`: SDP 8.0 has no `SA_RESTART` at all, so there is
+     * no restart to ask for, and `sigaction()` also makes the handler's
+     * lifetime explicit -- it stays installed, so a SECOND Ctrl-C does
+     * the same thing as the first.
+     */
+
     char line[512];
-    while (fgets(line, sizeof(line), fp) != NULL) {
-        fputs(line, stdout);
-        fflush(stdout);
+    latch_console_follow_options_t opt;
+    opt.fp           = fp;
+    opt.out          = stdout;
+    opt.follow       = follow;
+    opt.eof_is_final = eof_is_final;
+    opt.poll_ns      = LATCH_CONSOLE_POLL_NS;
+    opt.line         = line;
+    opt.line_size    = sizeof(line);
+
+    latch_console_follow_result_t res = latch_console_follow_stream(&opt);
+    fclose(fp);
+
+    switch (res.outcome) {
+    case LATCH_CONSOLE_STEP_STOP_SIGNAL:
+        /* THE OPERATOR'S Ctrl-C.  A clean, intentional stop. */
+        fprintf(stderr, "latchctl: console follow interrupted; %llu line(s) "
+                        "mirrored.\n", (unsigned long long)res.lines);
+        break;
+    case LATCH_CONSOLE_STEP_STOP_EOF:
+        /* THE SOURCE REACHED A FINAL END. */
+        fprintf(stderr, "latchctl: console follow ended; %llu line(s) mirrored.\n",
+                (unsigned long long)res.lines);
+        break;
+    case LATCH_CONSOLE_STEP_ERROR:
+        fprintf(stderr, "latchctl: the console follow failed: %s\n",
+                strerror(res.err));
+        break;
+    case LATCH_CONSOLE_STEP_CONTINUE:
+    case LATCH_CONSOLE_STEP_RETRY:
+    case LATCH_CONSOLE_STEP_UNKNOWN:
+    default:
+        /* FAIL CLOSED: an outcome that was never established is not a
+         * success. */
+        fprintf(stderr, "latchctl: the console follow ended without an "
+                        "established outcome; %llu line(s) mirrored.\n",
+                (unsigned long long)res.lines);
+        break;
     }
 
-    if (!follow) {
-        fclose(fp);
-        return 0;
-    }
-
-    /* Follow mode: poll the file for appended bytes. */
-    for (;;) {
-        struct timespec ts = { .tv_sec = 0, .tv_nsec = 200000000L };
-        (void)nanosleep(&ts, NULL);
-        clearerr(fp);
-        while (fgets(line, sizeof(line), fp) != NULL) {
-            fputs(line, stdout);
-            fflush(stdout);
-        }
-    }
-    /* NOTREACHED */
+    /*
+     * THE EXIT STATUS IS A SHIPPED DECISION, NOT A LOCAL ONE.
+     *
+     * The two outcomes that mean "the follow ended as it should" are
+     * zero; everything else -- including the UNKNOWN one, which
+     * establishes nothing -- is non-zero.  The decision lives in the
+     * shipped header so that there is ONE definition of "this follow
+     * succeeded", and so that the host test can prove the UNKNOWN case
+     * is not a success.
+     */
+    return latch_console_step_exit_status(res.outcome);
 }
 
 static int do_status(int fd) {

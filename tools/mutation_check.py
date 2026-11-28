@@ -2281,6 +2281,203 @@ MUTATIONS = [
      "qnx/latch_guestd.c",
      [("static volatile sig_atomic_t g_last_exit = 0;",
        "static volatile uint32_t g_last_exit = 0u;")]),
+    # ------------------------------------------------------------------
+    #
+    # `latchctl console -f` mirrors the guest kernel console to the
+    # operator's terminal.  It is the ONLY way to read what the guest
+    # printed -- the minimal IFS ships no `cat`, no `tail` and no `grep`
+    # -- and the old implementation was an endless `for (;;)` with FOUR
+    # defects, all of them the same shape:
+    #
+    #   * it had NO EXIT CONDITION at all;
+    #   * it DISCARDED the sleep's result -- and SDP 8.0 has no
+    #     `SA_RESTART`, so a signal interrupted the sleep, the old code
+    #     slept again, and the loop could not be woken by a signal AT
+    #     ALL;
+    #   * it read a NULL from `fgets()` as "end of file", which is also
+    #     what an INTERRUPTED read looks like (`errno == EINTR`); and
+    #   * it treated the end of the file as FINAL, which is wrong for the
+    #     shipped source: the console is a REGULAR FILE under /dev/shmem
+    #     that the hypervisor appends to, and the QNX 8.0 `read()`
+    #     reference says a device special file's end of file is
+    #     "transitory".
+    #
+    # The decisions AND the loop now live in the shipped
+    # `qnx/latch_console_follow.h`, and `qnx/latchctl.c` CALLS them.
+
+    ("C-15: the CLI keeps its OWN endless follow loop (the defect itself -- "
+     "the command has no exit condition, so it can only be killed)",
+     "qnx/latchctl.c",
+     [("    latch_console_follow_result_t res = latch_console_follow_stream(&opt);\n"
+       "    fclose(fp);",
+       "    latch_console_follow_result_t res;\n"
+       "    res.outcome = LATCH_CONSOLE_STEP_UNKNOWN;\n"
+       "    res.err = 0;\n"
+       "    res.lines = 0u;\n"
+       "    for (;;) {\n"
+       "        char buf[512];\n"
+       "        if (fgets(buf, sizeof(buf), fp) != NULL) {\n"
+       "            fputs(buf, stdout);\n"
+       "            fflush(stdout);\n"
+       "        }\n"
+       "    }\n"
+       "    fclose(fp);")]),
+
+    ("C-15: the shipped loop does not install the signal handler (a follow "
+     "with no handler can only end at a final end of file, so the "
+     "operator's Ctrl-C does nothing at all)",
+     "qnx/latch_console_follow.h",
+     [("    if (opt->follow && !latch_console_install_handler()) {",
+       "    if (0 && !latch_console_install_handler()) {")]),
+
+    ("C-15: the CLI CALLS the shipped permanence rule and then IGNORES its "
+     "answer (the shipped console is a growing regular file, and hard-coding "
+     "'the end is final' takes the console away from the operator)",
+     "qnx/latchctl.c",
+     [("        eof_is_final = latch_console_source_eof_is_final(st.st_mode);",
+       "        (void)latch_console_source_eof_is_final(st.st_mode);\n"
+       "        eof_is_final = true;")]),
+
+    ("C-15: the CLI reports success for an outcome it never established (an "
+     "UNESTABLISHED outcome must fail closed -- a script would believe the "
+     "follow completed normally when nothing established that)",
+     "qnx/latchctl.c",
+     [("    return latch_console_step_exit_status(res.outcome);",
+       "    return 0;")]),
+
+    ("C-15: the handler is installed with signal() again instead of "
+     "sigaction() (signal()'s handler lifetime is not spelled out, and the "
+     "follow depends on the handler staying installed)",
+     "qnx/latch_console_follow.h",
+     [("    if (sigaction(SIGTERM, &sa, NULL) != 0) {",
+       "    if (signal(SIGTERM, sa.sa_handler) == SIG_ERR) {")]),
+
+    ("C-15: the termination flag shared with the signal handler is a plain "
+     "`volatile int` again (POSIX says a signal handler may refer to NO "
+     "object other than a `volatile sig_atomic_t` one)",
+     "qnx/latch_console_follow.h",
+     [("static volatile sig_atomic_t latch_console_terminate_flag = 0;",
+       "static volatile int latch_console_terminate_flag = 0;")]),
+
+    ("C-15: the termination flag is never SET (the signal is swallowed and "
+     "the loop can only be killed -- only the COMPILED half of the gate "
+     "can catch this, and it catches it by the child's DEADLINE)",
+     "qnx/latch_console_follow.h",
+     [("static inline void latch_console_terminate_request(void) {\n"
+       "    latch_console_terminate_flag = 1;\n"
+       "}",
+       "static inline void latch_console_terminate_request(void) {\n"
+       "    latch_console_terminate_flag = 0;\n"
+       "}")]),
+
+    ("C-15: the termination flag is never READ (the signal is swallowed and "
+     "the loop can only be killed -- only the COMPILED half of the gate "
+     "can catch this, and it catches it by the child's DEADLINE)",
+     "qnx/latch_console_follow.h",
+     [("static inline bool latch_console_terminate_requested(void) {\n"
+       "    return latch_console_terminate_flag != 0;\n"
+       "}",
+       "static inline bool latch_console_terminate_requested(void) {\n"
+       "    return false;\n"
+       "}")]),
+
+    ("C-15: the sleep's result is DISCARDED again (SDP 8.0 has no "
+     "SA_RESTART, so a signal interrupts the sleep, the old code slept "
+     "again, and the loop could not be woken by a signal AT ALL)",
+     "qnx/latch_console_follow.h",
+     [("        int sleep_rc = nanosleep(&ts, NULL);\n"
+       "        int sleep_errno = errno;",
+       "        (void)nanosleep(&ts, NULL);\n"
+       "        int sleep_rc = 0;\n"
+       "        int sleep_errno = 0;")]),
+
+    ("C-15: an INTERRUPTED sleep is read as an ERROR (it is a RETRY -- the "
+     "signal arrived and the loop must wake up, not give up)",
+     "qnx/latch_console_follow.h",
+     [("    if (sleep_errno == EINTR) {\n"
+       "        return LATCH_CONSOLE_STEP_RETRY;\n"
+       "    }",
+       "    if (sleep_errno == EINTR) {\n"
+       "        return LATCH_CONSOLE_STEP_ERROR;\n"
+       "    }")]),
+
+    ("C-15: an INTERRUPTED read is read as the END OF FILE (an interrupted "
+     "read is emphatically NOT an end of file -- it is a RETRY)",
+     "qnx/latch_console_follow.h",
+     [("        return (read_errno == EINTR) ? LATCH_CONSOLE_STEP_RETRY\n"
+       "                                      : LATCH_CONSOLE_STEP_ERROR;",
+       "        return (read_errno == EINTR) ? LATCH_CONSOLE_STEP_STOP_EOF\n"
+       "                                      : LATCH_CONSOLE_STEP_ERROR;")]),
+
+    ("C-15: a TRANSIENT end of file stops the follow (the shipped console "
+     "is a growing regular file, so ending there loses the console)",
+     "qnx/latch_console_follow.h",
+     [("        return stop_at_eof ? LATCH_CONSOLE_STEP_STOP_EOF\n"
+       "                           : LATCH_CONSOLE_STEP_CONTINUE;",
+       "        (void)stop_at_eof;\n"
+       "        return LATCH_CONSOLE_STEP_STOP_EOF;")]),
+
+    ("C-15: the FINAL end of the source does not stop the follow (a FIFO "
+     "whose writer closed is the end of the story, and the follow would "
+     "wait for a byte that can never arrive)",
+     "qnx/latch_console_follow.h",
+     [("        if (step == LATCH_CONSOLE_STEP_STOP_EOF) {\n"
+       "            res.outcome = step;\n"
+       "            return res;\n"
+       "        }\n"
+       "        if (step == LATCH_CONSOLE_STEP_ERROR) {\n"
+       "            res.outcome = step;\n"
+       "            return res;\n"
+       "        }\n"
+       "        /* CONTINUE (a transient end-of-file) or RETRY (an interrupted",
+       "        if (step == LATCH_CONSOLE_STEP_ERROR) {\n"
+       "            res.outcome = step;\n"
+       "            return res;\n"
+       "        }\n"
+       "        /* CONTINUE (a transient end-of-file) or RETRY (an interrupted")]),
+
+    ("C-15: the follow loop does not return on a read ERROR (a failed read "
+     "is swallowed, so the follow keeps polling a source that is broken "
+     "and the operator never learns the console died -- the COMPILED half "
+     "catches this with a REAL source that cannot be read)",
+     "qnx/latch_console_follow.h",
+     [("        if (step == LATCH_CONSOLE_STEP_ERROR) {\n"
+       "            res.outcome = step;\n"
+       "            return res;\n"
+       "        }\n"
+       "        /* CONTINUE (a transient end-of-file) or RETRY (an interrupted",
+       "        if (0) {\n"
+       "            res.outcome = step;\n"
+       "            return res;\n"
+       "        }\n"
+       "        /* CONTINUE (a transient end-of-file) or RETRY (an interrupted")]),
+
+    ("C-15: the outcome enum's ZERO value becomes the PERMISSIVE one (an "
+     "unassigned decision would then establish that the follow may "
+     "continue -- the opposite of failing closed)",
+     "qnx/latch_console_follow.h",
+     [("    LATCH_CONSOLE_STEP_UNKNOWN   = 0, /* never assigned: establishes nothing */",
+       "    LATCH_CONSOLE_STEP_UNKNOWN   = 1, /* never assigned: establishes nothing */")]),
+
+    ("C-15: the source's end-of-file is ALWAYS final (a regular file and a "
+     "device have a TRANSIENT end, and the shipped console is a regular "
+     "file the hypervisor appends to)",
+     "qnx/latch_console_follow.h",
+     [("    return S_ISFIFO(st_mode) || S_ISSOCK(st_mode);",
+       "    (void)st_mode;\n"
+       "    return true;")]),
+
+    ("C-15: the shipped exit status reports SUCCESS for an outcome that "
+     "was never established (an UNESTABLISHED outcome must fail closed)",
+     "qnx/latch_console_follow.h",
+     [("    if (step == LATCH_CONSOLE_STEP_STOP_EOF) {\n"
+       "        return 0;\n"
+       "    }\n"
+       "    return 1;",
+       "    if (step == LATCH_CONSOLE_STEP_STOP_EOF) {\n"
+       "        return 0;\n"
+       "    }\n"
+       "    return 0;")]),
 ]
 
 
