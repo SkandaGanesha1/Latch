@@ -4178,6 +4178,450 @@ def verify_console_follow_exits():
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+def verify_no_redundant_rt_key():
+    """A signed contract must not carry a SECOND source of truth for the
+    real-time requirement.
+
+    C-3.  The safety supervisor's decision loop runs at the priority the
+    SIGNED CONTRACT names (`decision.priority`), so the real-time
+    requirement is DERIVED from that number:
+
+        `decision.priority > 0`  =>  real-time scheduling is REQUIRED.
+
+    The obvious alternative -- a `timing.require_rt_sched` key that says
+    the same thing -- would be REDUNDANT.  Two knobs that mean the same
+    thing are two sources of truth, and sources of truth that can
+    disagree are exactly the failure this programme exists to remove:
+    a contract could name priority 63 and `require_rt_sched: false`, and
+    which one the supervisor obeyed would be a matter of implementation
+    order.
+
+    So the key must NOT EXIST.  This gate is deliberately SEPARATE from
+    `verify_rt_health_is_reported()` and runs EARLY -- before the digest
+    checks -- because the shape of a contract and the signature of a
+    contract are two different questions, and the more informative
+    answer should be the one a reader sees first.
+    """
+    for fn, path, _digest in signed_contracts():
+        with io.open(path, encoding="utf-8", errors="replace") as f:
+            body = f.read()
+        if "require_rt_sched" in body:
+            fail("%s carries a `require_rt_sched` key. The real-time "
+                 "requirement is DERIVED from the signed contract's "
+                 "`decision.priority` (a contract that names a priority "
+                 "and does not get one is VIOLATED), so a second key that "
+                 "says the same thing is a second source of truth that can "
+                 "disagree with the first -- and disagreeing policy in a "
+                 "safety contract is the failure this programme exists to "
+                 "remove." % fn)
+    pass_check("C-3 RT health: no signed contract carries a redundant "
+               "`require_rt_sched` key, so the real-time requirement has "
+               "exactly ONE source of truth -- the contract's own "
+               "`decision.priority`")
+
+
+def verify_rt_health_is_reported():
+    """The real-time setup's health: DERIVED, REPORTED, and ENFORCED.
+
+    C-3.  The safety supervisor's decision loop runs on a 1 ms tick,
+    pinned to one CPU, at SCHED_FIFO priority 63 -- and ALL THREE OF
+    THOSE ARE NAMED BY THE SIGNED CONTRACT (`decision.cpu`,
+    `decision.priority`).
+
+    The old code asked for that setup and then, on failure, printed a
+    line to stderr and CARRIED ON.  So the supervisor could control a
+    plant from a loop that was running at a priority the CONTRACT DOES
+    NOT NAME, and nothing -- not the status reply, not the evidence, not
+    a gate -- said so.  It was also the ONLY failure in
+    `latch_decision_thread()` that did not stop the thread:
+    `ChannelCreate`, `ConnectAttach`, `timer_create` and
+    `timer_settime` all set `g_running = 0` and return `NULL`.
+
+    THE REQUIREMENT IS DERIVED, NOT A NEW MANIFEST KEY.  Every shipped
+    contract ALREADY names the priority (`decision.priority: 63`) and the
+    CPU (`decision.cpu: 0`), so the contract already says "SCHED_FIFO 63
+    on CPU 0" and a contract that names a priority and does not get one
+    is being VIOLATED.  A second key that says the same thing is a
+    second source of truth that can disagree with the first -- and
+    disagreeing policy in a safety contract is exactly the failure this
+    programme exists to remove.  So the requirement is derived, the
+    shipped contracts do not change, and this gate REQUIRES that the
+    redundant key is absent, so the two sources of truth cannot both
+    come into existence later.
+
+    THE GATE HAS TWO HALVES.  The STRUCTURAL half reads the daemon, the
+    CLI, the protocol header and the shipped header; the COMPILED half
+    compiles the shipped header against its own host test and RUNS it.
+    """
+    qnx_dir = os.path.join(REPO_ROOT, "qnx")
+    health_h_path = os.path.join(qnx_dir, "latch_rt_health.h")
+    latchd_path = os.path.join(qnx_dir, "latchd.c")
+    ctl_path = os.path.join(qnx_dir, "latchctl.c")
+    protocol_path = os.path.join(qnx_dir, "latch_protocol.h")
+    test_path = os.path.join(qnx_dir, "latch_rt_health_test.c")
+    makefile_path = os.path.join(qnx_dir, "Makefile")
+
+    for p in (health_h_path, latchd_path, ctl_path, protocol_path,
+              test_path, makefile_path):
+        if not os.path.isfile(p):
+            fail("Required artifact missing: %s" % p)
+
+    with io.open(health_h_path, encoding="utf-8", errors="replace") as f:
+        health_h = f.read()
+    with io.open(latchd_path, encoding="utf-8", errors="replace") as f:
+        latchd = f.read()
+    with io.open(ctl_path, encoding="utf-8", errors="replace") as f:
+        ctl = f.read()
+    with io.open(protocol_path, encoding="utf-8", errors="replace") as f:
+        protocol = f.read()
+    with io.open(test_path, encoding="utf-8", errors="replace") as f:
+        test_src = f.read()
+    with io.open(makefile_path, encoding="utf-8", errors="replace") as f:
+        makefile_text = f.read()
+
+    health_code = strip_c_comments(health_h)
+    latchd_code = strip_c_comments(latchd)
+    ctl_code = strip_c_comments(ctl)
+    protocol_code = strip_c_comments(protocol)
+
+    # --- 1. THE DAEMON RUNS THE SHIPPED DECISIONS -------------------------
+    if "latch_rt_health.h" not in latchd:
+        fail("qnx/latchd.c must include the shipped qnx/latch_rt_health.h, "
+             "so the daemon and the host test run the SAME decisions.")
+    for fn in ("latch_rt_health_observe", "latch_rt_health_degraded",
+               "latch_rt_health_observe_actuator", "latch_rt_health_snapshot"):
+        if fn + "(" not in latchd_code:
+            fail("qnx/latchd.c must call the shipped %s(), so the real-time "
+                 "setup's health is decided in ONE place -- the place the "
+                 "host test exercises." % fn)
+
+    # --- 2. THE REQUIREMENT IS DERIVED FROM THE CONTRACT ------------------
+    #
+    # The shipped header is the ONLY place that may compare the
+    # contract's priority against zero.  A daemon that did the comparison
+    # itself would be a second implementation of the requirement.
+    req_body = _c_inline_func_body(health_code, "latch_rt_health_required")
+    if not req_body:
+        fail("qnx/latch_rt_health.h does not define latch_rt_health_required(): "
+             "the real-time requirement has to be decided in the shipped "
+             "header, or the daemon and the host test can disagree about it.")
+    if not re.search(r"contract_priority\s*>\s*0", req_body):
+        fail("qnx/latch_rt_health.h: latch_rt_health_required() must DERIVE "
+             "the requirement from the contract's own priority "
+             "(`contract_priority > 0`). A requirement that ignores its "
+             "argument would be right for one contract and wrong for every "
+             "other.")
+
+    # --- 2b. THE CLASSIFICATION, AND THE UNKNOWN -------------------------
+    #
+    # The readback is an `int` and an UNREADABLE priority is -1.  The
+    # shortfall comparison therefore has to be GUARDED by
+    # `obtained_priority >= 0` and done in a SIGNED type -- otherwise
+    # -1 either wraps around to a huge unsigned value (silently never a
+    # shortfall) or is read as a shortfall (claiming an unknown is a
+    # failure).  Both are wrong; the guard is what makes the two
+    # distinguishable.
+    class_body = _c_inline_func_body(health_code, "latch_rt_health_classify")
+    if not class_body:
+        fail("qnx/latch_rt_health.h does not define "
+             "latch_rt_health_classify(): the real-time setup's "
+             "classification has to be decided in the shipped header, or "
+             "the daemon and the host test can disagree about it.")
+    else:
+        if "LATCH_RT_HEALTH_PRIORITY_SHORT" not in class_body:
+            fail("qnx/latch_rt_health.h: latch_rt_health_classify() must "
+                 "detect a priority BELOW the contract's "
+                 "(LATCH_RT_HEALTH_PRIORITY_SHORT). A set that is accepted "
+                 "but comes back lower has not obtained what the contract "
+                 "names.")
+        if not re.search(r"obtained_priority\s*>=\s*0", class_body):
+            fail("qnx/latch_rt_health.h: the priority shortfall must be "
+                 "GUARDED by `obtained_priority >= 0`. The readback is an "
+                 "`int` and an UNREADABLE priority is -1, so without the "
+                 "guard an unknown is either claimed as a shortfall or "
+                 "wrapped around to a huge unsigned value -- and an unknown "
+                 "is not a failure.")
+
+    # --- 2c. THE TWO FAILURES ARE INDEPENDENT ----------------------------
+    #
+    # The contract's failure and the actuator thread's compiled-in
+    # preference are DIFFERENT facts, recorded by DIFFERENT threads that
+    # start in either order.  They live in separate words and are
+    # combined when they are read, so neither can erase the other.
+    snap_body = _c_inline_func_body(health_code, "latch_rt_health_snapshot")
+    if not snap_body:
+        fail("qnx/latch_rt_health.h does not define "
+             "latch_rt_health_snapshot(): the status reply has to read the "
+             "health through the shipped header.")
+    elif "actuator_flags" not in snap_body or "|" not in snap_body:
+        fail("qnx/latch_rt_health.h: latch_rt_health_snapshot() must COMBINE "
+             "the contract's flags with the actuator thread's "
+             "(`actuator_flags`) when it reads them out. One failure must "
+             "never erase another, and the two threads record their "
+             "findings in either order.")
+
+    # The daemon must hand the CONTRACT'S priority to the shipped
+    # decision.  A daemon that passed a constant would make the
+    # requirement independent of the signed contract.
+    m_observe = re.search(r"latch_rt_health_observe\s*\(", latchd_code)
+    if not m_observe:
+        fail("qnx/latchd.c must record the decision loop's real-time setup "
+             "through latch_rt_health_observe().")
+    else:
+        call = latchd_code[m_observe.start():m_observe.start() + 400]
+        if "g_manifest.decision.priority" not in call:
+            fail("qnx/latchd.c: latch_rt_health_observe() must be handed the "
+                 "SIGNED CONTRACT's priority (`g_manifest.decision.priority`). "
+                 "A constant would make the real-time requirement "
+                 "independent of the contract that names it.")
+
+    # --- 3. THERE MUST BE NO SECOND SOURCE OF TRUTH -----------------------
+    #
+    # The requirement is DERIVED, so a `require_rt_sched` key must not
+    # appear in any signed contract.  That rule has its own gate --
+    # `verify_no_redundant_rt_key()` -- because it runs BEFORE the digest
+    # checks, so a contract that grows a second source of truth is
+    # reported as THAT rather than as a digest mismatch.
+
+    # --- 4. THE FAILURE STOPS THE THREAD, LIKE EVERY OTHER FAILURE --------
+    #
+    # This is the whole defect: the real-time setup was the ONLY failure
+    # in `latch_decision_thread()` that did not set `g_running = 0` and
+    # return.  The fix is CONSISTENCY with the convention the function
+    # already follows.
+    thread_body = _c_inline_func_body(latchd_code, "latch_decision_thread")
+    if not thread_body:
+        fail("qnx/latchd.c does not define latch_decision_thread(): the "
+             "decision loop's real-time setup cannot be checked.")
+        return
+    if "latch_rt_health_degraded(" not in thread_body:
+        fail("qnx/latchd.c: latch_decision_thread() must ASK the shipped "
+             "decision whether the real-time setup was degraded "
+             "(latch_rt_health_degraded()). A loop that ignores the answer "
+             "runs the plant from a setup the contract does not name.")
+    elif not re.search(r"if\s*\(\s*latch_rt_health_degraded\s*\(", thread_body):
+        # The refusal has to be GUARDED BY the shipped decision.  A call
+        # that is made and then ignored -- or whose answer is thrown away
+        # by a constant condition -- is the defect this gate is about,
+        # wearing a different hat.
+        fail("qnx/latchd.c: the refusal to arm the control loop must be "
+             "GUARDED BY the shipped decision -- the `if` condition has to "
+             "be `latch_rt_health_degraded(...)`. A call whose answer is "
+             "ignored (or whose condition is a constant) leaves the "
+             "supervisor controlling the plant from a setup the contract "
+             "does not name.")
+    m_deg = re.search(r"if\s*\(\s*latch_rt_health_degraded\s*\(", thread_body)
+    if m_deg:
+        # THE REFUSAL HAS TO BE INSIDE THE BLOCK, not merely somewhere
+        # after the question was asked.  "Ask the shipped decision, and
+        # then ignore the answer" and "stop somewhere else in the
+        # function" are the same defect wearing different hats, so the
+        # check has to look at the block the `if` actually opens.
+        i_open = thread_body.find("(", m_deg.start())
+        depth = 0
+        j = i_open
+        while j < len(thread_body):
+            if thread_body[j] == "(":
+                depth += 1
+            elif thread_body[j] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        k_brace = thread_body.find("{", j)
+        if k_brace < 0:
+            fail("qnx/latchd.c: the refusal to arm the control loop has no "
+                 "block, so a degraded real-time setup would stop nothing.")
+        else:
+            block, _end = _c_match_brace(thread_body, k_brace)
+            # The refusal has to set the run flag AND return, the way
+            # every other failure in this function does.
+            if not re.search(r"g_running\s*=\s*0\s*;", block):
+                fail("qnx/latchd.c: when the real-time setup is degraded, "
+                     "latch_decision_thread() must set `g_running = 0` -- "
+                     "the same thing every other failure in this function "
+                     "does, and INSIDE the refusal's own block. A degraded "
+                     "decision loop that keeps running is the defect this "
+                     "gate is about.")
+            if not re.search(r"return\s+NULL\s*;", block):
+                fail("qnx/latchd.c: when the real-time setup is degraded, "
+                     "latch_decision_thread() must RETURN instead of arming "
+                     "the control timer, and INSIDE the refusal's own "
+                     "block. The function's other four failures "
+                     "(ChannelCreate, ConnectAttach, timer_create, "
+                     "timer_settime) all return, and the real-time setup "
+                     "used to be the odd one out.")
+
+    # --- 5. THE PRIORITY IS READ BACK -------------------------------------
+    #
+    # `pthread_setschedparam()` returning 0 is the platform's word that
+    # the priority was set.  Reading it back is the check that the
+    # contract is actually SATISFIED: a thread that was set to 63 and is
+    # running at 40 has not got what the contract names.
+    if "pthread_getschedparam" not in latchd_code:
+        fail("qnx/latchd.c must READ the decision loop's priority back "
+             "(pthread_getschedparam()) and hand it to "
+             "latch_rt_health_observe(). A set that is never verified is a "
+             "set that was never checked.")
+
+    # --- 6. THE ACTUATOR THREAD'S RESULT IS NOT DISCARDED -----------------
+    #
+    # Its priority (20) is COMPILED IN, not signed, so a refusal there is
+    # REPORTED and never REQUIRED -- but it used to be DISCARDED, and a
+    # discarded result is a result nobody can see.
+    actuator_body = _c_inline_func_body(latchd_code, "latch_actuator_io_thread")
+    if not actuator_body:
+        fail("qnx/latchd.c does not define latch_actuator_io_thread(): the "
+             "actuator thread's real-time setup cannot be checked.")
+    else:
+        if re.search(r"\(\s*void\s*\)\s*pthread_setschedparam", actuator_body):
+            fail("qnx/latchd.c: latch_actuator_io_thread() must NOT discard "
+                 "the result of pthread_setschedparam() with `(void)`. The "
+                 "actuator thread's priority is compiled in rather than "
+                 "signed, so a refusal is REPORTED and never REQUIRED -- but "
+                 "a discarded result is a result nobody can see.")
+        if "latch_rt_health_observe_actuator(" not in actuator_body:
+            fail("qnx/latchd.c: latch_actuator_io_thread() must report its "
+                 "real-time setup through latch_rt_health_observe_actuator().")
+
+    # --- 7. THE STATUS REPLY CARRIES THE HEALTH --------------------------
+    for field in ("rt_applicable", "rt_required", "rt_degraded", "rt_flags",
+                  "rt_contract_priority", "rt_obtained_priority"):
+        if not re.search(r"\buint32_t\s+" + field + r"\s*;", protocol_code):
+            fail("qnx/latch_protocol.h: the versioned governor status reply "
+                 "must carry `%s`, or the real-time setup's health is not "
+                 "observable from outside the daemon." % field)
+    if not re.search(r"extension_version\s*=\s*7u", latchd_code):
+        fail("qnx/latchd.c: the governor status reply's extension_version "
+             "must be 7u, because the real-time health is new in version 7.")
+    for field in ("rt_applicable", "rt_required", "rt_degraded", "rt_flags",
+                  "rt_contract_priority", "rt_obtained_priority"):
+        if ("out->" + field) not in latchd_code:
+            fail("qnx/latchd.c: the governor status reply must fill `%s` "
+                 "from the shipped health, or the reply carries a field that "
+                 "is always zero." % field)
+    if "latch_rt_health_snapshot(" not in latchd_code:
+        fail("qnx/latchd.c: the governor status reply must read the health "
+             "through the shipped latch_rt_health_snapshot(), so the reply "
+             "and the decision agree.")
+
+    # --- 8. THE OPERATOR CAN SEE IT ---------------------------------------
+    if "RT Scheduling" not in ctl:
+        fail("qnx/latchctl.c must print the real-time setup's health. A "
+             "health nobody can read is a health nobody has.")
+    if "rt_degraded" not in ctl_code or "rt_flags" not in ctl_code:
+        fail("qnx/latchctl.c: the printed real-time health must report both "
+             "the DEGRADED decision and the flags, so an operator can tell "
+             "WHAT went wrong and not only THAT something did.")
+    if "extension_version >= 7u" not in ctl_code:
+        fail("qnx/latchctl.c: the real-time health must be printed only when "
+             "`extension_version >= 7u`, because it is new in version 7.")
+
+    # --- 9. THE SUITE IS WIRED IN -----------------------------------------
+    if "latch-rt-health-check" not in makefile_text:
+        fail("qnx/Makefile must carry the `latch-rt-health-check` target, or "
+             "the real-time health's host test is a file nobody runs.")
+    if "latch_rt_health_test.c" not in makefile_text:
+        fail("qnx/Makefile must build latch_rt_health_test.c.")
+    # A target that exists but is never CALLED is a file nobody runs.
+    # The suite has to be in `check-governor`'s recipe -- which is what
+    # CI runs -- not merely mentioned in `.PHONY`.
+    m_cg = re.search(r"(?ms)^check-governor:(.*?)(?=^\S)", makefile_text)
+    if not m_cg:
+        fail("qnx/Makefile has no `check-governor` target, so there is no "
+             "suite for CI to run.")
+    elif "latch-rt-health-check" not in m_cg.group(1):
+        fail("qnx/Makefile: the `check-governor` recipe must run "
+             "`latch-rt-health-check`. A target that exists but is never "
+             "called is a file nobody runs, and the real-time setup's "
+             "health would be checked only by the gate that compiles it "
+             "-- never by the build a judge runs.")
+    m_rule = re.search(r"(?ms)^\$\(LATCHD_BIN\):(.*?)\n\n", makefile_text)
+    if not m_rule:
+        fail("qnx/Makefile has no rule for $(LATCHD_BIN): the supervisor is "
+             "not built.")
+    elif "latch_rt_health.h" not in m_rule.group(1):
+        fail("qnx/Makefile's $(LATCHD_BIN) rule must depend on "
+             "latch_rt_health.h, so a change to the shipped decisions "
+             "rebuilds the daemon that runs them.")
+
+    # --- 10. THE COMPILED HALF --------------------------------------------
+    cc = _c_compiler()
+    if cc is None:
+        fail("no C compiler is available, so the real-time setup's health "
+             "was NOT proved: the shipped qnx/latch_rt_health.h has to "
+             "compile against its own host test and the test has to PASS. "
+             "A skipped proof is a hole in the proof.")
+    else:
+        tmp = tempfile.mkdtemp(prefix="latch_rt_health_")
+        try:
+            test_bin = os.path.join(tmp, "latch_rt_health_test")
+            comp = subprocess.run(
+                [cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                 "-D_POSIX_C_SOURCE=200809L", "-DLATCH_HOST_SIM",
+                 "-I", qnx_dir, test_path, "-o", test_bin,
+                 "-lpthread", "-lrt", "-lm"],
+                capture_output=True, text=True, timeout=180)
+            if comp.returncode != 0:
+                fail("the shipped qnx/latch_rt_health.h does not compile "
+                     "against its own host test: %s. The real-time setup's "
+                     "health has to be reachable from a HOST test, or the "
+                     "properties it encodes cannot be proved off-target."
+                     % (comp.stderr.strip() or comp.stdout.strip()))
+            else:
+                run = subprocess.run([test_bin], capture_output=True, text=True,
+                                     timeout=180)
+                if run.returncode != 0:
+                    detail = (run.stdout.strip() or run.stderr.strip() or
+                              "exit status %d" % run.returncode)
+                    fail("the real-time setup's health does NOT hold: %s. A "
+                         "refused setup must DEGRADE a required setup, an "
+                         "UNKNOWN priority must not be claimed as a "
+                         "shortfall, and the actuator thread's compiled-in "
+                         "preference must be reported without degrading a "
+                         "supervisor whose contract was satisfied."
+                         % detail)
+                else:
+                    # The check COUNT is part of the proof: a gutted test
+                    # that still exits 0 must not pass the gate.
+                    m_counts = re.search(r"==\s*(\d+)\s+checks,\s*(\d+)\s+"
+                                         r"failures\s*==", run.stdout)
+                    if not m_counts:
+                        fail("the real-time health's host test did not report "
+                             "its check count. The gate cannot tell a gutted "
+                             "test from a real one without it: %s"
+                             % run.stdout.strip())
+                    else:
+                        n_checks = int(m_counts.group(1))
+                        n_fail = int(m_counts.group(2))
+                        if n_fail != 0:
+                            fail("the real-time health's host test reported %d "
+                                 "failures." % n_fail)
+                        if n_checks < 30:
+                            fail("the real-time health's host test ran only %d "
+                                 "checks. The suite has to cover the DERIVED "
+                                 "requirement, the classification of every "
+                                 "refusal, the UNKNOWN priority and the "
+                                 "actuator's compiled-in preference, so a "
+                                 "gutted test that still exits 0 cannot pass "
+                                 "this gate." % n_checks)
+                        pass_check("C-3 RT health: the real-time requirement "
+                                   "is DERIVED from the signed contract's "
+                                   "priority (and no `require_rt_sched` key "
+                                   "exists to disagree with it), a refused "
+                                   "pin, priority or SCHED_FIFO call DEGRADES "
+                                   "a required setup, an UNKNOWN priority is "
+                                   "not claimed as a shortfall, the actuator "
+                                   "thread's compiled-in preference is "
+                                   "REPORTED but never REQUIRED, the daemon "
+                                   "REFUSES to arm a degraded decision loop, "
+                                   "and the health is in the versioned status "
+                                   "reply -- the shipped host test ran %d "
+                                   "checks" % n_checks)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 def verify_guestctl_is_guarded():
     """The guest-control node: TWO independent gates, and a named grant."""
     qnx_dir = os.path.join(REPO_ROOT, "qnx")
@@ -8348,6 +8792,16 @@ def main():
         if not os.path.isfile(p):
             fail(f"Required artifact missing: {p}")
 
+    # --- 0. THE CONTRACT'S SHAPE, BEFORE ITS SIGNATURE -------------------
+    #
+    # A signed contract must not carry a SECOND source of truth for the
+    # real-time requirement.  This runs FIRST on purpose: the shape of a
+    # contract and the signature of a contract are two different
+    # questions, and the more informative answer should be the one a
+    # reader sees first.
+    # See `verify_no_redundant_rt_key()`.
+    verify_no_redundant_rt_key()
+
     # 1. Verify Manifest Content & SHA-256 Sidecars
     verify_manifest_sidecar(manifest_path, sha256_path, "Default Plant (latch.manifest)")
     verify_manifest_sidecar(syringe_manifest_path, syringe_sha256_path, "Medical Syringe Plant")
@@ -9634,6 +10088,26 @@ def main():
     # a host test runs the operator's own command, against REAL inputs.
     # See `verify_console_follow_exits()`.
     verify_console_follow_exits()
+
+    # --- THE REAL-TIME SETUP'S HEALTH (C-3) -------------------------------
+    #
+    # The safety supervisor's decision loop runs on a 1 ms tick, pinned to
+    # one CPU, at SCHED_FIFO priority 63 -- and ALL THREE OF THOSE ARE
+    # NAMED BY THE SIGNED CONTRACT (`decision.cpu`,
+    # `decision.priority`).
+    #
+    # The old code asked for that setup and then, on failure, printed a
+    # diagnostic and CARRIED ON -- so the supervisor could control a
+    # plant from a loop that was not running at the priority the
+    # contract names, and NOTHING said so.  It was also the only failure
+    # in `latch_decision_thread()` that did not stop the thread.
+    #
+    # The decisions live in the shipped `qnx/latch_rt_health.h`, and
+    # `qnx/latchd.c` CALLS them -- so a host test runs the daemon's own
+    # decisions.  The requirement is DERIVED from the signed contract's
+    # priority, so no second manifest key can disagree with it.
+    # See `verify_rt_health_is_reported()`.
+    verify_rt_health_is_reported()
 
 
 

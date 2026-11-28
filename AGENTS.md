@@ -2287,6 +2287,96 @@ between "nothing right now", "something went wrong" and "stop".
 
 ---
 
+### 4m. Facts about the REAL-TIME SETUP's HEALTH (C-3 / RT-DEGRADE)
+
+- **THE REQUIREMENT IS DERIVED FROM THE SIGNED CONTRACT, AND THAT IS A
+  DECISION WITH CONSEQUENCES.** Every shipped contract already names the
+  decision loop's CPU (`decision.cpu: 0`) and its priority
+  (`decision.priority: 63`), so the contract already says "SCHED_FIFO 63
+  on CPU 0". A contract that names a priority and does not get one is
+  being **violated**, so the requirement is derived:
+
+  > `decision.priority > 0` ⇒ real-time scheduling is REQUIRED.
+
+  The alternative — a `timing.require_rt_sched` key — would be a **second
+  source of truth** that can disagree with the first (a contract could
+  name priority 63 and `require_rt_sched: false`, and which one the
+  supervisor obeyed would be a matter of implementation order). So the key
+  **does not exist**, and a gate keeps it from being added. The
+  consequences are deliberate: the five manifests, their five sidecars
+  and every quoted digest stay exactly as they are, so **the contract
+  that ships is the contract the archived evidence measured**; the
+  requirement cannot drift, because it *is* the priority; and opting out
+  is still possible — `decision.priority: 0` means "do not ask for
+  real-time scheduling", and changing it changes the digest, which is
+  correct, because opting out of real-time scheduling **is** a change to
+  the plant's safety contract.
+
+- **MEASURED ON THE TARGET: the priority readback returns the priority
+  the contract names.** On the QNX 8.0 AArch64 QEMU take, `latchctl
+  status` prints
+
+  ```
+  RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+  ```
+
+  `obtained=63` is the value `pthread_getschedparam()` READ BACK from
+  the decision thread, not the value that was asked for. That matters:
+  `pthread_setschedparam()` returning 0 is the platform's word that the
+  priority was set, and reading it back is the check that the contract is
+  actually **satisfied**. A thread that was set to 63 and is running at
+  40 has not got what the contract names, whatever the set reported — and
+  the readback is what makes that visible. The capture with this check in
+  place **passed with exit 0 and no FATAL**: the daemon armed.
+
+- **THE READBACK'S FAILURE IS AN UNKNOWN, AND AN UNKNOWN IS NOT A
+  FAILURE.** The readback is an `int`, and an unreadable priority is
+  `-1`. The set's own success is the authority, so an unknown is **not**
+  claimed as a shortfall — and, because the comparison is done in
+  `int64_t` and guarded by `obtained_priority >= 0`, the unknown cannot
+  slip through as one either. (The guard is load-bearing: without it,
+  `-1 < 63` and the unknown would be read as a failure. With the
+  comparison left unsigned, `-1` would wrap to a huge value and the
+  unknown would be invisible. Both spellings are wrong; the guard and
+  the signed comparison are what make the two cases distinguishable.)
+
+- **THE DECISION LOOP'S SETUP IS CONTRACT-GOVERNED; THE ACTUATOR THREAD'S
+  IS NOT.** The contract says nothing about the actuator thread, so its
+  priority (20) is **compiled in**, and a refusal there is **reported**
+  and never **required**. That is why the health is a bitmask rather
+  than one boolean: "the contract was violated" and "a compiled-in
+  preference was not met" are different facts and must not be summed.
+
+- **THE TWO THREADS START IN EITHER ORDER, SO THE TWO FACTS LIVE IN
+  SEPARATE WORDS.** `latchd` creates the **actuator** thread *before* the
+  **decision** thread, so the actuator's finding can be recorded first.
+  A shared flag word would mean that whichever thread finished **last**
+  erased the other's finding — a real race, not a theoretical one. So
+  the contract's flags and the actuator's flags are stored separately and
+  are **combined when they are read**, which makes "one failure can
+  never erase another" a property of the code rather than a hope about
+  the order in which two threads happen to run.
+
+- **THE POSIX HOST SIMULATION HAS NO REAL-TIME SETUP, AND SAYS SO.** The
+  decision thread and the actuator thread live inside `#ifdef
+  __QNXNTO__`; the host-simulation build of the same `latchd.c` cannot
+  pin a CPU and does not claim to. So the health word stays zeroed and
+  the reply reports `rt_applicable == 0` — "**not applicable**", not a
+  health the build never established. A fresh state says "this build
+  has not attempted the contract's setup"; it does **not** say "the setup
+  is healthy".
+
+- **THE RT-SETUP FAILURE WAS THE ONLY FAILURE IN
+  `latch_decision_thread()` THAT DID NOT STOP THE THREAD.**
+  `ChannelCreate`, `ConnectAttach`, `timer_create` and `timer_settime`
+  all set `g_running = 0` and return `NULL`; the CPU pin and the
+  `SCHED_FIFO` set printed a diagnostic and **carried on**. So the fix is
+  **consistency** with the convention the function already follows — no
+  new safety policy is invented — and the degraded case now behaves
+  exactly like the `timer_create` failure that was already there.
+
+---
+
 ## 5. What this project must never claim
 
 - No ASIL / SIL / ISO 26262 / IEC 61508 / IEC 62304 certification claim.

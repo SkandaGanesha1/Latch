@@ -31,6 +31,7 @@
 #include "latch_manifest.h"
 #include "latch_hex.h"
 #include "latch_console_follow.h"
+#include "latch_rt_health.h"
 
 static const char *mode_name(uint16_t m) {
     switch (m) {
@@ -313,6 +314,35 @@ static int do_status(int fd) {
             printf("Session Epoch        : %s | 0x%08X\n",
                    gov.session_epoch_valid ? "bound" : "unbound",
                    (unsigned int)gov.session_epoch);
+        }
+        if (gov.extension_version >= 7u) {
+            /* THE REAL-TIME SETUP'S HEALTH (C-3).
+             *
+             * The contract names the decision loop's CPU and priority, so
+             * the supervisor's real-time setup is a CLAIM the contract
+             * makes.  This line says whether the supervisor kept it -- and
+             * a build that never attempted it says so, rather than
+             * claiming a health it never established. */
+            if (gov.rt_applicable == 0u) {
+                printf("RT Scheduling        : not applicable (this build does "
+                       "not attempt the contract's real-time setup)\n");
+            } else {
+                printf("RT Scheduling        : %s | contract=SCHED_FIFO %u | "
+                       "obtained=%u | flags=0x%08X\n",
+                       gov.rt_degraded ? "DEGRADED" : "OK",
+                       (unsigned int)gov.rt_contract_priority,
+                       (unsigned int)gov.rt_obtained_priority,
+                       (unsigned int)gov.rt_flags);
+                if (gov.rt_flags != 0u) {
+                    printf("RT Health Detail     : pin failed=%s | sched "
+                           "failed=%s | priority short=%s | actuator sched "
+                           "failed=%s\n",
+                           (gov.rt_flags & LATCH_RT_HEALTH_PIN_FAILED) ? "yes" : "no",
+                           (gov.rt_flags & LATCH_RT_HEALTH_SCHED_FAILED) ? "yes" : "no",
+                           (gov.rt_flags & LATCH_RT_HEALTH_PRIORITY_SHORT) ? "yes" : "no",
+                           (gov.rt_flags & LATCH_RT_HEALTH_ACTUATOR_SCHED_FAILED) ? "yes" : "no");
+                }
+            }
         }
         printf("Rate / Shrink        : %u tokens | active=%u v_max=%u scale_q8=%u\n",
                gov.rate_tokens_remaining, gov.shrink_active,

@@ -68,6 +68,7 @@
 #include "latch_ipc.h"
 #include "latch_hold.h"
 #include "latch_hex.h"
+#include "latch_rt_health.h"
 #include "governor_policy.h"
 #include "gov_gate_precheck.h"
 #include "gov_homeostat.h"
@@ -335,6 +336,20 @@ static bool                   g_feedback_pub_enabled = false;
 static volatile sig_atomic_t  g_running = 1;
 #endif
 static uint64_t               g_cycles_per_sec = 0;
+
+/*
+ * THE REAL-TIME SETUP'S HEALTH (C-3).
+ *
+ * The state lives in the SHIPPED header `qnx/latch_rt_health.h`, and the
+ * decisions live there too, so the daemon and the host test run the SAME
+ * code.  It is declared OUTSIDE the `#ifdef __QNXNTO__` because the
+ * status reply is filled on BOTH builds: on the QNX target the decision
+ * thread records the setup it obtained, and on the POSIX host simulation
+ * the state stays zeroed -- which honestly reports "this build does not
+ * attempt the contract's real-time setup" instead of a health it never
+ * established.
+ */
+static latch_rt_health_state_t g_rt_health;
 
 /* ==========================================================================
  * 4. High-Resolution Cycle Counter & Nanosecond Converter (Fix E-4)
@@ -2436,7 +2451,7 @@ static bool latch_fill_governor_status(latch_governor_status_reply_t *out) {
         atomic_thread_fence(memory_order_acquire);
         latch_fill_status_locked(&out->latch);
 
-        out->extension_version = 6u;
+        out->extension_version = 7u;
         out->enabled = g_manifest.governor.enabled;
         out->rung = (uint32_t)g_simplex.gov_ladder.rung;
         out->v2_session = g_simplex.gov_v2_session ? 1u : 0u;
@@ -2469,6 +2484,22 @@ static bool latch_fill_governor_status(latch_governor_status_reply_t *out) {
         /* Session-epoch telemetry (RT-02, extension_version >= 6). */
         out->session_epoch = g_simplex.gov_session_epoch;
         out->session_epoch_valid = g_simplex.gov_session_epoch_valid ? 1u : 0u;
+        /* Real-time scheduling health (C-3, extension_version >= 7).
+         *
+         * The health is a SNAPSHOT of the shipped state, so the reply
+         * carries what was ESTABLISHED -- and on a build that never
+         * attempted the contract's setup, that is "not applicable", not
+         * a health the reply never earned. */
+        {
+            latch_rt_health_t health;
+            latch_rt_health_snapshot(&g_rt_health, &health);
+            out->rt_applicable = health.applicable;
+            out->rt_required = health.required;
+            out->rt_degraded = health.degraded;
+            out->rt_flags = health.flags;
+            out->rt_contract_priority = health.contract_priority;
+            out->rt_obtained_priority = health.obtained_priority;
+        }
 
         atomic_thread_fence(memory_order_acquire);
         uint32_t g2 = atomic_load_explicit(&g_simplex.snapshot_gen, memory_order_acquire);
@@ -3085,14 +3116,84 @@ static int latch_io_devctl(resmgr_context_t *ctp,
 static void *latch_decision_thread(void *arg) {
     (void)arg;
 
-    if (latch_pin_to_cpu(g_manifest.decision.cpu) != 0) {
-        perror("latchd: ThreadCtl(pin decision cpu)");
-    }
+    /*
+     * THE REAL-TIME SETUP, AND WHAT HAPPENS WHEN IT IS REFUSED.
+     *
+     * The contract names this loop's CPU (`decision.cpu`) and its
+     * priority (`decision.priority`), so asking for them is asking for
+     * what the SIGNED contract says this loop runs at.
+     *
+     * The old code printed a diagnostic and CARRIED ON -- so the
+     * supervisor could control the plant from a loop that was not
+     * running at the contract's priority, and nothing said so.  It was
+     * also the ONLY failure in this function that did not stop the
+     * thread: `ChannelCreate`, `ConnectAttach`, `timer_create` and
+     * `timer_settime` all set `g_running = 0` and return `NULL`.
+     *
+     * So the fix is CONSISTENCY with the convention this function
+     * already follows, and the decision itself lives in the SHIPPED
+     * header `qnx/latch_rt_health.h` -- which the host test runs.
+     */
+    const int pin_rc = latch_pin_to_cpu(g_manifest.decision.cpu);
 
     struct sched_param sp;
     memset(&sp, 0, sizeof(sp));
     sp.sched_priority = (int)g_manifest.decision.priority;
-    if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) != 0) {
+    const int sched_rc = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+
+    /*
+     * READ THE PRIORITY BACK.  `pthread_setschedparam()` returning 0 is
+     * the platform's word that the priority was set; reading it back is
+     * the check that the contract is actually satisfied, because a
+     * thread that was set to 63 and is running at 40 has not got what
+     * the contract names.  A readback that FAILS is reported as an
+     * UNKNOWN (a negative value), and an unknown is NOT a shortfall --
+     * the set's own success is the authority.
+     */
+    int obtained_priority = -1;
+    {
+        struct sched_param got;
+        memset(&got, 0, sizeof(got));
+        int policy = 0;
+        if (pthread_getschedparam(pthread_self(), &policy, &got) == 0) {
+            obtained_priority = (int)got.sched_priority;
+        }
+    }
+
+    latch_rt_health_observe(&g_rt_health,
+                            g_manifest.decision.priority,
+                            pin_rc,
+                            sched_rc,
+                            obtained_priority);
+
+    if (latch_rt_health_degraded(&g_rt_health)) {
+        /*
+         * THE CONTRACT NAMES A REAL-TIME SETUP AND THE SUPERVISOR DID
+         * NOT GET IT.  This is the same failure the other four in this
+         * function already are: the decision loop does not run, and the
+         * daemon says so instead of controlling the plant from a
+         * degraded loop.
+         */
+        latch_rt_health_t health;
+        latch_rt_health_snapshot(&g_rt_health, &health);
+        fprintf(stderr,
+                "latchd: FATAL: the signed contract names SCHED_FIFO %u on "
+                "CPU %u and the supervisor did not obtain it (flags 0x%08X, "
+                "obtained priority %u); refusing to run the control loop "
+                "(Fail-Closed)\n",
+                (unsigned int)health.contract_priority,
+                (unsigned int)g_manifest.decision.cpu,
+                (unsigned int)health.flags,
+                (unsigned int)health.obtained_priority);
+        fflush(stderr);
+        g_running = 0;
+        return NULL;
+    }
+
+    if (pin_rc != 0) {
+        perror("latchd: ThreadCtl(pin decision cpu)");
+    }
+    if (sched_rc != 0) {
         perror("latchd: pthread_setschedparam");
     }
 
@@ -3170,7 +3271,20 @@ static void *latch_actuator_io_thread(void *arg) {
     struct sched_param sp;
     memset(&sp, 0, sizeof(sp));
     sp.sched_priority = 20;
-    (void)pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    /*
+     * THIS PRIORITY IS COMPILED IN, NOT SIGNED.  The contract says
+     * nothing about the actuator thread, so a refusal here is REPORTED
+     * and never REQUIRED -- but it used to be DISCARDED, and a discarded
+     * result is a result nobody can see.  The flag goes in its OWN word
+     * (not the contract's), so it can never erase a contract violation
+     * -- and the daemon creates THIS thread first, so the order in which
+     * the two threads record their findings must not matter either.
+     */
+    const int actuator_sched_rc = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    latch_rt_health_observe_actuator(&g_rt_health, actuator_sched_rc);
+    if (actuator_sched_rc != 0) {
+        perror("latchd: pthread_setschedparam(actuator io)");
+    }
 
     uint64_t last_seq_num = 0u;
     struct _pulse pulse;
@@ -4158,10 +4272,23 @@ static int latch_run_governor_integration_test(void) {
     }
     latch_governor_status_reply_t status;
     if (latch_sim_devctl_actuator(false, (unsigned int)DCMD_LATCH_GET_GOV_STATUS,
-                                  &status) != 0 || status.extension_version != 6u ||
+                                  &status) != 0 || status.extension_version != 7u ||
         status.enabled != 1u || status.rung != GOVERNOR_RUNG_SAFE_STOP ||
         status.v2_session != 1u || status.coherence_ctr != coh) {
         fprintf(stderr, "FAIL: versioned GOVERNOR status did not expose a coherent policy snapshot\n");
+        goto fail;
+    }
+    /* C-3: the reply carries the real-time setup's health.  This is the
+     * HOST-SIM build, which does not attempt the contract's real-time
+     * setup at all -- so the reply must say "NOT APPLICABLE", not claim
+     * a health the build never established.  The distinction between
+     * "not attempted" and "healthy" is exactly what the health word is
+     * for, and this is where it is proved on the build a judge can run. */
+    if (status.rt_applicable != 0u || status.rt_required != 0u ||
+        status.rt_degraded != 0u || status.rt_flags != LATCH_RT_HEALTH_OK ||
+        status.rt_contract_priority != 0u || status.rt_obtained_priority != 0u) {
+        fprintf(stderr, "FAIL: the GOVERNOR status claimed a real-time setup "
+                        "this build never attempted\n");
         goto fail;
     }
     /* L-2: the lease owner is the producer that established the session. */

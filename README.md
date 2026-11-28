@@ -181,16 +181,16 @@ GOVERNOR is not an abstract concept; it is an engineered QNX 8.0 application uti
 
 | QNX 8.0 Subsystem / API | Source File & Exact Line Citation | Engineering Role in GOVERNOR |
 |:---|:---|:---|
-| `resmgr_attach()` | `latch/qnx/latchd.c:3365, 3368, 3371` | Registers `/dev/latch/proposal` (ingest sink), `/dev/latch/actuator` (ability-protected actuator devctl node), and `/dev/governor` (supervisor alias) into QNX pathname space. |
-| `ThreadCtl(_NTO_TCTL_RUNMASK_...)` | `latch/qnx/latchd.c:2721`<br>`latch/qnx/latch_ingest.c:111` | Binds safety-critical decision loop exclusively to core 0 (`_cpu-0`) and unprivileged ingest bridge to core 1 (`_cpu-1`). |
-| `procmgr_ability_create()` | `latch/qnx/latchd.c:3265, 3273` | Creates custom ability `latch/actuator` with `flags=0` (default-deny for both root and non-root users). |
+| `resmgr_attach()` | `latch/qnx/latchd.c:3479, 3482, 3485` | Registers `/dev/latch/proposal` (ingest sink), `/dev/latch/actuator` (ability-protected actuator devctl node), and `/dev/governor` (supervisor alias) into QNX pathname space. |
+| `ThreadCtl(_NTO_TCTL_RUNMASK_...)` | `latch/qnx/latchd.c:2752`<br>`latch/qnx/latch_ingest.c:111` | Binds safety-critical decision loop exclusively to core 0 (`_cpu-0`) and unprivileged ingest bridge to core 1 (`_cpu-1`). |
+| `procmgr_ability_create()` | `latch/qnx/latchd.c:3379, 3387` | Creates custom ability `latch/actuator` with `flags=0` (default-deny for both root and non-root users). |
 | `procmgr_ability()` | `latch/qnx/latch_ingest.c:462, 510` | Ingestion bridge drops all root abilities, sub-range abilities, and custom abilities at startup (Principle of Least Privilege). |
-| `iofunc_client_info_able()` | `latch/qnx/latchd.c:2689, 2743, 2781` | Verifies client process holds `latch/actuator` ability before allowing actuation devctls; unauthorized callers receive `EPERM`. |
-| `ClockCycles()` | `latch/qnx/latchd.c:356`<br>`latch/qnx/latch_ingest.c:70` | Sub-microsecond hardware cycle timestamping calibrated via `SYSPAGE_ENTRY(qtime)->cycles_per_sec` for deterministic latency tracking. |
-| `ChannelCreate()` / `ChannelCreatePulsePool()` | `latch/qnx/latchd.c:3106` | Creates the fixed-priority microkernel channel (`ChannelCreatePulsePool()` with fallback to documented `ChannelCreate()`) for deterministic 1.000 ms periodic `SIGEV_PULSE` events. |
-| `timer_create(CLOCK_MONOTONIC)` | `latch/qnx/latchd.c:3127` | Hardware monotonic timer delivering periodic `SIGEV_PULSE` directly to the `SCHED_FIFO` priority 63 decision loop. |
-| `devctl()` Extensions (`DCMD_LATCH_GET_GOV_STATUS`, `DCMD_LATCH_DUMP_GOV_EVENTS`) | `latch/qnx/latchd.c:3010, 3057, 3546, 3552, (+3 more)`<br>`latch/qnx/latchctl.c:238, 917` | Versioned extension devctls: `DCMD_LATCH_GET_GOV_STATUS` (`0x43`) and `DCMD_LATCH_DUMP_GOV_EVENTS` (`0x44`). |
-| `devctl(..., DCMD_I2C_SEND, ...)` | `latch/qnx/latchd.c:951, 955, 1017, 1021` | Direct register programming of PCA9685 12-bit PWM controller over QNX I2C framework (`/dev/i2c1`). |
+| `iofunc_client_info_able()` | `latch/qnx/latchd.c:2720, 2774, 2812` | Verifies client process holds `latch/actuator` ability before allowing actuation devctls; unauthorized callers receive `EPERM`. |
+| `ClockCycles()` | `latch/qnx/latchd.c:371`<br>`latch/qnx/latch_ingest.c:70` | Sub-microsecond hardware cycle timestamping calibrated via `SYSPAGE_ENTRY(qtime)->cycles_per_sec` for deterministic latency tracking. |
+| `ChannelCreate()` / `ChannelCreatePulsePool()` | `latch/qnx/latchd.c:3207` | Creates the fixed-priority microkernel channel (`ChannelCreatePulsePool()` with fallback to documented `ChannelCreate()`) for deterministic 1.000 ms periodic `SIGEV_PULSE` events. |
+| `timer_create(CLOCK_MONOTONIC)` | `latch/qnx/latchd.c:3228` | Hardware monotonic timer delivering periodic `SIGEV_PULSE` directly to the `SCHED_FIFO` priority 63 decision loop. |
+| `devctl()` Extensions (`DCMD_LATCH_GET_GOV_STATUS`, `DCMD_LATCH_DUMP_GOV_EVENTS`) | `latch/qnx/latchd.c:3041, 3088, 3660, 3666, (+3 more)`<br>`latch/qnx/latchctl.c:239, 947` | Versioned extension devctls: `DCMD_LATCH_GET_GOV_STATUS` (`0x43`) and `DCMD_LATCH_DUMP_GOV_EVENTS` (`0x44`). |
+| `devctl(..., DCMD_I2C_SEND, ...)` | `latch/qnx/latchd.c:966, 970, 1032, 1036` | Direct register programming of PCA9685 12-bit PWM controller over QNX I2C framework (`/dev/i2c1`). |
 | `qvm` Hypervisor Guest Isolation (`vdev virtio-console`, `cluster _cpu-2` / `_cpu-3` pins) | `latch/qnx/latch_qemu_virt.qvmconf:128`<br>`latch/qnx/latch_qemu_governor.build:103` | QNX Hypervisor 8.0 EL2 VHE guest configuration isolating untrusted Linux 6.12 guest on vCPUs 2-3 with virtio-console black channel. |
 | `secpolcompile` / `secpolpush` (`type latchd_t`, `type latch_ingest_t`, `type qvm_host_t`) | `latch/qnx/latch.secpol:29`<br>`latch/qnx/latch_qemu.build:41, latch_qemu_governor.build:41` | QNX 8.0 declarative Mandatory Access Control (MAC) enforcing process type isolation (`latchd_t`, `latch_ingest_t`, `qvm_host_t`). |
 

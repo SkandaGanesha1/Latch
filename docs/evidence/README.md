@@ -53,8 +53,8 @@ docs/evidence/
       linux_baseline_metrics.txt
       linux_baseline_tape.csv
   build/
-      20261129-015141-ifs.txt
-      20261129-015141-initrd.txt
+      20261129-024551-ifs.txt
+      20261129-024551-initrd.txt
   derived/
       RUN-OUTPUT-MANIFEST.md
       fuzz-summary-20261128.txt
@@ -84,8 +84,8 @@ docs/evidence/
       latency-console.txt
       secpol-audit.txt
   host-sim/
-      20261129-015139-consistency.txt
-      20261129-015139-host-sim.txt
+      20261129-024548-consistency.txt
+      20261129-024548-host-sim.txt
   on-target/
       01-guest-boot-console.txt
       02-run1-51-envelope-vetoes.txt

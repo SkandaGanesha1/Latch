@@ -2478,6 +2478,224 @@ MUTATIONS = [
        "        return 0;\n"
        "    }\n"
        "    return 0;")]),
+    # ===================== C-3: THE REAL-TIME SETUP'S HEALTH =============
+    #
+    # The safety supervisor's decision loop runs on a 1 ms tick, pinned to
+    # one CPU, at SCHED_FIFO priority 63 -- and ALL THREE OF THOSE ARE
+    # NAMED BY THE SIGNED CONTRACT (`decision.cpu`, `decision.priority`).
+    #
+    # The old code asked for that setup and then, on failure, printed a
+    # diagnostic and CARRIED ON.  It was also the ONLY failure in
+    # `latch_decision_thread()` that did not set `g_running = 0` and
+    # return: `ChannelCreate`, `ConnectAttach`, `timer_create` and
+    # `timer_settime` all did.  So the supervisor could control a plant
+    # from a loop that was not running at the priority the contract names,
+    # and NOTHING said so.
+    #
+    # These mutations take the fix apart, one decision at a time.
+
+    ("RT-DEGRADE (C-3): the real-time requirement is ALWAYS TRUE (a contract that asks "
+     "for no priority would still be treated as requiring real-time "
+     "scheduling, so the requirement ignores the signed contract)",
+     "qnx/latch_rt_health.h",
+     [("    return contract_priority > 0u;", "    return true;")]),
+
+    ("RT-DEGRADE (C-3): the real-time requirement IGNORES the contract's priority "
+     "(`>=` instead of `>` -- every unsigned value satisfies it, so the "
+     "requirement is a constant wearing a comparison's clothes)",
+     "qnx/latch_rt_health.h",
+     [("    return contract_priority > 0u;", "    return contract_priority >= 0u;")]),
+
+    ("RT-DEGRADE (C-3): the daemon hands a CONSTANT to the shipped decision instead of "
+     "the SIGNED CONTRACT's priority (the requirement would then be "
+     "independent of the contract that names it)",
+     "qnx/latchd.c",
+     [("    latch_rt_health_observe(&g_rt_health,\n"
+       "                            g_manifest.decision.priority,",
+       "    latch_rt_health_observe(&g_rt_health,\n"
+       "                            63u,")]),
+
+    ("RT-DEGRADE (C-3): a `require_rt_sched` key appears in a SIGNED CONTRACT (a second "
+     "source of truth that can disagree with the contract's own priority)",
+     "qnx/latch.manifest",
+     [("    \"max_backlog_ticks\": 256\n",
+       "    \"max_backlog_ticks\": 256,\n"
+       "    \"require_rt_sched\": true\n")]),
+
+    ("RT-DEGRADE (C-3): a refused CPU pin is not REPORTED (the contract names the CPU, "
+     "so a refused pin is a degradation -- and now it is not even a fact)",
+     "qnx/latch_rt_health.h",
+     [("    if (pin_rc != 0) {\n"
+       "        flags |= LATCH_RT_HEALTH_PIN_FAILED;\n"
+       "    }",
+       "    if (pin_rc != 0) {\n"
+       "        /* the pin's refusal is not reported */\n"
+       "    }")]),
+
+    ("RT-DEGRADE (C-3): a refused SCHED_FIFO is not REPORTED (the contract names the "
+     "priority, so a refused set is a degradation -- and now it is not "
+     "even a fact)",
+     "qnx/latch_rt_health.h",
+     [("    if (sched_rc != 0) {\n"
+       "        flags |= LATCH_RT_HEALTH_SCHED_FAILED;\n"
+       "    }",
+       "    if (sched_rc != 0) {\n"
+       "        /* the scheduling refusal is not reported */\n"
+       "    }")]),
+
+    ("RT-DEGRADE (C-3): a priority BELOW the contract's is not a shortfall (a set that "
+     "is accepted but comes back lower has not obtained what the contract "
+     "names)",
+     "qnx/latch_rt_health.h",
+     [("    if (latch_rt_health_required(contract_priority) &&\n"
+       "        obtained_priority >= 0 &&\n"
+       "        (int64_t)obtained_priority < (int64_t)contract_priority) {",
+       "    if (0 &&\n"
+       "        obtained_priority >= 0 &&\n"
+       "        (int64_t)obtained_priority < (int64_t)contract_priority) {")]),
+
+    ("RT-DEGRADE (C-3): an UNREADABLE priority is claimed as a shortfall (the readback "
+     "is an `int` and an UNKNOWN is -1, so without the guard the unknown "
+     "is read as a failure -- and an unknown is not a failure)",
+     "qnx/latch_rt_health.h",
+     [("        obtained_priority >= 0 &&\n"
+       "        (int64_t)obtained_priority < (int64_t)contract_priority) {",
+       "        (int64_t)obtained_priority < (int64_t)contract_priority) {")]),
+
+    ("RT-DEGRADE (C-3): an UNREADABLE priority is REPORTED as the "
+     "contract's priority (the reply would claim a priority the supervisor "
+     "never obtained)",
+     "qnx/latch_rt_health.h",
+     [("? (uint32_t)obtained_priority : 0u,",
+       "? (uint32_t)obtained_priority : contract_priority,")]),
+
+    ("RT-DEGRADE (C-3): the daemon IGNORES the shipped degradation decision (the "
+     "question is asked and its answer is thrown away -- the defect this "
+     "gate is about, wearing a different hat)",
+     "qnx/latchd.c",
+     [("    if (latch_rt_health_degraded(&g_rt_health)) {",
+       "    if (0) {")]),
+
+    ("RT-DEGRADE (C-3): a degraded real-time setup does not STOP the decision thread "
+     "(the refusal is asked for but the loop keeps running -- the old "
+     "defect, back again)",
+     "qnx/latchd.c",
+     [("        fflush(stderr);\n"
+       "        g_running = 0;\n"
+       "        return NULL;\n"
+       "    }\n"
+       "\n"
+       "    if (pin_rc != 0) {",
+       "        fflush(stderr);\n"
+       "        return NULL;\n"
+       "    }\n"
+       "\n"
+       "    if (pin_rc != 0) {")]),
+
+    ("RT-DEGRADE (C-3): a degraded real-time setup stops the decision thread but does "
+     "not clear the run flag (the daemon's other threads would keep "
+     "running while the decision loop is gone)",
+     "qnx/latchd.c",
+     [("        fflush(stderr);\n"
+       "        g_running = 0;\n"
+       "        return NULL;\n"
+       "    }\n"
+       "\n"
+       "    if (pin_rc != 0) {",
+       "        fflush(stderr);\n"
+       "        (void)0;\n"
+       "        return NULL;\n"
+       "    }\n"
+       "\n"
+       "    if (pin_rc != 0) {")]),
+
+    ("RT-DEGRADE (C-3): the daemon never READS the priority back (a set that is never "
+     "verified is a set that was never checked: the contract names 63 and "
+     "the thread could be running at 40)",
+     "qnx/latchd.c",
+     [("        int policy = 0;\n"
+       "        if (pthread_getschedparam(pthread_self(), &policy, &got) == 0) {\n"
+       "            obtained_priority = (int)got.sched_priority;\n"
+       "        }",
+       "        int policy = 0;\n"
+       "        (void)policy;\n"
+       "        (void)got;")]),
+
+    ("RT-DEGRADE (C-3): the actuator thread's result is DISCARDED again (its priority "
+     "is compiled in rather than signed, so a refusal is reported and "
+     "never required -- but a discarded result is a result nobody can see)",
+     "qnx/latchd.c",
+     [("    const int actuator_sched_rc = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);\n"
+       "    latch_rt_health_observe_actuator(&g_rt_health, actuator_sched_rc);",
+       "    (void)pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);\n"
+       "    latch_rt_health_observe_actuator(&g_rt_health, 0);")]),
+
+    ("RT-DEGRADE (C-3): the actuator thread's flag is not COMBINED with the contract's "
+     "(a compiled-in preference that was not met would be invisible)",
+     "qnx/latch_rt_health.h",
+     [("    out->flags = atomic_load_explicit(&st->flags, memory_order_acquire) |\n"
+       "                 atomic_load_explicit(&st->actuator_flags, memory_order_acquire);",
+       "    out->flags = atomic_load_explicit(&st->flags, memory_order_acquire);")]),
+
+    ("RT-DEGRADE (C-3): the actuator thread's flag is written into the CONTRACT's word "
+     "(one failure can then erase another, and the daemon creates the "
+     "actuator thread FIRST -- so the decision thread's observation would "
+     "wipe the actuator's finding)",
+     "qnx/latch_rt_health.h",
+     [("    flags = atomic_load_explicit(&st->actuator_flags, memory_order_relaxed);\n"
+       "    flags |= LATCH_RT_HEALTH_ACTUATOR_SCHED_FAILED;\n"
+       "    atomic_store_explicit(&st->actuator_flags, flags, memory_order_release);",
+       "    flags = atomic_load_explicit(&st->flags, memory_order_relaxed);\n"
+       "    flags |= LATCH_RT_HEALTH_ACTUATOR_SCHED_FAILED;\n"
+       "    atomic_store_explicit(&st->flags, flags, memory_order_release);")]),
+
+    ("RT-DEGRADE (C-3): the status reply does not CARRY the real-time flags (a health "
+     "the operator cannot read is a health nobody has)",
+     "qnx/latch_protocol.h",
+     [("    uint32_t rt_flags;\n", "")]),
+
+    ("RT-DEGRADE (C-3): the status reply does not FILL the degraded decision (the field "
+     "would always be zero -- a reply that carries a field nobody sets)",
+     "qnx/latchd.c",
+     [("            out->rt_degraded = health.degraded;\n", "")]),
+
+    ("RT-DEGRADE (C-3): the status reply's extension version is not 7 (the real-time "
+     "health is new in version 7, so an old version number would tell the "
+     "operator the reply does not carry it)",
+     "qnx/latchd.c",
+     [("        out->extension_version = 7u;", "        out->extension_version = 6u;")]),
+
+    ("RT-DEGRADE (C-3): the operator CANNOT see the real-time health (the CLI stops "
+     "printing it at all)",
+     "qnx/latchctl.c",
+     [("                printf(\"RT Scheduling        : not applicable (this build does \"",
+       "                printf(\"                    : not applicable (this build does \""),
+      ("                printf(\"RT Scheduling        : %s | contract=SCHED_FIFO %u | \"",
+       "                printf(\"                    : %s | contract=SCHED_FIFO %u | \"")]),
+
+    ("RT-DEGRADE (C-3): the real-time health is printed WITHOUT the version guard (an "
+     "older daemon's reply does not carry the fields, so the CLI would "
+     "read whatever was in the buffer)",
+     "qnx/latchctl.c",
+     [("        if (gov.extension_version >= 7u) {", "        if (1) {")]),
+
+    ("RT-DEGRADE (C-3): the host test is GUTTED (it still exits 0, but it no longer "
+     "counts the checks it makes -- so the gate's minimum-count rule is "
+     "what catches it)",
+     "qnx/latch_rt_health_test.c",
+     [("    ++g_checks;\n", "")]),
+
+    ("RT-DEGRADE (C-3): the suite is not RUN by `check-governor` (a target that exists "
+     "but is never called is a file nobody runs)",
+     "qnx/Makefile",
+     [("\t$(MAKE) --no-print-directory latch-rt-health-check\n", "")]),
+
+    ("RT-DEGRADE (C-3): the supervisor's build rule does not DEPEND on the shipped "
+     "header (a change to the shipped decisions would not rebuild the "
+     "daemon that runs them)",
+     "qnx/Makefile",
+     [("latchd.c latch_protocol.h latch_rt_health.h latch_ipc.h",
+       "latchd.c latch_protocol.h latch_ipc.h")]),
 ]
 
 

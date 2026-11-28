@@ -520,6 +520,32 @@ typedef struct latch_governor_status_reply {
      * inferring it from a sequence number. */
     uint32_t session_epoch;
     uint32_t session_epoch_valid;
+    /* Real-time scheduling health (extension_version >= 7, C-3).
+     *
+     * The contract names the decision loop's CPU and its priority, so
+     * the supervisor's real-time setup is a CLAIM the contract makes and
+     * the supervisor has to keep.  These six words say whether it did.
+     *
+     * `rt_applicable` is 1 when this build ACTUALLY ATTEMPTED the
+     * contract's setup at all: the QNX target does, and the POSIX host
+     * simulation does not (it cannot pin a CPU), so the host simulation
+     * reports "not applicable" rather than a health it never established.
+     *
+     * `rt_required` is 1 when the SIGNED contract names a priority --
+     * which is what makes the setup MANDATORY rather than advisory.  It
+     * is DERIVED from `decision.priority`, never a second manifest key,
+     * so the requirement cannot drift from the contract.
+     *
+     * `rt_degraded` is 1 when a REQUIRED setup was not obtained, and
+     * `rt_flags` is the BITMASK of everything that went wrong.
+     * `rt_contract_priority` and `rt_obtained_priority` are the
+     * priority the contract names and the priority actually obtained. */
+    uint32_t rt_applicable;
+    uint32_t rt_required;
+    uint32_t rt_degraded;
+    uint32_t rt_flags;
+    uint32_t rt_contract_priority;
+    uint32_t rt_obtained_priority;
 } latch_governor_status_reply_t;
 
 #define LATCH_DUMP_MAX_ENTRIES   128u

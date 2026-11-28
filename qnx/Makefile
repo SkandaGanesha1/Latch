@@ -84,7 +84,7 @@ GUESTD_BIN    := $(OUT_DIR)/latch_guestd
 MANIFEST_OBJ  := $(OUT_DIR)/latch_manifest.o
 IPC_OBJ       := $(OUT_DIR)/latch_ipc.o
 
-.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check clean dirs qemu guest-initrd guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check
+.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check clean dirs qemu guest-initrd guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check
 
 ifeq ($(GUESTD_OK),1)
 all: $(LATCHD_BIN) $(INGEST_BIN) $(LATCHCTL_BIN) $(LATCHLOG_BIN) $(VERIFY_BIN) $(GUESTD_BIN)
@@ -101,13 +101,13 @@ $(MANIFEST_OBJ): latch_manifest.c latch_manifest.h | dirs
 $(IPC_OBJ): latch_ipc.c latch_ipc.h latch_protocol.h | dirs
 	$(CC) $(CFLAGS) -c latch_ipc.c -o $@
 
-$(LATCHD_BIN): latchd.c latch_protocol.h latch_ipc.h governor_policy.c governor_policy.h gov_gate_precheck.c gov_gate_precheck.h gov_homeostat.c gov_homeostat.h latch_feedback.c latch_feedback.h latch_feedback_pub.c latch_feedback_pub.h $(MANIFEST_OBJ) $(IPC_OBJ) | dirs
+$(LATCHD_BIN): latchd.c latch_protocol.h latch_rt_health.h latch_ipc.h governor_policy.c governor_policy.h gov_gate_precheck.c gov_gate_precheck.h gov_homeostat.c gov_homeostat.h latch_feedback.c latch_feedback.h latch_feedback_pub.c latch_feedback_pub.h $(MANIFEST_OBJ) $(IPC_OBJ) | dirs
 	$(CC) $(CFLAGS) latchd.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c $(MANIFEST_OBJ) $(IPC_OBJ) -o $@ $(LDFLAGS)
 
 $(INGEST_BIN): latch_ingest.c latch_protocol.h governor_wire.c governor_wire.h latch_ingest_start.h $(MANIFEST_OBJ) | dirs
 	$(CC) $(CFLAGS) latch_ingest.c governor_wire.c $(MANIFEST_OBJ) -o $@ $(LDFLAGS)
 
-$(LATCHCTL_BIN): latchctl.c latch_protocol.h latch_console_follow.h $(MANIFEST_OBJ) | dirs
+$(LATCHCTL_BIN): latchctl.c latch_protocol.h latch_console_follow.h latch_rt_health.h $(MANIFEST_OBJ) | dirs
 	$(CC) $(CFLAGS) latchctl.c $(MANIFEST_OBJ) -o $@ $(LDFLAGS)
 
 $(LATCHLOG_BIN): latchlog.c latch_protocol.h latch_manifest.h $(MANIFEST_OBJ) | dirs
@@ -199,6 +199,7 @@ check-governor: host-sim
 	$(MAKE) --no-print-directory latch-ingest-start-check
 	$(MAKE) --no-print-directory latch-guest-child-check
 	$(MAKE) --no-print-directory latch-console-follow-check
+	$(MAKE) --no-print-directory latch-rt-health-check
 	$(MAKE) --no-print-directory latch-feedback-pub-check
 	$(MAKE) --no-print-directory latch-manifest-check
 	./$(BUILD_DIR)/host-sim/latchctl manifest-verify contracts/governor_servo.manifest
@@ -305,7 +306,9 @@ check-asan:
 	$$ASAN_CC $$ASAN_FLAGS latch_guest_child_test.c -o $(BUILD_DIR)/asan/latch_guest_child_test -lpthread -lrt -lm && \
 	./$(BUILD_DIR)/asan/latch_guest_child_test&& \
 	$$ASAN_CC $$ASAN_FLAGS latch_console_follow_test.c -o $(BUILD_DIR)/asan/latch_console_follow_test -lpthread -lrt -lm && \
-	./$(BUILD_DIR)/asan/latch_console_follow_test
+	./$(BUILD_DIR)/asan/latch_console_follow_test&& \
+	$$ASAN_CC $$ASAN_FLAGS latch_rt_health_test.c -o $(BUILD_DIR)/asan/latch_rt_health_test -lpthread -lrt -lm && \
+	./$(BUILD_DIR)/asan/latch_rt_health_test
 	@echo "[ASAN/UBSAN] ALL SANITIZER SUITES PASSED (0 MEMORY / UB VIOLATIONS)"
 
 fuzz: host-sim
@@ -480,7 +483,6 @@ latch-ingest-start-check: $(BUILD_DIR)/host-sim/latch_ingest_start_test
 	./$(BUILD_DIR)/host-sim/latch_ingest_start_test
 
 # THE GUEST CHILD'S LIFECYCLE (NEW-3).
-# THE GUEST CHILD'S LIFECYCLE (NEW-3).
 #
 # `latch_guestd` owns the guest hypervisor as a CHILD PROCESS, and three of
 # its decisions were defects that all failed OPEN:
@@ -508,8 +510,6 @@ $(BUILD_DIR)/host-sim/latch_guest_child_test: latch_guest_child.h latch_guest_ch
 latch-guest-child-check: $(BUILD_DIR)/host-sim/latch_guest_child_test
 	./$(BUILD_DIR)/host-sim/latch_guest_child_test
 
-# THE GUEST CONSOLE'S FOLLOW LOOP (C-15).
-# THE GUEST CONSOLE'S FOLLOW LOOP (C-15).
 # THE GUEST CONSOLE'S FOLLOW LOOP (C-15).
 #
 # `latchctl console -f` mirrors the guest kernel console to the operator's
@@ -541,6 +541,29 @@ $(BUILD_DIR)/host-sim/latch_console_follow_test: latch_console_follow.h latch_co
 
 latch-console-follow-check: $(BUILD_DIR)/host-sim/latch_console_follow_test
 	./$(BUILD_DIR)/host-sim/latch_console_follow_test
+
+# THE REAL-TIME SETUP'S HEALTH (C-3).
+#
+# The safety supervisor's decision loop runs on a 1 ms tick, pinned to one
+# CPU, at SCHED_FIFO priority 63 -- and ALL THREE OF THOSE ARE NAMED BY THE
+# SIGNED CONTRACT (`decision.cpu`, `decision.priority`).
+#
+# The old code asked for that setup and then, on failure, printed a line to
+# stderr and CARRIED ON.  So the supervisor could control a plant from a loop
+# that was running at a priority the CONTRACT DOES NOT NAME, and nothing --
+# not the status reply, not the evidence, not a gate -- said so.
+#
+# The decisions live in the SHIPPED header `qnx/latch_rt_health.h`, and
+# `qnx/latchd.c` CALLS them -- so this test runs the daemon's own decisions.
+# It is not a copy: the test drives the real requirement (DERIVED from the
+# signed contract's priority), the real classification of a refused setup,
+# and the real distinction between a CONTRACT violation and the actuator
+# thread's COMPILED-IN preference.
+$(BUILD_DIR)/host-sim/latch_rt_health_test: latch_rt_health.h latch_rt_health_test.c | dirs
+	$(CC) $(CFLAGS) latch_rt_health_test.c -o $@ $(LDFLAGS)
+
+latch-rt-health-check: $(BUILD_DIR)/host-sim/latch_rt_health_test
+	./$(BUILD_DIR)/host-sim/latch_rt_health_test
 
 # THE HEX RENDERING, WITH A BOUNDS CHECK.
 #
