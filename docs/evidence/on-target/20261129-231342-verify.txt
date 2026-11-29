@@ -1,0 +1,56 @@
+/proc/boot/slay -9 qvm
+
+# [latch-ingest] Completed: 84 frames processed (76 nominal forwarded, 0 silence ticks, 8 wire faults sanitized) -> /dev/latch/proposal
+/proc/boot/slay -9 latch-ingest
+
+slay: Unable to find process 'latch-ingest'
+# latchctl session-status
+
+=== LATCH Session Status ===
+Writer Held      : 0 (no writer OCB is open)
+Session Gen      : 1
+# latchctl session-status
+
+=== LATCH Session Status ===
+Writer Held      : 0 (no writer OCB is open)
+Session Gen      : 1
+# echo start > /dev/shmem/latch_verify_trigger
+
+# LATCH_TEST_VERIFY_LAUNCH
+=== LATCH Native QNX 8.0 Microkernel Verification ===
+--- pre-flight: supervisor mode=HP theta=0 mrad last_seq=80 rx=84
+[1/5] PASS: Nominal HP tracking verified (/dev/latch/proposal -> theta = -100 mrad from -10 mrad, 10 tape rows in HP mode)
+[2/5] PASS: Keep-out violation (450 mrad) vetoed -> HA-HOLD locked at theta = -100 mrad (latched = 0x01AE)
+[3/5] PASS: Wire CRC fault injected -> HA-HOLD maintained (latched = 0x01AE)
+[4/5] PASS: Sequence replay (seq=115) -> SEQ fault latched, then silence -> Watchdog tripped -> HA-HOME monotonic retraction to 0 mrad
+[5a/5] PASS: Dedicated probe devctl(PROBE_ABILITY) WITHOUT 'latch/actuator' ability -> EPERM (Fail-closed)
+[5b/5] PASS: Calling devctl(FORCE_HOLD) WITHOUT 'latch/actuator' ability -> 1 (Operation not permitted)
+[5c/5] PASS: open('/dev/latch/actuator', O_WRONLY) WITHOUT ability -> EPERM (Fail-closed)
+
+=== LATCH Verified Telemetry & Microkernel Evidence Tape ===
+Tick Counter       : 35901 ticks (1 kHz CLOCK_MONOTONIC pulse)
+Current Mode       : HP (theta = 0 mrad)
+Proposals Received : 122 | Wire Faults: 14 | Envelope Vetoes: 8 | Ring Drops: 0 | WCET Overruns: 3 | EPERM Rejects: 3
+Decision Latency   : last = 2770 cyc (44320 ns) | max = 82119 cyc (1313904 ns) @ 62500000 Hz
+Manifest SHA-256   : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+
+Last 12 Evidence Tape Records (.bss Ring):
+  TICK     SEQ      U_PROP     THETA_OUT  MODE   FAULTS   CYCLES    
+  #35888   115      0          0          HOLD   0x0100   92
+  #35889   115      0          0          HOLD   0x0100   82
+  #35890   115      0          0          HOLD   0x0100   117
+  #35891   115      0          0          HOLD   0x0100   106
+  #35892   115      0          0          HOLD   0x0100   109
+  #35893   115      0          0          HOLD   0x0100   109
+  #35894   115      0          0          HOLD   0x0100   99
+  #35895   115      0          0          HOLD   0x0100   100
+  #35896   115      0          0          HOLD   0x0100   164
+  #35897   115      0          0          HOLD   0x0100   311
+  #35898   115      0          0          HOLD   0x0100   394
+  #35899   115      0          0          HOLD   0x0900   2770
+
+[LATCH VERIFY] ALL 5 MICROKERNEL CRITICALITY INVARIANTS VERIFIED (PASS).
+VERIFY_RC=0
+latchctl console
+
+=== LATCH guest console: /dev/

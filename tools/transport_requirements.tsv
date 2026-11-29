@@ -1,0 +1,55 @@
+# THE TRANSPORT REQUIREMENT REGISTER
+#
+# Every guest->host transport this tree ships on must have its WORST-CASE
+# delivery gap recorded here, with the class of the transport and a PROSE
+# REASON that says how the number was measured.
+#
+# The gate `verify_transport_cover_meets_the_deadman()` in
+# `tools/consistency_check.py` reads this file and fails if:
+#
+#   * the transport the shipped configuration actually uses has no entry;
+#   * an entry carries no gap, no class or no reason;
+#   * an entry's reason carries no provenance (a measurement has a date);
+#   * one transport is declared twice, so no reader can tell which
+#     requirement the gate meant;
+#   * the gap is not a positive whole number of microseconds; or
+#   * the required cover does not fit the supervisor's ring, or the
+#     archived session does not actually hold it.
+#
+# WHY THE REGISTER EXISTS AT ALL
+# ------------------------------
+# The supervisor's dead-man is TWO TICKS.  On this target that is 2 ms,
+# and the guest->host transport does NOT deliver frames at a steady rate:
+# the hypervisor's virtio-console vdev hands the host what the guest
+# wrote, in bursts, and the gaps BETWEEN those bursts reach several
+# milliseconds.  A gap longer than the dead-man is indistinguishable from
+# a guest that stopped talking -- so a stream that keeps no backlog is one
+# transport hiccup away from a fail-closed retraction.
+#
+# The shipped producer therefore OVERRUNS the supervisor's 1 kHz
+# consumption on purpose, and the backlog it builds is the cover that
+# absorbs the transport's gaps.  That is a design decision with a
+# measured cost, so the requirement it rests on belongs in the record,
+# with its provenance, instead of in a comment that nobody can check.
+#
+# THE FIELDS
+# ----------
+#   transport  <vdev-type>:<host-side program>
+#              The key is DERIVED by the gate from the shipped
+#              configuration (`qnx/latch_qemu_virt.qvmconf`): the vdev
+#              type, and the host-side program the vdev's `hostdev`
+#              option spawns.  A transport that is renamed or replaced
+#              stops matching, and the gate says so instead of silently
+#              checking a requirement that belongs to something else.
+#   gap_us     The worst inter-arrival gap, in microseconds, measured at
+#              the HOST side of the transport (the program named above).
+#              It is a MEASUREMENT, not a bound: a worse day on a busier
+#              host makes it larger, and the gate then asks for more
+#              cover.
+#   class      What KIND of transport this is.  A classification says how
+#              the requirement is expected to be met; it does not meet
+#              it.
+#   reason     PROSE: when it was measured, on what, with what
+#              instrument, and what the number means.
+#
+virtio-console:latch-ingest	6296	pulse-driven-console	Measured 2026-11-29 on the QEMU AArch64 `virt` target (QNX 8.0 hypervisor, QEMU TCG), with the HOST side of the transport instrumented: `qnx/latch_ingest.c` recorded, for every frame it read, the wall time at which the frame arrived and how long the read() itself took, and printed the whole timeline as one write once the 84-frame suite had been forwarded. The WORST inter-arrival gap was 6296 us. The read() duration settles what the gap is: at every burst boundary the read_us EQUALS the gap (the ingest was BLOCKED waiting for the data), while the frames inside a burst came back in about 130 us (they were already buffered). So the data was not there -- the transport delivered in bursts. The same instrument on the same transport measured 4198 us for a producer that wrote one frame per call at 900 Hz, 4606 us for that same producer with the vdev's forwarding-pulse priority raised from `sched 60` to `sched 70` (which changes nothing, so the forwarding priority is not the cause), and 5843 us for a producer that wrote four frames per call at about 800 Hz. The supervisor's dead-man is 2 ticks of 1000 us, so every one of these gaps would expire it. The cover for a gap of this size is the supervisor's proposal backlog: the shipped burst producer holds one, and the archived session recorded a peak of 44 frames against a required 7.

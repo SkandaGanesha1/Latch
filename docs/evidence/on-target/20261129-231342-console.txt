@@ -1,0 +1,1335 @@
+==============================================================================
+LATCH on-target raw console -- QEMU AArch64 `virt`
+==============================================================================
+Command : qemu-system-aarch64 -M virt,virtualization=on,gic-version=2 -cpu cortex-a76 -smp 4 -m 2048 -accel tcg,thread=multi -display none -serial stdio -kernel /home/skanda/.opencode/work/c10/latch/qnx/build/nto-aarch64-le/latch_qemu_legacy_verify.ifs
+Captured: 20261129-231342
+
+PROVENANCE -- the exact artefacts this session ran:
+  Image            : /home/skanda/.opencode/work/c10/latch/qnx/build/nto-aarch64-le/latch_qemu_legacy_verify.ifs
+  Image SHA-256    : 229cf064962b105ef05bff5e5e9be04364c3486d4ed4fc4b45d6ffc48db19221
+  Guest initramfs  : guest/linux-guest.initrd
+  Guest SHA-256    : 1db472e7978eadd9e0a0b5d4043bfd760d0f56c86ca52d987b96249575039dc8
+
+Everything below is the raw QNX host console of ONE continuous boot.
+latchd runs with -n (mock I2C): there is NO PCA9685 on this target and
+the horn does not move. The Raspberry Pi 4B build is the same latchd
+binary with the real i2c-bcm2711 bus.
+
+no clock-frequency property in FDT!
+Enabling EL2 host hypervisor support (VHE)
+MMU: 16-bit ASID 40-bit PA TCR_EL1=00000012b5183519
+FOUND GICv2
+GICv2: 288 interrupts
+GICv2: routing SPIs to gic cpu 0
+cpu0: MPIDR=0000000080000000
+cpu0: MIDR=414fd0b1 Cortex-A76 r4p1
+cpu0: CWG=4 ERG=4 Dminline=4 Iminline=4 PIPT
+cpu0: CLIDR=82000023 LoUU=0 LoC=2 LoUIS=0
+cpu0: L1 Icache 64K linesz=64 set/way=256/4
+cpu0: L1 Dcache 64K linesz=64 set/way=256/4
+cpu0: L2 Unified 512K linesz=64 set/way=1024/8
+cpu0: GICv2 cpu interface 0
+Loading IFS...done
+cpu1: MPIDR=0000000080000001
+cpu1: MIDR=414fd0b1 Cortex-A76 r4p1
+cpu1: CWG=4 ERG=4 Dminline=4 Iminline=4 PIPT
+cpu1: CLIDR=82000023 LoUU=0 LoC=2 LoUIS=0
+cpu1: L1 Icache 64K linesz=64 set/way=256/4
+cpu1: L1 Dcache 64K linesz=64 set/way=256/4
+cpu1: L2 Unified 512K linesz=64 set/way=1024/8
+cpu1: GICv2 cpu interface 1
+cpu2: MPIDR=0000000080000002
+cpu2: MIDR=414fd0b1 Cortex-A76 r4p1
+cpu2: CWG=4 ERG=4 Dminline=4 Iminline=4 PIPT
+cpu2: CLIDR=82000023 LoUU=0 LoC=2 LoUIS=0
+cpu2: L1 Icache 64K linesz=64 set/way=256/4
+cpu2: L1 Dcache 64K linesz=64 set/way=256/4
+cpu2: L2 Unified 512K linesz=64 set/way=1024/8
+cpu2: GICv2 cpu interface 2
+cpu3: MPIDR=0000000080000003
+cpu3: MIDR=414fd0b1 Cortex-A76 r4p1
+cpu3: CWG=4 ERG=4 Dminline=4 Iminline=4 PIPT
+cpu3: CLIDR=82000023 LoUU=0 LoC=2 LoUIS=0
+cpu3: L1 Icache 64K linesz=64 set/way=256/4
+cpu3: L1 Dcache 64K linesz=64 set/way=256/4
+cpu3: L2 Unified 512K linesz=64 set/way=1024/8
+cpu3: GICv2 cpu interface 3
+
+System page at phys:0000000040014000 user:ffffff8040207000 kern:ffffff8040204000
+Starting next program at vffffff8060072c80
+syspage::hypinfo::flags=0x00000001
+================================================================
+ LATCH — Last Authority for Trusted Control Handoff (QNX 8.0)
+ Target: QEMU ARMv8 Virt Machine | 4x Cortex-A76 | EL2 VHE | GICv2
+================================================================
+latchd: Loaded manifest '/proc/boot/latch.manifest' (plant='servo-horn-1d', SHA-256=1a8e10234f8aabbd...)
+latchd: Operating in NO-I2C mock mode (-n)
+Unable to access "/dev/latch/proposal" (1)
+latchlog: Streaming evidence tape from '/dev/latch/actuator' to '/dev/shmem/latch_tape.csv' (interval=100 ms)...
+# latchctl status
+
+=== LATCH Simplex Supervisor Status ===
+Tick Counter         : 130 ticks
+Current Mode         : HP (High Performance)
+Actuator Angle       : 0 mrad
+Velocity / Omega     : 0 mrad/tick | 0 mrad/s
+Last Proposed Angle  : 0 mrad (seq=0)
+Decision Latency     : last = 0 cyc (0 ns) | max = 0 cyc (0 ns)
+Proposals Received   : 0
+Wire Faults Caught   : 0
+Envelope Vetoes      : 0
+Ring Drops / WCET    : 0 drops | 0 overruns
+Proposal Backlog     : peak 0 frames | 0 over limit
+EPERM Rejections     : 0
+Operator Hold Locked : NO
+Active Fault Bits    : 0x0000 (NONE)
+Latched Fault Bits   : 0x0000 (NONE)
+Clean Streak         : 0 frames
+GOVERNOR             : disabled | rung=HP (0)
+V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
+Warm-up / Agent      : 0 heartbeats | state 0
+Recovery Clean       : 0 accepted commands
+Deadline Misses      : 0 overruns
+HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+Lease Owner          : unset | producer tag 0 | session dead NO
+Foreign / Takeovers  : 0 frames | 0 takeovers
+Session Epoch        : unbound | 0x00000000
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
+Coherence            : unset | counter=0
+Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+# latchctl status
+
+=== LATCH Simplex Supervisor Status ===
+Tick Counter         : 4050 ticks
+Current Mode         : HP (High Performance)
+Actuator Angle       : 0 mrad
+Velocity / Omega     : 0 mrad/tick | 0 mrad/s
+Last Proposed Angle  : 0 mrad (seq=0)
+Decision Latency     : last = 0 cyc (0 ns) | max = 0 cyc (0 ns)
+Proposals Received   : 0
+Wire Faults Caught   : 0
+Envelope Vetoes      : 0
+Ring Drops / WCET    : 0 drops | 0 overruns
+Proposal Backlog     : peak 0 frames | 0 over limit
+EPERM Rejections     : 0
+Operator Hold Locked : NO
+Active Fault Bits    : 0x0000 (NONE)
+Latched Fault Bits   : 0x0000 (NONE)
+Clean Streak         : 0 frames
+GOVERNOR             : disabled | rung=HP (0)
+V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
+Warm-up / Agent      : 0 heartbeats | state 0
+Recovery Clean       : 0 accepted commands
+Deadline Misses      : 0 overruns
+HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+Lease Owner          : unset | producer tag 0 | session dead NO
+Foreign / Takeovers  : 0 frames | 0 takeovers
+Session Epoch        : unbound | 0x00000000
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
+Coherence            : unset | counter=0
+Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+# latchctl status
+
+=== LATCH Simplex Supervisor Status ===
+Tick Counter         : 8019 ticks
+Current Mode         : HP (High Performance)
+Actuator Angle       : 0 mrad
+Velocity / Omega     : 0 mrad/tick | 0 mrad/s
+Last Proposed Angle  : 0 mrad (seq=0)
+Decision Latency     : last = 0 cyc (0 ns) | max = 0 cyc (0 ns)
+Proposals Received   : 0
+Wire Faults Caught   : 0
+Envelope Vetoes      : 0
+Ring Drops / WCET    : 0 drops | 0 overruns
+Proposal Backlog     : peak 0 frames | 0 over limit
+EPERM Rejections     : 0
+Operator Hold Locked : NO
+Active Fault Bits    : 0x0000 (NONE)
+Latched Fault Bits   : 0x0000 (NONE)
+Clean Streak         : 0 frames
+GOVERNOR             : disabled | rung=HP (0)
+V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
+Warm-up / Agent      : 0 heartbeats | state 0
+Recovery Clean       : 0 accepted commands
+Deadline Misses      : 0 overruns
+HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+Lease Owner          : unset | producer tag 0 | session dead NO
+Foreign / Takeovers  : 0 frames | 0 takeovers
+Session Epoch        : unbound | 0x00000000
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
+Coherence            : unset | counter=0
+Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+# latchctl status
+
+=== LATCH Simplex Supervisor Status ===
+Tick Counter         : 11937 ticks
+Current Mode         : HP (High Performance)
+Actuator Angle       : 0 mrad
+Velocity / Omega     : 0 mrad/tick | 0 mrad/s
+Last Proposed Angle  : 0 mrad (seq=0)
+Decision Latency     : last = 0 cyc (0 ns) | max = 0 cyc (0 ns)
+Proposals Received   : 0
+Wire Faults Caught   : 0
+Envelope Vetoes      : 0
+Ring Drops / WCET    : 0 drops | 0 overruns
+Proposal Backlog     : peak 0 frames | 0 over limit
+EPERM Rejections     : 0
+Operator Hold Locked : NO
+Active Fault Bits    : 0x0000 (NONE)
+Latched Fault Bits   : 0x0000 (NONE)
+Clean Streak         : 0 frames
+GOVERNOR             : disabled | rung=HP (0)
+V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
+Warm-up / Agent      : 0 heartbeats | state 0
+Recovery Clean       : 0 accepted commands
+Deadline Misses      : 0 overruns
+HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+Lease Owner          : unset | producer tag 0 | session dead NO
+Foreign / Takeovers  : 0 frames | 0 takeovers
+Session Epoch        : unbound | 0x00000000
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
+Coherence            : unset | counter=0
+Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+# latchctl status
+
+=== LATCH Simplex Supervisor Status ===
+Tick Counter         : 15896 ticks
+Current Mode         : HOLD (High Assurance 1)
+Actuator Angle       : 0 mrad
+Velocity / Omega     : 0 mrad/tick | 0 mrad/s
+Last Proposed Angle  : -180 mrad (seq=80)
+Decision Latency     : last = 104 cyc (1664 ns) | max = 82119 cyc (1313904 ns)
+Proposals Received   : 84
+Wire Faults Caught   : 12
+Envelope Vetoes      : 7
+Ring Drops / WCET    : 0 drops | 3 overruns
+Proposal Backlog     : peak 24 frames | 0 over limit
+EPERM Rejections     : 0
+Operator Hold Locked : NO
+Active Fault Bits    : 0x0100 (WATCHDOG)
+Latched Fault Bits   : 0x01AE (CRC|SEQ|NAN|KEEPOUT|RATE|WATCHDOG)
+Clean Streak         : 0 frames
+GOVERNOR             : disabled | rung=HP (0)
+V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
+Warm-up / Agent      : 0 heartbeats | state 0
+Recovery Clean       : 0 accepted commands
+Deadline Misses      : 1 overruns
+HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+Lease Owner          : unset | producer tag 0 | session dead NO
+Foreign / Takeovers  : 0 frames | 0 takeovers
+Session Epoch        : unbound | 0x00000000
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
+Coherence            : unset | counter=0
+Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+# latchctl status
+
+=== LATCH Simplex Supervisor Status ===
+Tick Counter         : 19872 ticks
+Current Mode         : HOLD (High Assurance 1)
+Actuator Angle       : 0 mrad
+Velocity / Omega     : 0 mrad/tick | 0 mrad/s
+Last Proposed Angle  : -180 mrad (seq=80)
+Decision Latency     : last = 1508 cyc (24128 ns) | max = 82119 cyc (1313904 ns)
+Proposals Received   : 84
+Wire Faults Caught   : 12
+Envelope Vetoes      : 7
+Ring Drops / WCET    : 0 drops | 3 overruns
+Proposal Backlog     : peak 24 frames | 0 over limit
+EPERM Rejections     : 0
+Operator Hold Locked : NO
+Active Fault Bits    : 0x0100 (WATCHDOG)
+Latched Fault Bits   : 0x01AE (CRC|SEQ|NAN|KEEPOUT|RATE|WATCHDOG)
+Clean Streak         : 0 frames
+GOVERNOR             : disabled | rung=HP (0)
+V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
+Warm-up / Agent      : 0 heartbeats | state 0
+Recovery Clean       : 0 accepted commands
+Deadline Misses      : 1 overruns
+HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+Lease Owner          : unset | producer tag 0 | session dead NO
+Foreign / Takeovers  : 0 frames | 0 takeovers
+Session Epoch        : unbound | 0x00000000
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
+Coherence            : unset | counter=0
+Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+# latchctl status
+
+=== LATCH Simplex Supervisor Status ===
+Tick Counter         : 19898 ticks
+Current Mode         : HOLD (High Assurance 1)
+Actuator Angle       : 0 mrad
+Velocity / Omega     : 0 mrad/tick | 0 mrad/s
+Last Proposed Angle  : -180 mrad (seq=80)
+Decision Latency     : last = 48 cyc (768 ns) | max = 82119 cyc (1313904 ns)
+Proposals Received   : 84
+Wire Faults Caught   : 12
+Envelope Vetoes      : 7
+Ring Drops / WCET    : 0 drops | 3 overruns
+Proposal Backlog     : peak 24 frames | 0 over limit
+EPERM Rejections     : 0
+Operator Hold Locked : NO
+Active Fault Bits    : 0x0100 (WATCHDOG)
+Latched Fault Bits   : 0x01AE (CRC|SEQ|NAN|KEEPOUT|RATE|WATCHDOG)
+Clean Streak         : 0 frames
+GOVERNOR             : disabled | rung=HP (0)
+V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
+Warm-up / Agent      : 0 heartbeats | state 0
+Recovery Clean       : 0 accepted commands
+Deadline Misses      : 1 overruns
+HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+Lease Owner          : unset | producer tag 0 | session dead NO
+Foreign / Takeovers  : 0 frames | 0 takeovers
+Session Epoch        : unbound | 0x00000000
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
+Coherence            : unset | counter=0
+Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+# latchctl status
+
+=== LATCH Simplex Supervisor Status ===
+Tick Counter         : 22835 ticks
+Current Mode         : HOLD (High Assurance 1)
+Actuator Angle       : 0 mrad
+Velocity / Omega     : 0 mrad/tick | 0 mrad/s
+Last Proposed Angle  : -180 mrad (seq=80)
+Decision Latency     : last = 71 cyc (1136 ns) | max = 82119 cyc (1313904 ns)
+Proposals Received   : 84
+Wire Faults Caught   : 12
+Envelope Vetoes      : 7
+Ring Drops / WCET    : 0 drops | 3 overruns
+Proposal Backlog     : peak 24 frames | 0 over limit
+EPERM Rejections     : 0
+Operator Hold Locked : NO
+Active Fault Bits    : 0x0100 (WATCHDOG)
+Latched Fault Bits   : 0x01AE (CRC|SEQ|NAN|KEEPOUT|RATE|WATCHDOG)
+Clean Streak         : 0 frames
+GOVERNOR             : disabled | rung=HP (0)
+V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
+Warm-up / Agent      : 0 heartbeats | state 0
+Recovery Clean       : 0 accepted commands
+Deadline Misses      : 1 overruns
+HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+Lease Owner          : unset | producer tag 0 | session dead NO
+Foreign / Takeovers  : 0 frames | 0 takeovers
+Session Epoch        : unbound | 0x00000000
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
+Coherence            : unset | counter=0
+Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+# pidin -p latchd threads
+
+     pid tid name                         thread name          STATE          Blocked                     
+   12293   1 proc/boot/latchd             1                    RECEIVE        2                           
+   12293   2 proc/boot/latchd             2                    RECEIVE        1                           
+   12293   3 proc/boot/latchd             3                    RECEIVE        3                           
+   12293   4 proc/boot/latchd             4                    RECEIVE        4                           
+# pidin -p qvm threads
+
+     pid tid name                         thread name          STATE          Blocked                     
+   16391   1 proc/boot/qvm                1                    RECEIVE        1                           
+   16391   2 proc/boot/qvm                cy-guest-qemu-virt/0 SEM            0                           
+   16391   3 proc/boot/qvm                cy-guest-qemu-virt/1 SEM            0                           
+   16391   4 proc/boot/qvm                4                    RECEIVE        2                           
+   16391   5 proc/boot/qvm                5                    SIGWAITINFO                                
+# latchctl status
+
+=== LATCH Simplex Supervisor Status ===
+Tick Counter         : 26825 ticks
+Current Mode         : HOLD (High Assurance 1)
+Actuator Angle       : 0 mrad
+Velocity / Omega     : 0 mrad/tick | 0 mrad/s
+Last Proposed Angle  : -180 mrad (seq=80)
+Decision Latency     : last = 161 cyc (2576 ns) | max = 82119 cyc (1313904 ns)
+Proposals Received   : 84
+Wire Faults Caught   : 12
+Envelope Vetoes      : 7
+Ring Drops / WCET    : 0 drops | 3 overruns
+Proposal Backlog     : peak 24 frames | 0 over limit
+EPERM Rejections     : 0
+Operator Hold Locked : NO
+Active Fault Bits    : 0x0100 (WATCHDOG)
+Latched Fault Bits   : 0x01AE (CRC|SEQ|NAN|KEEPOUT|RATE|WATCHDOG)
+Clean Streak         : 0 frames
+GOVERNOR             : disabled | rung=HP (0)
+V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
+Warm-up / Agent      : 0 heartbeats | state 0
+Recovery Clean       : 0 accepted commands
+Deadline Misses      : 1 overruns
+HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+Lease Owner          : unset | producer tag 0 | session dead NO
+Foreign / Takeovers  : 0 frames | 0 takeovers
+Session Epoch        : unbound | 0x00000000
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
+Coherence            : unset | counter=0
+Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+# /proc/boot/slay -9 qvm
+
+# [latch-ingest] Completed: 84 frames processed (76 nominal forwarded, 0 silence ticks, 8 wire faults sanitized) -> /dev/latch/proposal
+/proc/boot/slay -9 latch-ingest
+
+slay: Unable to find process 'latch-ingest'
+# latchctl session-status
+
+=== LATCH Session Status ===
+Writer Held      : 0 (no writer OCB is open)
+Session Gen      : 1
+# latchctl session-status
+
+=== LATCH Session Status ===
+Writer Held      : 0 (no writer OCB is open)
+Session Gen      : 1
+# echo start > /dev/shmem/latch_verify_trigger
+
+# LATCH_TEST_VERIFY_LAUNCH
+=== LATCH Native QNX 8.0 Microkernel Verification ===
+--- pre-flight: supervisor mode=HP theta=0 mrad last_seq=80 rx=84
+[1/5] PASS: Nominal HP tracking verified (/dev/latch/proposal -> theta = -100 mrad from -10 mrad, 10 tape rows in HP mode)
+[2/5] PASS: Keep-out violation (450 mrad) vetoed -> HA-HOLD locked at theta = -100 mrad (latched = 0x01AE)
+[3/5] PASS: Wire CRC fault injected -> HA-HOLD maintained (latched = 0x01AE)
+[4/5] PASS: Sequence replay (seq=115) -> SEQ fault latched, then silence -> Watchdog tripped -> HA-HOME monotonic retraction to 0 mrad
+[5a/5] PASS: Dedicated probe devctl(PROBE_ABILITY) WITHOUT 'latch/actuator' ability -> EPERM (Fail-closed)
+[5b/5] PASS: Calling devctl(FORCE_HOLD) WITHOUT 'latch/actuator' ability -> 1 (Operation not permitted)
+[5c/5] PASS: open('/dev/latch/actuator', O_WRONLY) WITHOUT ability -> EPERM (Fail-closed)
+
+=== LATCH Verified Telemetry & Microkernel Evidence Tape ===
+Tick Counter       : 35901 ticks (1 kHz CLOCK_MONOTONIC pulse)
+Current Mode       : HP (theta = 0 mrad)
+Proposals Received : 122 | Wire Faults: 14 | Envelope Vetoes: 8 | Ring Drops: 0 | WCET Overruns: 3 | EPERM Rejects: 3
+Decision Latency   : last = 2770 cyc (44320 ns) | max = 82119 cyc (1313904 ns) @ 62500000 Hz
+Manifest SHA-256   : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+
+Last 12 Evidence Tape Records (.bss Ring):
+  TICK     SEQ      U_PROP     THETA_OUT  MODE   FAULTS   CYCLES    
+  #35888   115      0          0          HOLD   0x0100   92
+  #35889   115      0          0          HOLD   0x0100   82
+  #35890   115      0          0          HOLD   0x0100   117
+  #35891   115      0          0          HOLD   0x0100   106
+  #35892   115      0          0          HOLD   0x0100   109
+  #35893   115      0          0          HOLD   0x0100   109
+  #35894   115      0          0          HOLD   0x0100   99
+  #35895   115      0          0          HOLD   0x0100   100
+  #35896   115      0          0          HOLD   0x0100   164
+  #35897   115      0          0          HOLD   0x0100   311
+  #35898   115      0          0          HOLD   0x0100   394
+  #35899   115      0          0          HOLD   0x0900   2770
+
+[LATCH VERIFY] ALL 5 MICROKERNEL CRITICALITY INVARIANTS VERIFIED (PASS).
+VERIFY_RC=0
+latchctl console
+
+=== LATCH guest console: /dev/shmem/guest_console.log ===
+[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x414fd0b1]
+
+[    0.000000] Linux version 6.12.0 (skanda@fedora) (aarch64-linux-gnu-gcc (GCC) 16.2.1 20260819 (Red Hat Cross 16.2.1-1), GNU ld version 2.47.20260726) #1 SMP PREEMPT Thu Nov 12 12:11:03 IST 2026
+
+[    0.000000] KASLR disabled due to lack of seed
+
+[    0.000000] Machine model: QVM-v8A
+
+[    0.000000] earlycon: pl11 at MMIO 0x000000001c090000 (options '')
+
+[    0.000000] printk: legacy bootconsole [pl11] enabled
+
+[    0.000000] printk: debug: skip boot console de-registration.
+
+[    0.000000] efi: UEFI not found.
+
+[    0.000000] [Firmware Bug]: Kernel image misaligned at boot, please fix your bootloader!
+
+[    0.000000] NUMA: Faking a node at [mem 0x0000000080000000-0x000000009fffffff]
+
+[    0.000000] NODE_DATA(0) allocated [mem 0x9ff05680-0x9ff07cbf]
+
+[    0.000000] Zone ranges:
+
+[    0.000000]   DMA      [mem 0x0000000080000000-0x000000009fffffff]
+
+[    0.000000]   DMA32    empty
+
+[    0.000000]   Normal   empty
+
+[    0.000000] Movable zone start for each node
+
+[    0.000000] Early memory node ranges
+
+[    0.000000]   node   0: [mem 0x0000000080000000-0x000000009fffffff]
+
+[    0.000000] Initmem setup node 0 [mem 0x0000000080000000-0x000000009fffffff]
+
+[    0.000000] cma: Reserved 32 MiB at 0x000000009d600000 on node -1
+
+[    0.000000] psci: probing for conduit method from DT.
+
+[    0.000000] psci: PSCIv1.1 detected in firmware.
+
+[    0.000000] psci: Using standard PSCI v0.2 function IDs
+
+[    0.000000] psci: MIGRATE_INFO_TYPE returned unknown type (-2080374778)
+
+[    0.000000] psci: SMC Calling Convention v1.1
+
+[    0.000000] percpu: Embedded 25 pages/cpu s61656 r8192 d32552 u102400
+
+[    0.000000] pcpu-alloc: s61656 r8192 d32552 u102400 alloc=25*4096
+
+[    0.000000] pcpu-alloc: [0] 0 [0] 1 
+
+[    0.000000] Detected PIPT I-cache on CPU0
+
+[    0.000000] CPU features: detected: Spectre-v4
+
+[    0.000000] CPU features: detected: Spectre-BHB
+
+[    0.000000] CPU features: detected: SSBS not fully self-synchronizing
+
+[    0.000000] alternatives: applying boot alternatives
+
+[    0.000000] Kernel command line: earlycon=pl011,0x1c090000 keep_bootcon console=ttyAMA0,115200 root=/dev/ram0 rw rdinit=/init loglevel=8
+
+[    0.000000] Dentry cache hash table entries: 65536 (order: 7, 524288 bytes, linear)
+
+[    0.000000] Inode-cache hash table entries: 32768 (order: 6, 262144 bytes, linear)
+
+[    0.000000] Fallback order for Node 0: 0 
+
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 131072
+
+[    0.000000] Policy zone: DMA
+
+[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+
+[    0.000000] software IO TLB: SWIOTLB bounce buffer size adjusted to 0MB
+
+[    0.000000] software IO TLB: area num 2.
+
+[    0.000000] software IO TLB: mapped [mem 0x000000009d48d000-0x000000009d50d000] (0MB)
+
+[    0.000000] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=2, Nodes=1
+
+[    0.000000] rcu: Preemptible hierarchical RCU implementation.
+
+[    0.000000] rcu: 	RCU event tracing is enabled.
+
+[    0.000000] rcu: 	RCU restricting CPUs from NR_CPUS=512 to nr_cpu_ids=2.
+
+[    0.000000] 	Trampoline variant of Tasks RCU enabled.
+
+[    0.000000] 	Tracing variant of Tasks RCU enabled.
+
+[    0.000000] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+
+[    0.000000] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=2
+
+[    0.000000] RCU Tasks: Setting shift to 1 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=2.
+
+[    0.000000] RCU Tasks Trace: Setting shift to 1 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=2.
+
+[    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+
+[    0.000000] Root IRQ handler: gic_handle_irq
+
+[    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+
+[    0.000000] arch_timer: cp15 timer(s) running at 62.50MHz (virt).
+
+[    0.000000] clocksource: arch_sys_counter: mask: 0x1ffffffffffffff max_cycles: 0x1cd42e208c, max_idle_ns: 881590405314 ns
+
+[    0.000068] sched_clock: 57 bits at 63MHz, resolution 16ns, wraps every 4398046511096ns
+
+[    0.046747] arm-pv: using stolen time PV
+
+[    0.078071] Console: colour dummy device 80x25
+
+[    0.105285] Calibrating delay loop (skipped), value calculated using timer frequency.. 125.00 BogoMIPS (lpj=250000)
+
+[    0.155359] pid_max: default: 32768 minimum: 301
+
+[    0.180688] LSM: initializing lsm=capability
+
+[    0.204469] Mount-cache hash table entries: 1024 (order: 1, 8192 bytes, linear)
+
+[    0.237592] Mountpoint-cache hash table entries: 1024 (order: 1, 8192 bytes, linear)
+
+[    0.311803] cacheinfo: Unable to detect cache hierarchy for CPU 0
+
+[    0.380968] rcu: Hierarchical SRCU implementation.
+
+[    0.404305] rcu: 	Max phase no-delay instances is 1000.
+
+[    0.433822] Timer migration: 1 hierarchy levels; 8 children per group; 1 crossnode level
+
+[    0.474560] EFI services will not be available.
+
+[    0.499446] smp: Bringing up secondary CPUs ...
+
+[    0.539147] Detected PIPT I-cache on CPU1
+
+[    0.542200] CPU1: Booted secondary processor 0x0000000001 [0x414fd0b1]
+
+[    0.553199] smp: Brought up 1 node, 2 CPUs
+
+[    0.626240] SMP: Total of 2 processors activated.
+
+[    0.649007] CPU: All CPU(s) started at EL1
+
+[    0.671465] CPU features: detected: 32-bit EL0 Support
+
+[    0.702661] CPU features: detected: Data cache clean to the PoU not required for I/D coherence
+
+[    0.746616] CPU features: detected: Common not Private translations
+
+[    0.782012] CPU features: detected: CRC32 instructions
+
+[    0.804794] CPU features: detected: RCpc load-acquire (LDAPR)
+
+[    0.832058] CPU features: detected: LSE atomic instructions
+
+[    0.858536] CPU features: detected: Privileged Access Never
+
+[    0.883118] CPU features: detected: RAS Extension Support
+
+[    0.909086] CPU features: detected: Speculative Store Bypassing Safe (SSBS)
+
+[    0.951547] alternatives: applying system-wide alternatives
+
+[    0.999687] CPU features: detected: Hardware dirty bit management on CPU0-1
+
+[    1.056066] Memory: 439544K/524288K available (17600K kernel code, 4900K rwdata, 11872K rodata, 2880K init, 742K bss, 49940K reserved, 32768K cma-reserved)
+
+[    1.158293] devtmpfs: initialized
+
+[    1.201285] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+
+[    1.248805] futex hash table entries: 512 (order: 3, 32768 bytes, linear)
+
+[    1.283305] 23200 pages in range for non-PLT usage
+
+[    1.283410] 514720 pages in range for PLT usage
+
+[    1.318294] pinctrl core: initialized pinctrl subsystem
+
+[    1.381077] DMI not present or invalid.
+
+[    1.441290] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+
+[    1.487345] DMA: preallocated 128 KiB GFP_KERNEL pool for atomic allocations
+
+[    1.524657] DMA: preallocated 128 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
+
+[    1.562797] DMA: preallocated 128 KiB GFP_KERNEL|GFP_DMA32 pool for atomic allocations
+
+[    1.599636] audit: initializing netlink subsys (disabled)
+
+[    1.632976] audit: type=2000 audit(0.440:1): state=initialized audit_enabled=0 res=1
+
+[    1.638610] thermal_sys: Registered thermal governor 'step_wise'
+
+[    1.680256] thermal_sys: Registered thermal governor 'power_allocator'
+
+[    1.720268] cpuidle: using governor menu
+
+[    1.788198] hw-breakpoint: found 6 breakpoint and 4 watchpoint registers.
+
+[    1.830256] ASID allocator initialised with 65536 entries
+
+[    1.868503] Serial: AMBA PL011 UART driver
+
+[    1.920671] 1c090000.uart: ttyAMA0 at MMIO 0x1c090000 (irq = 13, base_baud = 0) is a PL011 rev3
+
+[    1.963626] printk: legacy console [ttyAMA0] enabled
+
+[    1.963626] printk: legacy console [ttyAMA0] enabled
+
+[    2.036192] HugeTLB: registered 1.00 GiB page size, pre-allocated 0 pages
+
+[    2.036192] HugeTLB: registered 1.00 GiB page size, pre-allocated 0 pages
+
+[    2.098349] HugeTLB: 0 KiB vmemmap can be freed for a 1.00 GiB page
+
+[    2.098349] HugeTLB: 0 KiB vmemmap can be freed for a 1.00 GiB page
+
+[    2.152093] HugeTLB: registered 32.0 MiB page size, pre-allocated 0 pages
+
+[    2.152093] HugeTLB: registered 32.0 MiB page size, pre-allocated 0 pages
+
+[    2.213771] HugeTLB: 0 KiB vmemmap can be freed for a 32.0 MiB page
+
+[    2.213771] HugeTLB: 0 KiB vmemmap can be freed for a 32.0 MiB page
+
+[    2.267828] HugeTLB: registered 2.00 MiB page size, pre-allocated 0 pages
+
+[    2.267828] HugeTLB: registered 2.00 MiB page size, pre-allocated 0 pages
+
+[    2.324904] HugeTLB: 0 KiB vmemmap can be freed for a 2.00 MiB page
+
+[    2.324904] HugeTLB: 0 KiB vmemmap can be freed for a 2.00 MiB page
+
+[    2.381615] HugeTLB: registered 64.0 KiB page size, pre-allocated 0 pages
+
+[    2.381615] HugeTLB: registered 64.0 KiB page size, pre-allocated 0 pages
+
+[    2.443046] HugeTLB: 0 KiB vmemmap can be freed for a 64.0 KiB page
+
+[    2.443046] HugeTLB: 0 KiB vmemmap can be freed for a 64.0 KiB page
+
+[    2.519604] ACPI: Interpreter disabled.
+
+[    2.519604] ACPI: Interpreter disabled.
+
+[    2.569123] iommu: Default domain type: Translated
+
+[    2.569123] iommu: Default domain type: Translated
+
+[    2.616434] iommu: DMA domain TLB invalidation policy: strict mode
+
+[    2.616434] iommu: DMA domain TLB invalidation policy: strict mode
+
+[    2.676761] SCSI subsystem initialized
+
+[    2.676761] SCSI subsystem initialized
+
+[    2.717115] libata version 3.00 loaded.
+
+[    2.717115] libata version 3.00 loaded.
+
+[    2.756643] usbcore: registered new interface driver usbfs
+
+[    2.756643] usbcore: registered new interface driver usbfs
+
+[    2.811272] usbcore: registered new interface driver hub
+
+[    2.811272] usbcore: registered new interface driver hub
+
+[    2.860520] usbcore: registered new device driver usb
+
+[    2.860520] usbcore: registered new device driver usb
+
+[    2.911235] pps_core: LinuxPPS API ver. 1 registered
+
+[    2.911235] pps_core: LinuxPPS API ver. 1 registered
+
+[    2.959110] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+
+[    2.959110] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+
+[    3.055305] PTP clock support registered
+
+[    3.055305] PTP clock support registered
+
+[    3.096597] EDAC MC: Ver: 3.0.0
+
+[    3.096597] EDAC MC: Ver: 3.0.0
+
+[    3.134559] scmi_core: SCMI protocol bus registered
+
+[    3.134559] scmi_core: SCMI protocol bus registered
+
+[    3.188628] FPGA manager framework
+
+[    3.188628] FPGA manager framework
+
+[    3.232927] Advanced Linux Sound Architecture Driver Initialized.
+
+[    3.232927] Advanced Linux Sound Architecture Driver Initialized.
+
+[    3.336728] vgaarb: loaded
+
+[    3.336728] vgaarb: loaded
+
+[    3.381778] clocksource: Switched to clocksource arch_sys_counter
+
+[    3.381778] clocksource: Switched to clocksource arch_sys_counter
+
+[    3.472106] VFS: Disk quotas dquot_6.6.0
+
+[    3.472106] VFS: Disk quotas dquot_6.6.0
+
+[    3.517638] VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes)
+
+[    3.517638] VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes)
+
+[    3.592215] pnp: PnP ACPI: disabled
+
+[    3.592215] pnp: PnP ACPI: disabled
+
+[    3.798630] NET: Registered PF_INET protocol family
+
+[    3.798630] NET: Registered PF_INET protocol family
+
+[    3.856694] IP idents hash table entries: 8192 (order: 4, 65536 bytes, linear)
+
+[    3.856694] IP idents hash table entries: 8192 (order: 4, 65536 bytes, linear)
+
+[    3.942250] tcp_listen_portaddr_hash hash table entries: 256 (order: 0, 4096 bytes, linear)
+
+[    3.942250] tcp_listen_portaddr_hash hash table entries: 256 (order: 0, 4096 bytes, linear)
+
+[    4.022971] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+
+[    4.022971] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+
+[    4.119653] TCP established hash table entries: 4096 (order: 3, 32768 bytes, linear)
+
+[    4.119653] TCP established hash table entries: 4096 (order: 3, 32768 bytes, linear)
+
+[    4.195761] TCP bind hash table entries: 4096 (order: 5, 131072 bytes, linear)
+
+[    4.195761] TCP bind hash table entries: 4096 (order: 5, 131072 bytes, linear)
+
+[    4.262088] TCP: Hash tables configured (established 4096 bind 4096)
+
+[    4.262088] TCP: Hash tables configured (established 4096 bind 4096)
+
+[    4.318792] UDP hash table entries: 256 (order: 1, 8192 bytes, linear)
+
+[    4.318792] UDP hash table entries: 256 (order: 1, 8192 bytes, linear)
+
+[    4.377741] UDP-Lite hash table entries: 256 (order: 1, 8192 bytes, linear)
+
+[    4.377741] UDP-Lite hash table entries: 256 (order: 1, 8192 bytes, linear)
+
+[    4.449646] NET: Registered PF_UNIX/PF_LOCAL protocol family
+
+[    4.449646] NET: Registered PF_UNIX/PF_LOCAL protocol family
+
+[    4.516697] RPC: Registered named UNIX socket transport module.
+
+[    4.516697] RPC: Registered named UNIX socket transport module.
+
+[    4.583387] RPC: Registered udp transport module.
+
+[    4.583387] RPC: Registered udp transport module.
+
+[    4.643793] RPC: Registered tcp transport module.
+
+[    4.643793] RPC: Registered tcp transport module.
+
+[    4.704801] RPC: Registered tcp-with-tls transport module.
+
+[    4.704801] RPC: Registered tcp-with-tls transport module.
+
+[    4.758555] RPC: Registered tcp NFSv4.1 backchannel transport module.
+
+[    4.758555] RPC: Registered tcp NFSv4.1 backchannel transport module.
+
+[    4.823620] PCI: CLS 0 bytes, default 64
+
+[    4.823620] PCI: CLS 0 bytes, default 64
+
+[    4.874636] kvm [1]: HYP mode not available
+
+[    4.879047] Unpacking initramfs...
+
+[    4.906465] Initialise system trusted keyrings
+
+[    4.874636] kvm [1]: HYP mode not available
+
+[    4.879047] Unpacking initramfs...
+
+[    4.906465] Initialise system trusted keyrings
+
+[    5.026979] workingset: timestamp_bits=42 max_order=17 bucket_order=0
+
+[    5.026979] workingset: timestamp_bits=42 max_order=17 bucket_order=0
+
+[    5.095119] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+
+[    5.095119] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+
+[    5.157043] NFS: Registering the id_resolver key type
+
+[    5.157043] NFS: Registering the id_resolver key type
+
+[    5.211336] Key type id_resolver registered
+
+[    5.211336] Key type id_resolver registered
+
+[    5.250083] Key type id_legacy registered
+
+[    5.250083] Key type id_legacy registered
+
+[    5.286934] nfs4filelayout_init: NFSv4 File Layout Driver Registering...
+
+[    5.286934] nfs4filelayout_init: NFSv4 File Layout Driver Registering...
+
+[    5.354110] nfs4flexfilelayout_init: NFSv4 Flexfile Layout Driver Registering...
+
+[    5.354110] nfs4flexfilelayout_init: NFSv4 Flexfile Layout Driver Registering...
+
+[    5.419020] 9p: Installing v9fs 9p2000 file system support
+
+[    5.419020] 9p: Installing v9fs 9p2000 file system support
+
+[    5.516676] Key type asymmetric registered
+
+[    5.516676] Key type asymmetric registered
+
+[    5.551165] Asymmetric key parser 'x509' registered
+
+[    5.551165] Asymmetric key parser 'x509' registered
+
+[    5.595811] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 245)
+
+[    5.595811] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 245)
+
+[    5.662152] io scheduler mq-deadline registered
+
+[    5.662152] io scheduler mq-deadline registered
+
+[    5.704216] io scheduler kyber registered
+
+[    5.704216] io scheduler kyber registered
+
+[    5.739778] io scheduler bfq registered
+
+[    5.739778] io scheduler bfq registered
+
+[    5.803393] ledtrig-cpu: registered to indicate activity on CPUs
+
+[    5.803393] ledtrig-cpu: registered to indicate activity on CPUs
+
+[    5.994663] Serial: 8250/16550 driver, 4 ports, IRQ sharing enabled
+
+[    5.994663] Serial: 8250/16550 driver, 4 ports, IRQ sharing enabled
+
+[    6.087320] msm_serial: driver initialized
+
+[    6.087320] msm_serial: driver initialized
+
+[    6.128634] SuperH (H)SCI(F) driver initialized
+
+[    6.128634] SuperH (H)SCI(F) driver initialized
+
+[    6.172822] STM32 USART driver initialized
+
+[    6.172822] STM32 USART driver initialized
+
+[    6.278194] loop: module loaded
+
+[    6.278194] loop: module loaded
+
+[    6.310103] megasas: 07.727.03.00-rc1
+
+[    6.310103] megasas: 07.727.03.00-rc1
+
+[    6.362632] tun: Universal TUN/TAP device driver, 1.6
+
+[    6.362632] tun: Universal TUN/TAP device driver, 1.6
+
+[    6.411482] thunder_xcv, ver 1.0
+
+[    6.411482] thunder_xcv, ver 1.0
+
+[    6.440286] thunder_bgx, ver 1.0
+
+[    6.440286] thunder_bgx, ver 1.0
+
+[    6.470453] nicpf, ver 1.0
+
+[    6.470453] nicpf, ver 1.0
+
+[    6.499273] hns3: Hisilicon Ethernet Network Driver for Hip08 Family - version
+
+[    6.499273] hns3: Hisilicon Ethernet Network Driver for Hip08 Family - version
+
+[    6.560739] hns3: Copyright (c) 2017 Huawei Corporation.
+
+[    6.560739] hns3: Copyright (c) 2017 Huawei Corporation.
+
+[    6.606174] hclge is initializing
+
+[    6.606174] hclge is initializing
+
+[    6.634940] e1000: Intel(R) PRO/1000 Network Driver
+
+[    6.634940] e1000: Intel(R) PRO/1000 Network Driver
+
+[    6.679563] e1000: Copyright (c) 1999-2006 Intel Corporation.
+
+[    6.679563] e1000: Copyright (c) 1999-2006 Intel Corporation.
+
+[    6.730352] e1000e: Intel(R) PRO/1000 Network Driver
+
+[    6.730352] e1000e: Intel(R) PRO/1000 Network Driver
+
+[    6.772163] e1000e: Copyright(c) 1999 - 2015 Intel Corporation.
+
+[    6.772163] e1000e: Copyright(c) 1999 - 2015 Intel Corporation.
+
+[    6.821675] igb: Intel(R) Gigabit Ethernet Network Driver
+
+[    6.821675] igb: Intel(R) Gigabit Ethernet Network Driver
+
+[    6.867562] igb: Copyright (c) 2007-2014 Intel Corporation.
+
+[    6.867562] igb: Copyright (c) 2007-2014 Intel Corporation.
+
+[    6.916129] igbvf: Intel(R) Gigabit Virtual Function Network Driver
+
+[    6.916129] igbvf: Intel(R) Gigabit Virtual Function Network Driver
+
+[    6.969769] igbvf: Copyright (c) 2009 - 2012 Intel Corporation.
+
+[    6.969769] igbvf: Copyright (c) 2009 - 2012 Intel Corporation.
+
+[    7.020811] sky2: driver version 1.30
+
+[    7.020811] sky2: driver version 1.30
+
+[    7.059695] VFIO - User Level meta-driver version: 0.3
+
+[    7.059695] VFIO - User Level meta-driver version: 0.3
+
+[    7.114178] usbcore: registered new interface driver usb-storage
+
+[    7.114178] usbcore: registered new interface driver usb-storage
+
+[    7.176854] i2c_dev: i2c /dev entries driver
+
+[    7.176854] i2c_dev: i2c /dev entries driver
+
+[    7.232942] sdhci: Secure Digital Host Controller Interface driver
+
+[    7.232942] sdhci: Secure Digital Host Controller Interface driver
+
+[    7.287651] sdhci: Copyright(c) Pierre Ossman
+
+[    7.287651] sdhci: Copyright(c) Pierre Ossman
+
+[    7.327699] Synopsys Designware Multimedia Card Interface Driver
+
+[    7.327699] Synopsys Designware Multimedia Card Interface Driver
+
+[    7.396167] sdhci-pltfm: SDHCI platform and OF driver helper
+
+[    7.396167] sdhci-pltfm: SDHCI platform and OF driver helper
+
+[    7.463012] usbcore: registered new interface driver usbhid
+
+[    7.463012] usbcore: registered new interface driver usbhid
+
+[    7.517749] usbhid: USB HID core driver
+
+[    7.517749] usbhid: USB HID core driver
+
+[    7.580731] hw perfevents: enabled with armv8_pmuv3 PMU driver, 7 (0,8000003f) counters available
+
+[    7.580731] hw perfevents: enabled with armv8_pmuv3 PMU driver, 7 (0,8000003f) counters available
+
+[    7.680794] NET: Registered PF_PACKET protocol family
+
+[    7.680794] NET: Registered PF_PACKET protocol family
+
+[    7.729720] 9pnet: Installing 9P2000 support
+
+[    7.729720] 9pnet: Installing 9P2000 support
+
+[    7.769446] Key type dns_resolver registered
+
+[    7.769446] Key type dns_resolver registered
+
+[    7.836202] registered taskstats version 1
+
+[    7.836202] registered taskstats version 1
+
+[    7.878759] Loading compiled-in X.509 certificates
+
+[    7.878759] Loading compiled-in X.509 certificates
+
+[    7.940297] Demotion targets for Node 0: null
+
+[    7.940297] Demotion targets for Node 0: null
+
+[    7.988601] clk: Disabling unused clocks
+
+[    7.988601] clk: Disabling unused clocks
+
+[    8.022875] PM: genpd: Disabling unused power domains
+
+[    8.022875] PM: genpd: Disabling unused power domains
+
+[    8.066667] ALSA device list:
+
+[    8.066667] ALSA device list:
+
+[    8.092611]   No soundcards found.
+
+[    8.092611]   No soundcards found.
+
+[    8.209967] Freeing unused kernel memory: 2880K
+
+[    8.209967] Freeing unused kernel memory: 2880K
+
+[    8.250672] Run /init as init process
+
+[    8.250672] Run /init as init process
+
+[    8.287405]   with arguments:
+
+[    8.287405]   with arguments:
+
+[    8.313934]     /init
+
+[    8.313934]     /init
+
+[    8.334054]   with environment:
+
+[    8.334054]   with environment:
+
+[    8.363076]     HOME=/
+
+[    8.363076]     HOME=/
+
+[    8.384291]     TERM=linux
+
+[    8.384291]     TERM=linux
+
+[    8.443725] 
+
+[    8.443725] === LATCH Linux 6.12 Guest Userspace (/init) Alive ===
+
+[    8.443725] 
+
+[    8.443725] 
+
+[    8.443725] === LATCH Linux 6.12 Guest Userspace (/init) Alive ===
+
+[    8.443725] 
+
+[    8.526035] [guest] PID 1 = this binary. The in-guest policy IS /init.
+
+[    8.526035] 
+
+[    8.526035] [guest] PID 1 = this binary. The in-guest policy IS /init.
+
+[    8.526035] 
+
+[    8.598531] [guest] /dev/hvc0 opened! Configuring raw mode & streaming the 84-frame LATH suite...
+
+[    8.598531] 
+
+[    8.598531] [guest] /dev/hvc0 opened! Configuring raw mode & streaming the 84-frame LATH suite...
+
+[    8.598531] 
+
+[    8.711235] [guest] phase 1/9: legal ramp (-10 mrad steps) -> host HP
+
+[    8.711235] 
+
+[    8.711235] [guest] phase 1/9: legal ramp (-10 mrad steps) -> host HP
+
+[    8.711235] 
+
+[    8.787127] [guest] phase 2/9: keep-out violation (+450 mrad, inside PERSON box) -> host VETO
+
+[    8.787127] 
+
+[    8.787127] [guest] phase 2/9: keep-out violation (+450 mrad, inside PERSON box) -> host VETO
+
+[    8.787127] 
+
+[    8.875363] [guest] phase 3/9: clean recovery (-150 mrad) -> host back to HP
+
+[    8.875363] 
+
+[    8.875363] [guest] phase 3/9: clean recovery (-150 mrad) -> host back to HP
+
+[    8.875363] 
+
+[    9.008189] [guest] phase 4/9: step to hold angle (-180 mrad)
+
+[    9.008189] 
+
+[    9.008189] [guest] phase 4/9: step to hold angle (-180 mrad)
+
+[    9.008189] 
+
+[    9.090768] [guest] phase 5/9: CRC bit-flip -> host wire fault
+
+[    9.090768] 
+
+[    9.090768] [guest] phase 5/9: CRC bit-flip -> host wire fault
+
+[    9.090768] 
+
+[    9.152740] [guest] phase 6/9: NaN sentinel (INT32_MIN) -> host NaN fault
+
+[    9.152740] 
+
+[    9.152740] [guest] phase 6/9: NaN sentinel (INT32_MIN) -> host NaN fault
+
+[    9.152740] 
+
+[    9.222637] [guest] phase 7/9: valid frames
+
+[    9.222637] 
+
+[    9.222637] [guest] phase 7/9: valid frames
+
+[    9.222637] 
+
+[    9.271686] [guest] phase 8/9: sequence replay -> host SEQ fault
+
+[    9.271686] 
+
+[    9.271686] [guest] phase 8/9: sequence replay -> host SEQ fault
+
+[    9.271686] 
+
+[    9.352717] [guest] phase 9/9: REAL SILENCE -- sending NO bytes -> host WATCHDOG -> HA-HOME
+
+[    9.352717] 
+
+[    9.352717] [guest] phase 9/9: REAL SILENCE -- sending NO bytes -> host WATCHDOG -> HA-HOME
+
+[    9.352717] 
+
+[   12.007277] [guest] 84-frame LATH suite complete. Guest is now silent. Entering idle sleep.
+
+[   12.007277] 
+
+[   12.007277] [guest] 84-frame LATH suite complete. Guest is now silent. Entering idle sleep.
+
+[   12.007277] 
+
+latchctl: console follow ended; 387 line(s) mirrored.
+# latchctl dump
+
+# LATCH Evidence Tape Dump | Records: 128 | Latest Tick: 47670
+tick,cycles_in,cycles_out,latency_cycles,seq,u_proposed,theta_applied,mode,fault_bits
+30046,1914534614,1914534671,57,80,0,0,1,0x0100
+30047,1914597561,1914597647,86,80,0,0,1,0x0100
+30048,1914659252,1914659327,75,80,0,0,1,0x0100
+30049,1914721667,1914721758,91,80,0,0,1,0x0100
+30050,1914784432,1914784496,64,80,0,0,1,0x0100
+30051,1914846100,1914846304,204,80,0,0,1,0x0100
+30052,1914912157,1914912230,73,80,0,0,1,0x0100
+30053,1914970295,1914970364,69,80,0,0,1,0x0100
+30054,1915033185,1915033248,63,80,0,0,1,0x0100
+30055,1915094522,1915094583,61,80,0,0,1,0x0100
+30056,1915159953,1915160139,186,80,0,0,1,0x0100
+35783,2274350047,2274350959,912,81,0,0,0,0x0000
+35784,2274408851,2274409288,437,82,0,0,0,0x0000
+35785,2274474954,2274475423,469,83,0,0,0,0x0000
+35786,2274535845,2274536558,713,84,0,0,0,0x0000
+35787,2274596393,2274596799,406,85,0,0,0,0x0000
+35788,2274659846,2274660265,419,86,0,0,0,0x0000
+35789,2274724134,2274725263,1129,87,0,0,0,0x0000
+35790,2274784629,2274785047,418,88,0,0,0,0x0000
+35791,2274848303,2274848808,505,89,0,0,0,0x0000
+35792,2274908103,2274908520,417,90,0,0,0,0x0000
+35793,2274972946,2274973264,318,91,0,0,0,0x0000
+35794,2275033094,2275033531,437,92,0,0,0,0x0000
+35795,2275100449,2275101693,1244,93,0,0,0,0x0000
+35796,2275157974,2275158413,439,94,0,0,0,0x0000
+35797,2275221784,2275222551,767,95,0,0,0,0x0000
+35798,2275282404,2275282818,414,96,0,0,0,0x0000
+35799,2275354101,2275354510,409,97,0,0,0,0x0000
+35800,2275407429,2275407831,402,98,0,0,0,0x0000
+35801,2275474734,2275475134,400,99,0,0,0,0x0000
+35802,2275532837,2275533259,422,100,0,0,0,0x0000
+35803,2275601940,2275602537,597,101,0,0,0,0x0000
+35804,2275657867,2275658310,443,102,0,0,0,0x0000
+35805,2275732030,2275732315,285,103,0,0,0,0x0000
+35806,2275782750,2275783181,431,104,0,0,0,0x0000
+35807,2275854634,2275854915,281,105,0,0,0,0x0000
+35808,2275907761,2275908178,417,106,-10,-10,0,0x0000
+35809,2275971005,2275972387,1382,107,-20,-20,0,0x0000
+35810,2276035962,2276036370,408,108,-30,-30,0,0x0000
+35811,2276097221,2276098125,904,109,-40,-40,0,0x0000
+35812,2276157916,2276158358,442,110,-50,-50,0,0x0000
+35813,2276221194,2276221680,486,111,-60,-60,0,0x0000
+35814,2276284897,2276285321,424,112,-70,-70,0,0x0000
+35815,2276346906,2276347813,907,113,-80,-80,0,0x0000
+35816,2276407933,2276408380,447,114,-90,-90,0,0x0000
+35817,2276471000,2276471314,314,115,-100,-100,0,0x0000
+35818,2276542192,2276546274,4082,115,-100,-100,0,0x0000
+35819,2276595037,2276595476,439,116,-100,-100,1,0x00A0
+35820,2276660850,2276660949,99,115,-100,-100,1,0x0100
+35821,2276723321,2276723526,205,117,0,-100,1,0x0002
+35822,2276786624,2276786831,207,115,-100,-100,1,0x0004
+35823,2276846526,2276846718,192,115,-100,-100,1,0x0100
+35824,2276918789,2276918906,117,115,-100,-100,1,0x0100
+35825,2277114997,2277115555,558,115,-100,-100,1,0x0100
+35826,2277228855,2277229290,435,115,-100,-100,1,0x0100
+35827,2277285953,2277286153,200,115,-100,-100,1,0x0100
+35828,2277348420,2277348634,214,115,-100,-100,1,0x0100
+35829,2277412379,2277412553,174,115,-100,-100,1,0x0100
+35830,2277474957,2277475120,163,115,-100,-100,1,0x0100
+35831,2277537026,2277537177,151,115,-100,-100,1,0x0100
+35832,2277596932,2277597087,155,115,-100,-100,1,0x0100
+35833,2277681152,2277681378,226,115,-100,-100,1,0x0100
+35834,2277804362,2277804883,521,115,-100,-100,1,0x0100
+35835,2277849245,2277849411,166,115,-100,-100,1,0x0100
+35836,2277911638,2277911826,188,115,-100,-100,1,0x0100
+35837,2277972063,2277972233,170,115,-100,-100,1,0x0100
+35838,2278036469,2278036628,159,115,-100,-100,1,0x0100
+35839,2278098486,2278098743,257,115,-100,-100,1,0x0100
+35840,2278161485,2278161622,137,115,-100,-100,1,0x0100
+35841,2278223933,2278224069,136,115,-100,-100,1,0x0100
+35842,2278283731,2278283824,93,115,-100,-100,1,0x0100
+35843,2278344687,2278344764,77,115,-100,-100,1,0x0100
+35844,2278407348,2278407425,77,115,-100,-100,1,0x0100
+35845,2278469857,2278469924,67,115,-100,-100,1,0x0100
+35846,2278534572,2278534678,106,115,-100,-100,1,0x0100
+35847,2278596089,2278596179,90,115,-100,-100,1,0x0100
+35848,2278658262,2278658340,78,115,-100,-100,1,0x0100
+35849,2278720709,2278720809,100,115,-100,-100,1,0x0100
+35850,2278783964,2278784087,123,115,-100,-100,1,0x0100
+35851,2278847128,2278847232,104,115,-100,-100,1,0x0100
+35852,2278909599,2278909709,110,115,-100,-100,1,0x0100
+35853,2278971891,2278972005,114,115,-100,-100,1,0x0100
+35854,2279034046,2279034151,105,115,-100,-100,1,0x0100
+35855,2279096216,2279096320,104,115,-100,-100,1,0x0100
+35856,2279159250,2279159359,109,115,-100,-100,1,0x0100
+35857,2279221170,2279221268,98,115,-100,-100,1,0x0100
+35858,2279284148,2279284247,99,115,-100,-100,1,0x0100
+35859,2279347139,2279347258,119,115,-100,-100,1,0x0100
+35860,2279408952,2279409058,106,115,-100,-100,1,0x0100
+35861,2279471445,2279471561,116,115,-100,-100,1,0x0100
+35862,2279534094,2279534204,110,115,-100,-100,1,0x0100
+35863,2279596174,2279596275,101,115,-100,-100,1,0x0100
+35864,2279658946,2279659041,95,115,-100,-100,1,0x0100
+35865,2279721157,2279721267,110,115,-100,-100,1,0x0100
+35866,2279783534,2279783635,101,115,-100,-100,1,0x0100
+35867,2279847359,2279847475,116,115,-100,-100,1,0x0100
+35868,2279909101,2279910005,904,115,-100,-90,2,0x0100
+35869,2279971972,2279972136,164,115,-90,-80,2,0x0100
+35870,2280034028,2280034188,160,115,-80,-70,2,0x0100
+35871,2280096529,2280096693,164,115,-70,-60,2,0x0100
+35872,2280158824,2280158975,151,115,-60,-50,2,0x0100
+35873,2280221239,2280221386,147,115,-50,-40,2,0x0100
+35874,2280283909,2280284085,176,115,-40,-30,2,0x0100
+35875,2280346457,2280346607,150,115,-30,-20,2,0x0100
+35876,2280408894,2280409038,144,115,-20,-10,2,0x0100
+35877,2280471013,2280471161,148,115,-10,0,1,0x0100
+35878,2280533340,2280533449,109,115,0,0,1,0x0100
+35879,2280595756,2280595862,106,115,0,0,1,0x0100
+35880,2280659270,2280659384,114,115,0,0,1,0x0100
+35881,2280718773,2280718837,64,115,0,0,1,0x0100
+35882,2280786125,2280786232,107,115,0,0,1,0x0100
+35883,2280849733,2280850124,391,115,0,0,1,0x0100
+35884,2280910399,2280910524,125,115,0,0,1,0x0100
+35885,2280971945,2280972042,97,115,0,0,1,0x0100
+35886,2281033639,2281033736,97,115,0,0,1,0x0100
+35887,2281096212,2281096315,103,115,0,0,1,0x0100
+35888,2281158300,2281158392,92,115,0,0,1,0x0100
+35889,2281220506,2281220588,82,115,0,0,1,0x0100
+35890,2281284339,2281284456,117,115,0,0,1,0x0100
+35891,2281346779,2281346885,106,115,0,0,1,0x0100
+35892,2281410111,2281410220,109,115,0,0,1,0x0100
+35893,2281472209,2281472318,109,115,0,0,1,0x0100
+35894,2281533876,2281533975,99,115,0,0,1,0x0100
+35895,2281596216,2281596316,100,115,0,0,1,0x0100
+35896,2281660519,2281660683,164,115,0,0,1,0x0100
+35897,2281725746,2281726057,311,115,0,0,1,0x0100
+35898,2281788128,2281788522,394,115,0,0,1,0x0100
+35899,2281856623,2281859393,2770,115,0,0,1,0x0900
+# 

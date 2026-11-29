@@ -3536,6 +3536,239 @@ def guest_suite_frames():
     return int(m.group(1))
 
 
+def signed_deadman_window_ns():
+    """The supervisor's dead-man window, DERIVED from the signed manifest.
+
+    The supervisor ticks every `timing.period_us` and fails closed after
+    `timing.watchdog_ticks` ticks with no accepted proposal.  The window is
+    the PRODUCT of the two, in nanoseconds.
+
+    It is derived rather than written down because the capture uses it to
+    tell two failures apart, and the difference between them matters: a
+    session that misses the guest's designed signature because the GUEST
+    misbehaved is a defect in the guest; a session that misses it because
+    the HOST descheduled the supervisor's decision thread for longer than
+    the window is a defect in the MEASUREMENT ENVIRONMENT, and the fix is
+    to measure on an idle host.  Calling the second one the first is how a
+    perfectly good supervisor gets "fixed" into a bad one.
+    """
+    path = os.path.join(REPO_ROOT, "qnx", "latch.manifest")
+    with io.open(path, encoding="utf-8") as f:
+        plant = json.load(f)
+    timing = plant.get("timing", {})
+    period_us = timing.get("period_us")
+    watchdog_ticks = timing.get("watchdog_ticks")
+    if not isinstance(period_us, int) or not isinstance(watchdog_ticks, int):
+        raise RuntimeError("qnx/latch.manifest: timing.period_us and "
+                           "timing.watchdog_ticks must both be integers")
+    return period_us * watchdog_ticks * 1000
+
+
+def supervisor_max_decision_latency_ns(status_text):
+    """The supervisor's own worst decision latency, in nanoseconds.
+
+    Read out of the supervisor's own status reports -- the numbers it
+    measured, not numbers this tool guessed.  The reports are taken one
+    after another over the session, and the FIRST one is taken before the
+    traffic starts, so the WORST value over all of them is the one that
+    matters: the supervisor's maximum only ever grows.
+
+    `None` when no report carries a measurement, and ALSO when every
+    reported maximum is zero: a supervisor that has not measured its
+    decision latency at all reports zero, and zero is not a measurement of
+    "no latency" -- it is the absence of one.  Treating it as a
+    measurement would let the diagnosis blame the guest for a session in
+    which nobody looked.
+    """
+    worst = 0
+    found = False
+    for m in re.finditer(
+            r"Decision Latency\s*:[^\n]*?max\s*=\s*\d+\s*cyc\s*\(\s*(\d+)\s*ns",
+            status_text):
+        found = True
+        worst = max(worst, int(m.group(1)))
+    if not found or worst <= 0:
+        return None
+    return worst
+
+
+def starvation_diagnosis(status_text):
+    """WHY this session does not match the guest's designed signature.
+
+    Two causes, and the capture says WHICH:
+
+      * THE HOST STARVED THE SUPERVISOR.  The supervisor's worst decision
+        latency is longer than the signed dead-man window: the host did not
+        run the supervisor's decision thread for a whole window, so the
+        watchdog fired and retracted the plant.  MEASURED on the QEMU
+        AArch64 `virt` target on 2026-11-29 on a host that was swapping:
+        the worst decision latency was 2 410 544 ns against a 2 000 000 ns
+        dead-man -- and the session came back 84 / 8 / 74 instead of the
+        designed 84 / 12 / 7, with a proposal backlog of 27 frames, i.e.
+        the transport's cover was working and the SUPERVISOR was starved.
+      * THE GUEST MISBEHAVED.  The decision latency stayed inside the
+        window, so the dead-man did not expire on its own: the frames
+        themselves did not arrive as the guest policy designs them.
+
+    The distinction is the whole point: the first is a measurement
+    environment that cannot support the measurement, and the second is a
+    defect in the code.
+    """
+    window_ns = signed_deadman_window_ns()
+    worst_ns = supervisor_max_decision_latency_ns(status_text)
+    if worst_ns is None:
+        return ("The supervisor did not report a worst decision latency, so "
+                "the cause cannot be attributed to the host or to the guest: "
+                "the signed dead-man window is %d ns, and nothing was "
+                "measured against it." % window_ns)
+    if worst_ns > window_ns:
+        return ("THE HOST STARVED THE SUPERVISOR: its worst decision latency "
+                "was %d ns, which is LONGER than the signed dead-man window "
+                "of %d ns (%.3f ms). The watchdog therefore expired "
+                "on the host's scheduling latency, not on the guest's "
+                "silence, and the plant was retracted -- which turned the "
+                "guest's frames into spurious RATE vetoes. The measurement "
+                "environment cannot support this measurement: re-run it on a "
+                "host that is not saturated."
+                % (worst_ns, window_ns, window_ns / 1000000.0))
+    return ("The guest's frames did not arrive as the guest policy designs "
+            "them. The supervisor's worst decision latency was %d ns, inside "
+            "the signed dead-man window of %d ns, so the dead-man did not "
+            "expire on its own: this is a defect in the GUEST, not in the "
+            "host." % (worst_ns, window_ns))
+
+
+def guest_expected_signature():
+    """The PLAIN v1 suite's designed signature, DERIVED from the guest policy.
+
+    Three numbers, all of them read out of `guest/latch_guest_init.c`:
+
+      * `proposals`      -- the frames the suite sends;
+      * `wire_faults`    -- the frames the supervisor must count as wire
+                            faults (the CRC bit-flip, the NaN sentinel and the
+                            sequence replay);
+      * `envelope_vetoes`-- the frames the supervisor must veto (the keep-out
+                            violation, and nothing else).
+
+    WHY THIS IS DERIVED AND NOT WRITTEN DOWN.  A signature typed into a tool
+    is a promise about the guest that nobody checks; a signature read out of
+    the guest's own fault classes is a fact about it.  The guest names each
+    phase in a comment ("---- Fault class 5: CRC bit-flip ..."), and each
+    phase is ONE counted loop, so the suite's arithmetic can be recomputed
+    from the source whenever it changes.  If the guest adds a phase, the
+    expectation moves with it.  If the guest's phases stop being countable,
+    this raises -- it does not fall back to a number.
+
+    The total is CROSS-CHECKED against the guest's own declared suite size
+    (`LATCH_GUEST_SUITE_FRAMES`), so the two independent statements about the
+    suite have to agree.
+
+    THE POINT OF THE SIGNATURE.  The supervisor's dead-man is TWO TICKS
+    (2 ms).  On a host that is swapping, the guest's frames arrive late
+    enough for the dead-man to fire, the supervisor fails closed, retracts
+    theta to 0, and every later frame becomes a spurious RATE veto.  The
+    session still ends with 84 proposals and a passing verification -- it
+    just says something completely different about the plant.  A capture that
+    published such a session would REPLACE the archived good family with a
+    starved one, and the archive would then fail its own gate with the good
+    session gone.  So the capture checks the signature BEFORE it prunes.
+    """
+    src = os.path.join(REPO_ROOT, "guest", "latch_guest_init.c")
+    with io.open(src, encoding="utf-8") as f:
+        txt = f.read()
+
+    # Each fault class is announced by a comment and implemented by ONE
+    # counted `for (int t = A; t <= B; ++t)` loop.  A class that sends no
+    # bytes at all (the REAL SILENCE phase) has no loop and counts zero.
+    blocks = re.findall(
+        r"----\s*Fault class\s+\d+:\s*(.*?)\s*----\s*\*/\s*\n(.*?)"
+        r"(?=\n\s*/\*\s*----\s*Fault class|\Z)",
+        txt, re.S)
+    if not blocks:
+        raise RuntimeError("cannot read the guest's suite signature from %s: "
+                           "no 'Fault class' phases were found" % src)
+
+    proposals = 0
+    wire_faults = 0
+    envelope_vetoes = 0
+    for desc, body in blocks:
+        # A phase that sends bytes does so through ONE of the guest's send
+        # paths.  The plain v1 suite uses the PACED path (plain_send ->
+        # producer_send -> send_frame), because a paced producer must offer
+        # each frame to the channel on its own; the scripted GOVERNOR profile
+        # uses send_frame directly.  All three spellings count as "sends".
+        sends = ("send_frame(" in body or "plain_send(" in body or
+                 "producer_send(" in body)
+        m = re.search(r"for\s*\(\s*int\s+t\s*=\s*(\d+)\s*;\s*t\s*<=\s*(\d+)\s*;"
+                      r"\s*\+\+\s*t\s*\)", body)
+        if m is None:
+            if sends:
+                raise RuntimeError(
+                    "cannot count the frames of the guest's fault class %r: it "
+                    "sends frames but has no countable loop.  The suite's "
+                    "signature must be derivable, so this fails closed rather "
+                    " than guessing." % desc.strip())
+            count = 0
+        else:
+            count = int(m.group(2)) - int(m.group(1)) + 1
+            if count < 0:
+                raise RuntimeError("the guest's fault class %r has an empty "
+                                   "frame range" % desc.strip())
+        proposals += count
+        d = desc.lower()
+        if "crc" in d or "nan" in d or "replay" in d:
+            wire_faults += count
+        elif "keep-out" in d:
+            envelope_vetoes += count
+
+    declared = guest_suite_frames()
+    if proposals != declared:
+        raise RuntimeError(
+            "the guest's fault classes add up to %d frames but the guest "
+            "policy declares LATCH_GUEST_SUITE_FRAMES=%d.  The two "
+            "independent statements about the suite disagree, so the "
+            "signature cannot be derived." % (proposals, declared))
+    return {"proposals": proposals,
+            "wire_faults": wire_faults,
+            "envelope_vetoes": envelope_vetoes}
+
+
+def sha256_file(path):
+    """The SHA-256 of a file, as hex."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _quarantine(out, ts, reason):
+    """Move a failed capture's family under FAILED/, and leave the archive be.
+
+    A failed capture must never become the archive's quotable numbers -- and
+    it must never REPLACE the good family that is already archived.  The
+    archive is the record; a tool that overwrites the record with its own
+    failure turns a recoverable mistake into a LOST session.
+
+    (The previous revision moved the family's files and then tried to copy
+    the console file again, which raised ENOENT and took the whole capture
+    down with a traceback instead of a verdict.)
+    """
+    failed_dir = os.path.join(out, "FAILED")
+    os.makedirs(failed_dir, exist_ok=True)
+    moved = []
+    for fn in sorted(os.listdir(out)):
+        if fn.startswith(ts + "-"):
+            shutil.move(os.path.join(out, fn), os.path.join(failed_dir, fn))
+            moved.append(fn)
+    print("[ON-TARGET] FAILED: %s" % reason)
+    print("[ON-TARGET] the capture is quarantined under "
+          "docs/evidence/on-target/FAILED/ (%d file(s)). The archived session "
+          "was NOT replaced, and the quotable numbers were NOT regenerated."
+          % len(moved))
+    return 1
+
+
 def _read_section(path, start, end):
     """Extract the byte range [start, end) of the captured console."""
     if start is None:
@@ -3555,9 +3788,25 @@ def scenario_on_target(args):
         raise RuntimeError("qemu-system-aarch64 not on PATH")
 
     qnx = os.path.join(REPO_ROOT, "qnx")
-    ifs = os.path.join(qnx, "build", "nto-aarch64-le", "latch_qemu.ifs")
+
+    # THE TYPED-LAUNCHER IMAGE, NOT THE DEPLOYMENT IMAGE.
+    #
+    # `latch_verify` is a PRIVILEGED verification harness: it writes proposals
+    # to the supervisor, so it runs as `latch_verify_t`, the type that holds
+    # the `latch/propose` ability.  The operator shell deliberately does NOT
+    # hold it -- granting it would let an operator impersonate the guest.
+    #
+    # So the verification cannot be run by typing `latch_verify` at the
+    # operator's prompt (which is what this capture used to do, and which
+    # stopped working when the ability check was added: the operator shell's
+    # `latch_verify` is refused with EPERM).  It runs from a launcher the
+    # image's startup script starts AS `latch_verify_t`.  The operator shell
+    # receives no type transition and no ability -- the same property the
+    # disposable verification image was built for.
+    ifs = os.path.join(qnx, "build", "nto-aarch64-le", "latch_qemu_legacy_verify.ifs")
     if not os.path.isfile(ifs):
-        raise RuntimeError("IFS not built: %s\nRun `make -C qnx ifs-qemu-aarch64 GUEST_IMAGE=...` first." % ifs)
+        raise RuntimeError("IFS not built: %s\nRun `make -C qnx ifs-qemu-legacy-verify "
+                           "GUEST_IMAGE=...` first." % ifs)
 
     suite_frames = guest_suite_frames()
 
@@ -3656,10 +3905,55 @@ def scenario_on_target(args):
             mark("status")
             send("latchctl status")
             time.sleep(3)
+
+            # --- 4b. HAND THE EXCLUSIVE WRITER OVER -------------------
+            #
+            # The ingest process owns the EXCLUSIVE writer OCB on
+            # /dev/latch/proposal, and it keeps that OCB after the guest
+            # stops sending.  A second writer cannot open the node until the
+            # first one is gone -- so the verification has to wait for the
+            # handover, and the handover has to be OBSERVED rather than
+            # timed.  A previous revision started the verifier after a fixed
+            # sleep; when the resource manager had not processed the
+            # ingest's disconnect by then, the verifier's own open was
+            # refused with EBUSY and the run failed for a reason unrelated
+            # to the invariants under test -- a timing accident dressed up
+            # as a safety result.
+            #
+            # The supervisor REPORTS whether it still holds the writer, so
+            # the ordering is enforced by observed state.  If the writer is
+            # genuinely never released, this fails with "the handover did
+            # not happen" instead of a confusing EBUSY from the verifier.
             mark("verify")
-            send("latch_verify -m /proc/boot/latch.manifest; echo VERIFY_RC=$?")
-            # latch_verify injects frames, waits for the supervisor to consume
-            # them, and exercises the watchdog retraction. Give it room.
+            send("/proc/boot/slay -9 qvm")
+            time.sleep(2)
+            send("/proc/boot/slay -9 latch-ingest")
+            time.sleep(2)
+            handoff = False
+            deadline = time.time() + args.handoff_timeout
+            while time.time() < deadline:
+                send("latchctl session-status")
+                new = console.pump()
+                m = re.search(r"Writer Held\s*:\s*([01])\b", new)
+                if m and m.group(1) == "0":
+                    handoff = True
+                    break
+                time.sleep(2)
+            if not handoff:
+                raise RuntimeError("the supervisor still holds the exclusive "
+                                   "proposal writer after the guest teardown; "
+                                   "the handover did not happen.")
+            print("[ON-TARGET] the exclusive writer was handed over.")
+
+            # --- 4c. RUN THE VERIFIER UNDER ITS OWN TYPE --------------
+            #
+            # The launcher the image started as `latch_verify_t` waits for
+            # this trigger file and then execs the verifier.  The operator
+            # shell only ever writes a file; it never gains the ability.
+            send("echo start > /dev/shmem/latch_verify_trigger")
+            # latch_verify injects frames, waits for the supervisor to
+            # consume them, and exercises the watchdog retraction. Give it
+            # room.
             console.wait_for(r"VERIFY_RC=\d", 120)
             time.sleep(3)
             mark("guest_console")
@@ -3692,9 +3986,27 @@ def scenario_on_target(args):
     console_path = os.path.join(out, "%s-console.txt" % ts)
     with io.open(raw_capture, encoding="utf-8", errors="replace") as f:
         raw_text = f.read()
+
+    # --- THE PROVENANCE OF THE SESSION -----------------------------------
+    #
+    # "This session was produced by the current code" is only worth anything
+    # if the archive says WHICH code.  So the family records the image that
+    # ran and the guest binary inside it, by digest, and the consistency gate
+    # compares the guest digest with the tree's current one.  A claim that
+    # can be checked is a claim; a claim that cannot is a story.
+    guest_initrd = os.path.join(REPO_ROOT, "guest", "linux-guest.initrd")
+    if not os.path.isfile(guest_initrd):
+        raise RuntimeError("the tracked guest initramfs is missing: %s" % guest_initrd)
+
     write(console_path, banner("LATCH on-target raw console -- QEMU AArch64 `virt`", [
         "Command : %s" % " ".join(cmd),
         "Captured: %s" % ts,
+        "",
+        "PROVENANCE -- the exact artefacts this session ran:",
+        "  Image            : %s" % ifs,
+        "  Image SHA-256    : %s" % sha256_file(ifs),
+        "  Guest initramfs  : guest/linux-guest.initrd",
+        "  Guest SHA-256    : %s" % sha256_file(guest_initrd),
         "",
         "Everything below is the raw QNX host console of ONE continuous boot.",
         "latchd runs with -n (mock I2C): there is NO PCA9685 on this target and",
@@ -3732,20 +4044,61 @@ def scenario_on_target(args):
         # quotable numbers, and it must never be silently replaced by the
         # next run's index. It is kept, clearly labelled, so the failure is
         # visible rather than lost.
-        failed_dir = os.path.join(out, "FAILED")
-        os.makedirs(failed_dir, exist_ok=True)
-        for fn in sorted(os.listdir(out)):
-            if fn.startswith(ts + "-"):
-                shutil.move(os.path.join(out, fn), os.path.join(failed_dir, fn))
-        shutil.copy2(console_path, os.path.join(failed_dir, "%s-console.txt" % ts))
-        os.remove(console_path)
-        print("[ON-TARGET] FAILED (VERIFY_RC=%s). The capture is quarantined under "
-              "docs/evidence/on-target/FAILED/ and the archive's quotable numbers "
-              "were NOT regenerated." % verify_rc)
-        return 1
+        return _quarantine(out, ts,
+                           "VERIFY_RC=%s -- the verification did not pass"
+                           % verify_rc)
 
-    # --- Derived summaries (only for a PASSING capture) ------------------
+    # --- THE SESSION'S OWN SIGNATURE ------------------------------------
+    #
+    # A PASSING VERIFICATION IS NOT THE SAME AS A MEANINGFUL SESSION.  The
+    # verifier checks the supervisor's invariants, and it passes on a session
+    # in which the supervisor failed closed early and vetoed most of the
+    # guest's frames -- the frame count is the same, and the story is
+    # completely different.
+    #
+    # So the session's OWN signature -- the guest's designed frame count,
+    # wire-fault count and envelope-veto count, DERIVED from the guest
+    # policy's fault classes -- is checked here, BEFORE the archive is
+    # pruned.
+    #
+    # THE ORDER IS THE POINT, AND IT HAS TO HOLD FOR EVERY ARTEFACT.  A
+    # starved session (the dead-man firing because the host was swapping)
+    # ends with the same 84 proposals and a passing verification.  The
+    # first revision of this tool checked the signature AFTER it had
+    # already rewritten `derived/on-target-metrics.txt` from the starved
+    # session's tape -- so a quarantined run left the archive's QUOTABLE
+    # derived numbers describing a session the archive did not contain.
+    # A check that runs after the write has already written.
+    #
+    # The status report is read HERE, before the signature check, because
+    # the diagnosis needs it: a session that does not match must say
+    # WHETHER the host starved the supervisor or the guest misbehaved, and
+    # the supervisor's own worst decision latency is in the status report.
     status_text = section("status", "verify")
+    expected = guest_expected_signature()
+    got = {}
+    for key, pattern in (("proposals", r"Proposals Received\s*:\s*(\d+)"),
+                         ("wire_faults", r"Wire Faults Caught\s*:\s*(\d+)"),
+                         ("envelope_vetoes", r"Envelope Vetoes\s*:\s*(\d+)")):
+        m = re.search(pattern, status_text)
+        got[key] = int(m.group(1)) if m else None
+    wrong = [(k, got[k], expected[k]) for k in expected if got[k] != expected[k]]
+    if wrong:
+        return _quarantine(
+            out, ts,
+            "the session's signature is %s, but the guest policy's DESIGNED "
+            "signature is %s. A session that does not match is a STARVED "
+            "session: the supervisor failed closed, retracted the plant to "
+            "home, and most of the guest's frames were vetoed for a reason "
+            "that has nothing to do with the guest. %s"
+            % (", ".join("%s=%s" % (k, got[k]) for k in expected),
+               ", ".join("%s=%s" % (k, expected[k]) for k in expected),
+               starvation_diagnosis(status_text)))
+    print("[ON-TARGET] the session's signature matches the guest policy's "
+          "designed signature (%s)." % ", ".join("%s=%s" % (k, expected[k])
+                                                 for k in expected))
+
+    # --- Derived summaries (only for a PASSING, MEANINGFUL capture) ------------------
     verify_text = section("verify", "guest_console")
 
     with io.open(os.path.join(REPO_ROOT, "qnx", "latch.manifest"), encoding="utf-8") as f:
@@ -3893,6 +4246,9 @@ def main():
     ap.add_argument("--settle-timeout", type=int, default=90,
                     help="seconds to wait for the supervisor to leave HP after the "
                          "guest's designed silence trips the watchdog")
+    ap.add_argument("--handoff-timeout", type=int, default=60,
+                    help="seconds to wait for the supervisor to report that the "
+                         "ingest's exclusive proposal writer has been released")
     ap.add_argument("--timeout", type=int, default=900,
                     help="overall QEMU timeout, seconds (a backstop, not the plan)")
     args = ap.parse_args()

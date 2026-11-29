@@ -1259,8 +1259,21 @@ evidence: check
 evidence-host-sim: host-sim
 	python3 $(EVIDENCE_TOOL) host-sim
 
-# A fresh on-target capture: boots QEMU AArch64 `virt` and drives it (~5 min).
-evidence-on-target:
+# A fresh on-target capture: boots QEMU AArch64 `virt` and drives it (~8 min).
+#
+# THE PRODUCER IS A REAL PREREQUISITE.  The capture BOOTS an image, so the
+# image's build has to be a dependency of the capture: a capture that boots
+# whatever happens to be lying around is a capture of the filesystem, not of
+# the source.  This is the same rule the CI blind-spot gate derives for the
+# initramfs checks -- "a check that verifies a build output must build it".
+#
+# The image is the TYPED-LAUNCHER one: the deployment image plus ONE launcher
+# that the startup script starts as `latch_verify_t`.  The verification needs
+# the `latch/propose` ability, and the operator shell deliberately does not
+# hold it -- an operator who could write proposals could impersonate the
+# guest.  So the verifier runs under its own type, and the operator shell
+# gains no type transition and no ability.
+evidence-on-target: ifs-qemu-legacy-verify
 	python3 $(EVIDENCE_TOOL) on-target
 
 # Re-derive `derived/on-target-metrics.txt` from the ARCHIVED session's tape

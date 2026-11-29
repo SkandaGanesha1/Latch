@@ -1,15 +1,15 @@
 ==============================================================================
-LATCH on-target tape analysis -- 20261125-090128
+LATCH on-target tape analysis -- 20261129-231342
 ==============================================================================
 Source       : on-target tape dump
-Tape rows    : 128 total (ticks 37993..38120)
-Suite window : ticks 37993..37993 (1 ticks of actual frame traffic)
-Post-suite   : 127 ticks of the guest's DESIGNED silence (phase 9)
+Tape rows    : 128 total (ticks 30046..35899)
+Suite window : ticks 30046..35822 (51 ticks of actual frame traffic)
+Post-suite   : 77 ticks of the guest's DESIGNED silence (phase 9)
 Keep-out     : [250, 650] mrad
 
 Scope          : TAPE-WINDOW ANALYSIS -- every number below is computed
                 ONLY from the 128 captured tape rows listed above
-                (ticks 37993..38120). These are NOT the supervisor's
+                (ticks 30046..35899). These are NOT the supervisor's
                 whole-session counters. The whole-session counters
                 (Proposals Received / Wire Faults / Envelope Vetoes /
                 Ring Drops / WCET Overruns / EPERM Rejects) come from
@@ -29,8 +29,8 @@ Scope          : TAPE-WINDOW ANALYSIS -- every number below is computed
 
 Provenance    :
                 DERIVED FILE -- THIS IS ANALYSIS, NOT A CAPTURE.
-                Derived from  : on-target/20261125-090128-tape-dump.txt
-                Input SHA-256 : 0197e32165f045dc7e309d2234f6a2c0589129e898a7f9e320b9a4e9804ea1a1
+                Derived from  : on-target/20261129-231342-tape-dump.txt
+                Input SHA-256 : 8df53e93f600247510efaf224aa4e377593db26e7cf9659421fc23316ca3c620
                 The input is a slice of the raw QEMU serial console of
                 ONE continuous QNX boot -- that raw capture is the
                 evidence. This file is a deterministic ANALYSIS of it:
@@ -49,16 +49,22 @@ Fault-bit histogram -- over the whole captured tape (the post-suite tail is the 
   (none)
 
 Mode timeline (first 12 transitions)
-  tick 37993    HOLD
+  tick 30046    HOLD
+  tick 35783    HP
+  tick 35819    HOLD
+  tick 35868    HOME
+  tick 35877    HOLD
 
+HA-HOME retraction : 9 rows, theta -90 -> -10 mrad, monotonic=True
 Keep-out breaches  : 0 rows with theta_applied inside [250, 650]
-Max accepted seq   : 115  (highest sequence applied with no fault latched)
-Max seq observed   : 115
-Max latency (cycles): 307
+Max accepted seq   : 117  (highest sequence applied with no fault latched)
+Max seq observed   : 117
+Max latency (cycles): 4082
 
 Starvation stalls (runs of supervisor ticks with NO new frame consumed)
   These are the transport defect's signature: the supervisor's
   2-tick watchdog fires inside a stall, fails closed into HA-HOLD,
   and retracts theta -- turning every later frame into a spurious
   RATE veto. A healthy run has none.
-  none -- the supervisor was fed continuously
+  1 stall(s):
+    ticks 30047..35783  (5736 ticks stalled at seq=80)

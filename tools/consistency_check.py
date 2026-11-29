@@ -7361,6 +7361,409 @@ def verify_guest_burst_fits_queue():
                f"before the session opens (measured plan cost {required_drain_ms} ms)")
 
 
+def _transport_requirement_register():
+    """Read `tools/transport_requirements.tsv` -- the transport requirements.
+
+    The register is DATA, not code: a measured requirement is reviewable in
+    one place, and the mutation battery can take the policy apart without
+    taking the gate apart.  This is the CI exemption register's and the
+    consistency-skip register's third sibling, and it is read at the START
+    of the gate that depends on it.
+    """
+    reg_path = os.path.join(REPO_ROOT, "tools", "transport_requirements.tsv")
+    if not os.path.isfile(reg_path):
+        fail("Required artifact missing: %s" % reg_path)
+        return {}
+
+    reqs = {}
+    with io.open(reg_path, encoding="utf-8") as f:
+        for lineno, raw in enumerate(f, 1):
+            line = raw.rstrip("\n")
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            fields = line.split("\t")
+            if len(fields) != 4:
+                fail("tools/transport_requirements.tsv:%d is malformed: expected "
+                     "four TAB-separated fields (transport, gap_us, class, reason), "
+                     "got %d. A requirement that cannot be parsed is a requirement "
+                     "that cannot be checked." % (lineno, len(fields)))
+                continue
+            transport, gap_s, klass, reason = (x.strip() for x in fields)
+            if not transport or not gap_s or not klass or not reason:
+                fail("tools/transport_requirements.tsv:%d has an empty field. Every "
+                     "requirement needs the transport, the gap, the class AND the "
+                     "reason: a class is a classification, a reason is an excuse, and "
+                     "the difference between a recorded limitation and a gap is "
+                     "exactly the reason." % lineno)
+                continue
+            if not re.fullmatch(r"\d+", gap_s) or int(gap_s) <= 0:
+                fail("tools/transport_requirements.tsv:%d records the gap %r, which is "
+                     "not a positive whole number of microseconds. The requirement is "
+                     "a MEASURED interval, so it is a positive integer: a float, a "
+                     "zero or a negative number is a value nobody measured."
+                     % (lineno, gap_s))
+                continue
+            # THE REASON MUST CARRY PROVENANCE.  A MEASUREMENT HAS A DATE.
+            if not re.search(r"\b(?:19|20)\d{2}\b", reason):
+                fail("tools/transport_requirements.tsv:%d records %s without a date. A "
+                     "requirement with no provenance is an assertion: the number has to "
+                     "say WHEN it was measured, or a reader cannot tell a measurement "
+                     "from a guess." % (lineno, transport))
+                continue
+            if transport in reqs:
+                fail("tools/transport_requirements.tsv:%d declares %s twice. A register "
+                     "with two requirements for one transport has no single "
+                     "requirement, so no reader can tell which one the gate meant."
+                     % (lineno, transport))
+                continue
+            reqs[transport] = {"gap_us": int(gap_s), "class": klass,
+                               "reason": reason}
+    if not reqs:
+        fail("tools/transport_requirements.tsv is empty. Every transport this tree "
+             "ships on has to declare its worst-case delivery gap, so that the "
+             "hazard is on the record instead of in a gap.")
+    return reqs
+
+
+def _shipped_transport_key():
+    """The transport the shipped on-target configuration actually uses.
+
+    DERIVED from `qnx/latch_qemu_virt.qvmconf`: the vdev's type, and the
+    host-side program its `hostdev` option spawns.  The key is therefore a
+    fact about the CONFIGURATION, not a name somebody typed into a
+    register -- so a transport that is renamed or replaced stops matching,
+    and the gate says so instead of silently checking a requirement that
+    belongs to something else.
+    """
+    path = os.path.join(REPO_ROOT, "qnx", "latch_qemu_virt.qvmconf")
+    if not os.path.isfile(path):
+        fail("Required artifact missing: %s" % path)
+        return None
+    with io.open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+
+    # A `vdev <type>` line at indentation 0 opens a block; the block runs
+    # until the next top-level directive.
+    blocks = []
+    cur_type = None
+    cur_opts = []
+    for raw in lines:
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if not raw[0].isspace():
+            if cur_type is not None:
+                blocks.append((cur_type, cur_opts))
+            cur_type = None
+            cur_opts = []
+            m = re.match(r"vdev\s+(\S+)\s*$", raw.strip())
+            if m:
+                cur_type = m.group(1)
+            continue
+        if cur_type is not None:
+            cur_opts.append(raw.strip())
+    if cur_type is not None:
+        blocks.append((cur_type, cur_opts))
+
+    for vdev_type, opts in blocks:
+        for opt in opts:
+            if not opt.startswith("hostdev"):
+                continue
+            m = re.search(r"/proc/boot/([A-Za-z0-9_.\-]+)", opt)
+            if m:
+                return "%s:%s" % (vdev_type, m.group(1))
+    return None
+
+
+def verify_transport_cover_meets_the_deadman():
+    """The transport's worst-case gap must be COVERED by the supervisor's backlog.
+
+    THE DEFECT THIS GATE EXISTS TO PREVENT
+    ---------------------------------------
+    The supervisor's dead-man is TWO TICKS.  On this target that is 2 ms,
+    and the guest->host transport does NOT deliver frames at a steady rate:
+    the hypervisor's virtio-console vdev hands the host what the guest
+    wrote, in BURSTS, and the gaps BETWEEN those bursts reach several
+    milliseconds.  MEASURED on the QEMU AArch64 `virt` target on
+    2026-11-29, with the host side of the transport instrumented:
+
+      * the shipped burst producer: worst inter-arrival gap 6296 us;
+      * a producer that wrote one frame per call at 900 Hz: 4198 us;
+      * the same producer with the vdev's forwarding pulse raised from
+        `sched 60` to `sched 70`: 4606 us (so the forwarding PRIORITY is
+        not the cause);
+      * a producer that wrote four frames per call at ~800 Hz: 5843 us.
+
+    The read() duration settles what the gap is: at every burst boundary
+    the read took as long as the gap (the ingest was BLOCKED waiting for
+    the data), while the frames inside a burst came back in ~130 us (they
+    were already buffered).  The data was not there.  The transport
+    delivered in bursts.
+
+    A gap longer than the dead-man is INDISTINGUISHABLE from a guest that
+    stopped talking.  So a stream that keeps no backlog is one transport
+    hiccup away from a fail-closed retraction -- and a paced producer
+    (900 Hz, one frame per write) keeps NO backlog, because it offers
+    frames at 900/s while the supervisor consumes 1000/s.  MEASURED on the
+    target: 84 proposals, 8 wire faults and 74 ENVELOPE VETOES, where the
+    design calls for 7, and a proposal backlog whose peak was 0-1 frames.
+
+    WHAT IS CHECKED HERE
+    --------------------
+      * the dead-man window is DERIVED from the signed manifest;
+      * the transport is DERIVED from the shipped configuration;
+      * the transport's worst-case gap is ON RECORD, with a class and a
+        dated provenance;
+      * the REQUIRED COVER is derived from the gap and the tick period;
+      * the ring can HOLD that cover;
+      * the producer OVERRUNS the supervisor, so a backlog can exist at
+        all -- derived from the guest source, not asserted;
+      * the ARCHIVED session actually holds the cover; and
+      * the archived session is HEALTHY at that scale, i.e. the cover
+        worked and the transport's gaps did not starve the supervisor.
+    """
+    reqs = _transport_requirement_register()
+
+    # ---- R1: THE DEAD-MAN WINDOW IS DERIVED FROM THE SIGNED MANIFEST --
+    #
+    # The supervisor ticks every `timing.period_us` and fails closed after
+    # `timing.watchdog_ticks` ticks with no accepted proposal.  The window
+    # is the PRODUCT of the two, and the cover a transport gap needs is
+    # measured in TICKS -- so both numbers have to come from the manifest
+    # that is signed next to the code.
+    with open(os.path.join(REPO_ROOT, "qnx", "latch.manifest"), "r",
+              encoding="utf-8") as f:
+        plant = json.load(f)
+    timing = plant.get("timing", {})
+    period_us = timing.get("period_us")
+    watchdog_ticks = timing.get("watchdog_ticks")
+    queue_depth = plant.get("ingest", {}).get("queue_depth")
+    if not isinstance(period_us, int) or period_us <= 0:
+        fail("qnx/latch.manifest: timing.period_us is missing or not a positive "
+             "integer, so the dead-man's window cannot be derived.")
+        period_us = None
+    if not isinstance(watchdog_ticks, int) or watchdog_ticks <= 0:
+        fail("qnx/latch.manifest: timing.watchdog_ticks is missing or not a "
+             "positive integer, so the dead-man's window cannot be derived.")
+        watchdog_ticks = None
+    if not isinstance(queue_depth, int) or queue_depth <= 0:
+        fail("qnx/latch.manifest: ingest.queue_depth is missing or not a positive "
+             "integer, so the ring's capacity cannot be checked against the cover.")
+        queue_depth = None
+    if period_us is None or watchdog_ticks is None:
+        return
+    deadman_us = period_us * watchdog_ticks
+
+    # ---- R2: THE TRANSPORT IS DERIVED FROM THE CONFIGURATION ----------
+    key = _shipped_transport_key()
+    if not key:
+        fail("qnx/latch_qemu_virt.qvmconf has no `vdev` block with a `hostdev` "
+             "option that names a host-side program, so the transport this tree "
+             "ships on cannot be identified -- and a transport requirement "
+             "cannot be checked against a transport nobody can name.")
+        return
+
+    # ---- R3: THE REQUIREMENT IS ON RECORD, WITH PROVENANCE ------------
+    req = reqs.get(key)
+    if req is None:
+        fail("tools/transport_requirements.tsv has no entry for %r, the transport "
+             "the shipped configuration uses. Every transport this tree ships on "
+             "has to declare its worst-case delivery gap, so that the hazard is "
+             "on the record instead of in a gap. (Declared: %s)"
+             % (key, ", ".join(sorted(reqs)) or "nothing"))
+        return
+    gap_us = req["gap_us"]
+
+    # ---- R4: THE REQUIRED COVER IS DERIVED, AND THE RING CAN HOLD IT ---
+    #
+    # The supervisor consumes one proposal per tick.  A transport gap of
+    # `gap_us` therefore has to be paid for with `gap_us / period_us`
+    # frames of backlog, and the ring has to be able to hold that many.
+    required_cover = -(-gap_us // period_us)   # ceil
+    if queue_depth is not None and queue_depth < required_cover:
+        fail("the transport's worst-case gap (%d us) needs a cover of %d frame(s) "
+             "-- the supervisor consumes one proposal every %d us -- but the "
+             "manifest's ingest.queue_depth is %d. The ring cannot hold the "
+             "cover, so NO producer could satisfy this transport."
+             % (gap_us, required_cover, period_us, queue_depth))
+        return
+    if gap_us <= deadman_us:
+        # Not a failure -- a transport that beats the dead-man needs no
+        # cover -- but it IS worth saying out loud, because it means the
+        # register's number has stopped describing the shipped hazard.
+        pass_check("the transport %r delivers within the dead-man's window "
+                   "(%d us <= %d us), so the backlog cover is not load-bearing "
+                   "on this transport" % (key, gap_us, deadman_us))
+    else:
+        pass_check("the transport %r (%s) can leave the supervisor without a "
+                   "proposal for %d us, which is %d dead-man window(s) of %d us: "
+                   "the cover it needs is %d frame(s) of backlog"
+                   % (key, req["class"], gap_us, gap_us // deadman_us,
+                      deadman_us, required_cover))
+
+    # ---- R5: THE PRODUCER MUST OVERRUN THE SUPERVISOR -----------------
+    #
+    # The cover exists only if the producer offers frames FASTER than the
+    # supervisor consumes them.  The offer rate is DERIVED from the guest
+    # source's own constants -- how many frames it hands to the channel,
+    # and how long it waits between hands -- so a producer that is quietly
+    # slowed down below the consumption rate is caught here, where the
+    # number is still visible.
+    guest_txt = guest_policy_source()
+    if not guest_txt:
+        return
+    m_flush = re.search(r"#define\s+LATCH_GUEST_FLUSH_FRAMES\s+(\d+)u", guest_txt)
+    m_pace = re.search(r"#define\s+LATCH_GUEST_PACE_US\s+(\d+)u", guest_txt)
+    if not m_flush or not m_pace:
+        fail("guest/latch_guest_init.c must declare LATCH_GUEST_FLUSH_FRAMES and "
+             "LATCH_GUEST_PACE_US: the producer's OFFER rate is the rate at which "
+             "it overruns the supervisor's consumption, and it has to be derivable "
+             "from the source rather than asserted in a comment.")
+        return
+    flush_frames = int(m_flush.group(1))
+    pace_us = int(m_pace.group(1))
+    if flush_frames < 1 or pace_us < 1:
+        fail("guest/latch_guest_init.c: LATCH_GUEST_FLUSH_FRAMES and "
+             "LATCH_GUEST_PACE_US must both be >= 1.")
+        return
+    offer_rate = float(flush_frames) * 1000000.0 / float(pace_us)
+    consume_rate = 1000000.0 / float(period_us)
+    if offer_rate <= consume_rate:
+        fail("the shipped producer offers %.1f frame(s)/s (%d frames every %d us) "
+             "but the supervisor consumes %.1f frame(s)/s (one every %d us). A "
+             "producer that does not overrun the supervisor can NEVER build a "
+             "backlog, so the transport's %d us gap is UNCOVERED -- and an "
+             "uncovered gap longer than the %d us dead-man expires the watchdog. "
+             "MEASURED on the QEMU AArch64 target, 2026-11-29: a producer at this "
+             "rate reported 84 proposals, 8 wire faults and 74 envelope vetoes "
+             "where the design calls for 7, with a proposal backlog whose peak was "
+             "0-1 frames."
+             % (offer_rate, flush_frames, pace_us, consume_rate, period_us,
+                gap_us, deadman_us))
+        return
+    pass_check("the shipped producer offers %.1f frame(s)/s against the "
+               "supervisor's %.1f frame(s)/s -- a %.1fx overrun, which is what "
+               "makes the %d-frame cover possible"
+               % (offer_rate, consume_rate, offer_rate / consume_rate,
+                  required_cover))
+
+    # The two constants are only meaningful if the producer USES them, so
+    # the derivation follows the code rather than stopping at the #define.
+    send_body = c_func_body(guest_txt, "send_frame")
+    if not send_body:
+        fail("guest/latch_guest_init.c: send_frame() was not found, so the "
+             "producer's offer rate cannot be followed to the code that uses it.")
+        return
+    send_code = strip_c_comments(send_body)
+    if "LATCH_GUEST_FLUSH_FRAMES" not in send_code:
+        fail("guest/latch_guest_init.c: send_frame() does not use "
+             "LATCH_GUEST_FLUSH_FRAMES. The offer rate is derived from that "
+             "constant, so a send path that does not use it is not the send path "
+             "the rate was derived from.")
+        return
+    if "LATCH_GUEST_PACE_US" not in send_code:
+        fail("guest/latch_guest_init.c: send_frame() does not use "
+             "LATCH_GUEST_PACE_US. The offer rate is derived from that constant, "
+             "so a send path that does not use it is not the send path the rate "
+             "was derived from.")
+        return
+
+    # ---- R6: THE ARCHIVED SESSION ACTUALLY HOLDS THE COVER -------------
+    #
+    # The archive is the MEASUREMENT: the supervisor reports the highest
+    # proposal backlog it has seen, and that number is the cover the
+    # transport's gaps were actually survived with.
+    ev = os.path.join(REPO_ROOT, "docs", "evidence", "on-target")
+    families = sorted({m.group(1) for m in
+                       (re.match(r"^(\d{8}-\d{6})-", fn)
+                        for fn in os.listdir(ev)) if m})
+    if not families:
+        fail("docs/evidence/on-target/ has no timestamped capture family -- the "
+             "archive has no session whose backlog could be checked against the "
+             "transport's requirement. Run `make -C qnx evidence-on-target`.")
+        return
+    console_path = os.path.join(ev, "%s-console.txt" % families[-1])
+    if not os.path.isfile(console_path):
+        fail("docs/evidence/on-target/%s-console.txt is missing." % families[-1])
+        return
+    with io.open(console_path, encoding="utf-8", errors="replace") as f:
+        console_txt = f.read()
+
+    # The session's designed frame count, DERIVED from the guest policy's
+    # own fault classes -- so "the block that describes the guest's
+    # session" is a fact about the guest and not a typed-in number.
+    try:
+        sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+        import capture_evidence as _cap_sig
+        _sig = _cap_sig.guest_expected_signature()
+    except Exception as exc:
+        fail("the guest policy's designed signature could not be derived (%s), so "
+             "the archived session cannot be matched to the guest's own scenario."
+             % exc)
+        return
+    designed = _sig["proposals"]
+
+    # The status reports are separated blocks; each one carries the
+    # supervisor's high-water backlog and the number of proposals it has
+    # received.  The blocks that report the guest's COMPLETE scenario are
+    # the ones whose cover is the guest session's cover.
+    blocks = console_txt.split("=== LATCH Simplex Supervisor Status ===")
+    covers = []
+    vetoes = []
+    for blk in blocks[1:]:
+        m_rx = re.search(r"Proposals Received\s*:\s*(\d+)", blk)
+        m_bp = re.search(r"Proposal Backlog\s*:\s*peak (\d+) frames", blk)
+        if not m_rx or not m_bp:
+            continue
+        if int(m_rx.group(1)) != designed:
+            continue
+        covers.append(int(m_bp.group(1)))
+        m_v = re.search(r"Envelope Vetoes\s*:\s*(\d+)", blk)
+        if m_v:
+            vetoes.append(int(m_v.group(1)))
+    if not covers:
+        fail("docs/evidence/on-target/%s-console.txt has no status report for the "
+             "guest's complete scenario (%d proposals received), so the archived "
+             "session's backlog -- the cover the transport's gaps were survived "
+             "with -- cannot be read. Re-run `make -C qnx evidence-on-target`."
+             % (families[-1], designed))
+        return
+    held = min(covers)
+    if held < required_cover:
+        fail("the transport %r can leave the supervisor without a proposal for "
+             "%d us, which needs a cover of %d frame(s), but the archived session "
+             "(%s) held a proposal backlog whose lowest reported peak was %d "
+             "frame(s). The cover is NOT there, so the supervisor's dead-man would "
+             "expire on the transport's next gap. MEASURED on the QEMU AArch64 "
+             "target, 2026-11-29: the producer that produced exactly this "
+             "backlog reported 74 envelope vetoes where the design calls for 7."
+             % (key, gap_us, required_cover, families[-1], held))
+        return
+    pass_check("the archived on-target session (%s) held a proposal backlog of at "
+               "least %d frame(s) against the %d frame(s) the transport %r's %d us "
+               "gap needs" % (families[-1], held, required_cover, key, gap_us))
+
+    # ---- R7: THE COVER WORKED ------------------------------------------
+    #
+    # A backlog that is large enough on paper is not the same as a session
+    # that was not starved.  The STARVATION SIGNATURE is a burst of
+    # spurious RATE vetoes: the supervisor retracts the plant to home and
+    # then vetoes the guest's frames for being out of envelope.  So the
+    # archived session must show EXACTLY the veto count the guest policy
+    # designs -- no more.
+    if vetoes and min(vetoes) != _sig["envelope_vetoes"]:
+        fail("the archived on-target session (%s) reports %d envelope vetoes, but "
+             "the guest policy's own fault classes design %d. The extra vetoes are "
+             "the STARVATION SIGNATURE: the supervisor failed closed, retracted "
+             "the plant to home, and turned the guest's frames into spurious RATE "
+             "vetoes -- so the transport's gap was NOT covered, whatever the "
+             "backlog's high-water mark says."
+             % (families[-1], min(vetoes), _sig["envelope_vetoes"]))
+        return
+    pass_check("the archived on-target session (%s) shows the guest policy's "
+               "designed envelope-veto count (%d), so the transport's gaps did not "
+               "starve the supervisor" % (families[-1], _sig["envelope_vetoes"]))
+
+
 def _loop_depth_at(code: str, pos: int) -> int:
     """How many loop constructs ENCLOSE the character at `pos`?
 
@@ -7672,6 +8075,287 @@ def verify_plain_profile_console_discipline():
                f"{required_drain_ms} ms)")
 
 
+def verify_on_target_capture_is_honest():
+    """The on-target capture must be able to RUN, and must not lie about what it ran.
+
+    TWO SEPARATE DEFECTS, BOTH OF THEM FOUND THE HARD WAY.
+
+    1. THE CAPTURE COULD NOT RUN AT ALL.  The capture used to run
+       `latch_verify` from the OPERATOR SHELL.  `latch_verify` writes
+       proposals, so it runs as `latch_verify_t` -- the type that holds the
+       `latch/propose` ability -- and the operator shell deliberately does
+       NOT hold it, because an operator who could write proposals could
+       impersonate the guest.  Since the ability check was added, the
+       operator shell's `latch_verify` has been refused with EPERM, so
+       `make -C qnx evidence-on-target` could not produce a session at all.
+
+       The fix is NOT to grant the operator shell the ability.  The fix is
+       to run the verifier the way the disposable verification image runs
+       it: from a launcher the image's startup script starts AS
+       `latch_verify_t`, triggered by a file the operator shell writes.  The
+       operator shell gains no type transition and no ability.
+
+       And the ingest owns the EXCLUSIVE writer OCB on the proposal node,
+       even after the guest stops sending, so the handover has to happen
+       first -- and it has to be OBSERVED (the supervisor reports whether it
+       still holds the writer), not timed.  A timed handover is how a
+       timing accident gets dressed up as a safety result.
+
+    2. A CAPTURE THAT SUCCEEDS CAN STILL BE A WORTHLESS SESSION.  The
+       supervisor's dead-man is TWO TICKS.  On a host that is swapping, the
+       guest's frames arrive late enough for the dead-man to fire: the
+       supervisor fails closed, retracts the plant, and vetoes most of the
+       guest's frames.  Such a session ends with the SAME 84 proposals and
+       a PASSING verification, and it says something completely different
+       about the plant.
+
+       So the capture checks the session's OWN signature -- derived from the
+       guest policy's fault classes -- and it does so BEFORE it prunes the
+       superseded family.  A check that runs after the prune is a check
+       that has already destroyed the good session.
+
+    AND THE ARCHIVE MUST SAY WHAT IT RAN.  "Produced by the current code" is
+    only worth something if the archive names WHICH code, so the family
+    records the image and the guest binary by digest, and the digest is
+    compared with the tree's current guest.  A claim that can be checked is
+    a claim; a claim that cannot is a story.
+    """
+    cap_path = os.path.join(REPO_ROOT, "tools", "capture_evidence.py")
+    with io.open(cap_path, encoding="utf-8") as f:
+        cap = f.read()
+
+    # --- R1: THE CAPTURE BOOTS THE TYPED-LAUNCHER IMAGE ------------------
+    #
+    # The DEPLOYMENT image cannot run the verification at all: its operator
+    # shell does not hold `latch/propose`.  A capture that boots it and
+    # expects a verification is a capture that cannot succeed.
+    if "latch_qemu_legacy_verify.ifs" not in cap:
+        fail("tools/capture_evidence.py does not boot the typed-launcher image "
+             "(latch_qemu_legacy_verify.ifs). The DEPLOYMENT image cannot run "
+             "the verification: its operator shell does not hold the "
+             "`latch/propose` ability, so `latch_verify` is refused with "
+             "EPERM and the capture can never succeed.")
+
+    # --- R2: THE VERIFIER IS NOT RUN FROM THE OPERATOR SHELL -------------
+    #
+    # The capture used to type `latch_verify ...` at the operator's prompt.
+    # That is the whole defect: the operator shell must not be able to
+    # write proposals, and the capture must not assume it can.
+    m_shell_verify = re.search(r'send\(\s*["\'][^"\']*latch_verify\s+-m', cap)
+    if m_shell_verify:
+        fail("tools/capture_evidence.py runs `latch_verify` from the OPERATOR "
+             "SHELL (%r). The operator shell deliberately does not hold the "
+             "`latch/propose` ability, so that invocation is refused with "
+             "EPERM -- and granting it would let an operator impersonate the "
+             "guest. The verifier must be triggered through the launcher the "
+             "image starts as `latch_verify_t`."
+             % m_shell_verify.group(0))
+
+    # --- R3: THE TYPED LAUNCHER IS TRIGGERED -----------------------------
+    if "/dev/shmem/latch_verify_trigger" not in cap:
+        fail("tools/capture_evidence.py does not trigger the typed launcher "
+             "(/dev/shmem/latch_verify_trigger). Without it the verifier "
+             "never runs under `latch_verify_t`, and the capture has no "
+             "verification to archive.")
+
+    # --- R4: THE HANDOVER IS OBSERVED, NOT TIMED --------------------------
+    if "Writer Held" not in cap:
+        fail("tools/capture_evidence.py does not WAIT for the supervisor to "
+             "report that the ingest's exclusive proposal writer has been "
+             "released (`Writer Held : 0`). The ingest keeps that OCB after "
+             "the guest stops sending, so a second writer's open is refused "
+             "with EBUSY until it is gone -- and a timed handover turns that "
+             "timing accident into a safety result.")
+
+    # --- R5: THE SESSION'S SIGNATURE IS DERIVED AND CHECKED ---------------
+    if "guest_expected_signature()" not in cap:
+        fail("tools/capture_evidence.py does not check the session's own "
+             "signature against the guest policy's DESIGNED signature. A "
+             "starved session ends with the same frame count and a passing "
+             "verification, and it says something completely different about "
+             "the plant.")
+
+    # The signature has to DECIDE, not merely be computed.  A capture that
+    # derives the signature and then ignores it is exactly the defect this
+    # gate exists to prevent, one level down: the number is right and the
+    # verdict is missing.
+    #
+    # The needles are ANCHORED on the signature's own text, not on a generic
+    # call: the tool has a second, unrelated quarantine (a verification that
+    # did not pass), and a check that only looked for "a quarantine" would be
+    # satisfied by that one.
+    for needle, what in (
+            ("expected = guest_expected_signature()",
+             "derive the expected signature"),
+            ("got[k] != expected[k]",
+             "compare the session's numbers with the expected ones"),
+            ("if wrong:",
+             "decide on that comparison"),
+            ('return _quarantine(\n            out, ts,\n'
+             '            "the session\'s signature is %s',
+             "quarantine the session when the comparison fails")):
+        if needle not in cap:
+            fail("tools/capture_evidence.py does not %s (%r). A capture that "
+                 "derives the session's signature and then does not ACT on it "
+                 "publishes a starved session under a healthy session's name "
+                 "-- and a starved session says something completely different "
+                 "about the plant." % (what, needle))
+
+    # --- R5a: THE ORDER HOLDS FOR EVERY DERIVED ARTEFACT ------------------
+    #
+    # The signature check has to run BEFORE ANY derived file is written, not
+    # merely before the prune.  The first revision of this tool checked the
+    # signature after it had already rewritten
+    # `derived/on-target-metrics.txt` from the starved session's tape -- so a
+    # QUARANTINED run left the archive's QUOTABLE derived numbers describing
+    # a session the archive did not contain.  A check that runs after the
+    # write has already written.
+    at_check = cap.find("expected = guest_expected_signature()")
+    at_write = cap.find('write(os.path.join(args.out, "derived", "on-target-metrics.txt")')
+    if at_write < 0:
+        fail("tools/capture_evidence.py no longer writes "
+             "`derived/on-target-metrics.txt` for the on-target session, so "
+             "the order between the signature check and the derived-file "
+             "write cannot be checked.")
+    elif at_check > at_write:
+        fail("tools/capture_evidence.py writes the DERIVED on-target metrics "
+             "BEFORE it checks the new session's signature. A quarantined "
+             "(starved) session must not leave the archive's quotable "
+             "derived numbers describing a session the archive does not "
+             "contain -- a check that runs after the write has already "
+             "written.")
+
+    # --- R5b: THE PROVENANCE DIGEST IS TAKEN FROM THE GUEST BINARY --------
+    #
+    # The archive's claim "this session was produced by the current code" is
+    # only worth anything if the digest is the GUEST's digest.  A digest
+    # computed over the QNX image would be a true statement about a
+    # different artefact, and the gate below would then compare the wrong
+    # two numbers.
+    if "sha256_file(guest_initrd)" not in cap:
+        fail("tools/capture_evidence.py does not record the guest binary's "
+             "digest from the guest initramfs (`sha256_file(guest_initrd)`). "
+             "The archive's provenance block must name the artefact the "
+             "GUEST ran, not the image that contained it -- otherwise the "
+             "claim 'this session was produced by the current code' is a "
+             "statement about the wrong file.")
+    if '"  Guest SHA-256    : %s" % sha256_file(guest_initrd)' not in cap:
+        fail("tools/capture_evidence.py does not WRITE the guest binary's "
+             "digest into the capture's provenance block. The digest has to "
+             "be in the archived console next to the session it describes, "
+             "or nobody can check which code produced it.")
+
+    # --- R5c: THE STARVATION DIAGNOSIS IS DERIVED FROM THE SIGNED MANIFEST --
+    #
+    # A quarantine has to say WHY.  Two failures look identical from the
+    # outside -- the session's signature does not match -- and they call for
+    # opposite responses: a guest that misbehaved is a defect in the code,
+    # and a supervisor the HOST descheduled for longer than its dead-man is
+    # a defect in the MEASUREMENT ENVIRONMENT.  Telling them apart needs
+    # the supervisor's own worst decision latency compared with the SIGNED
+    # dead-man window -- and the window is the product of the manifest's
+    # `timing.period_us` and `timing.watchdog_ticks`, not a number somebody
+    # typed into the tool.
+    if "def signed_deadman_window_ns():" not in cap:
+        fail("tools/capture_evidence.py does not derive the supervisor's "
+             "dead-man window (`signed_deadman_window_ns()`), so it cannot "
+             "tell a guest that misbehaved from a supervisor the host "
+             "descheduled. A quarantine that cannot name its cause sends "
+             "the reader to the wrong tree entirely.")
+    for needle, what in (
+            ('"period_us"', "read the manifest's timing.period_us"),
+            ('"watchdog_ticks"', "read the manifest's timing.watchdog_ticks"),
+            ("return period_us * watchdog_ticks * 1000",
+             "compute the window as their PRODUCT")):
+        if needle not in cap:
+            fail("tools/capture_evidence.py does not %s (%r) when it derives "
+                 "the dead-man window. The window has to come from the SIGNED "
+                 "contract: a hard-coded window would silently become wrong "
+                 "the moment the contract changes, and the diagnosis would "
+                 "then blame the wrong tree." % (what, needle))
+    if "starvation_diagnosis(status_text)" not in cap:
+        fail("tools/capture_evidence.py computes the starvation diagnosis "
+             "but does not use it in the quarantine reason. A quarantine "
+             "that names no cause is a dead end for the reader.")
+
+    # --- R6: THE SIGNATURE IS CHECKED BEFORE THE ARCHIVE IS PRUNED -------
+    #
+    # ORDER IS THE WHOLE RULE HERE.  A check that runs after the prune has
+    # already destroyed the good family it was supposed to protect.
+    at_check = cap.find("expected = guest_expected_signature()")
+    at_prune = cap.find("pruned the superseded capture family")
+    if at_check < 0 or at_prune < 0:
+        fail("tools/capture_evidence.py no longer contains both the "
+             "signature check and the family prune, so their ORDER cannot "
+             "be checked. The signature must be checked BEFORE the "
+             "superseded family is pruned.")
+    elif at_check > at_prune:
+        fail("tools/capture_evidence.py prunes the superseded capture family "
+             "BEFORE it checks the new session's signature. A starved session "
+             "must be quarantined WITHOUT replacing the archived good "
+             "session; a check that runs after the prune has already "
+             "destroyed the thing it was supposed to protect.")
+
+    # --- R7: THE ARCHIVE NAMES WHAT IT RAN, AND IT IS THE CURRENT TREE ---
+    ev = os.path.join(REPO_ROOT, "docs", "evidence")
+    on_target_dir = os.path.join(ev, "on-target")
+    families = sorted({m.group(1) for m in
+                       (re.match(r"^(\d{8}-\d{6})-", fn)
+                        for fn in os.listdir(on_target_dir)) if m})
+    if not families:
+        fail("docs/evidence/on-target/ has no timestamped capture family -- "
+             "the archive has no current canonical session. Run "
+             "`make -C qnx evidence-on-target`.")
+    console_path = os.path.join(on_target_dir, "%s-console.txt" % families[-1])
+    with io.open(console_path, encoding="utf-8", errors="replace") as f:
+        console_txt = f.read()
+    m_guest = re.search(r"Guest SHA-256\s*:\s*([0-9a-f]{64})", console_txt)
+    if not m_guest:
+        fail("docs/evidence/on-target/%s-console.txt does not record the "
+             "guest binary's SHA-256. Without it, \"this session was produced "
+             "by the current code\" is a STORY rather than a claim that can "
+             "be checked. Re-run `make -C qnx evidence-on-target`."
+             % families[-1])
+    else:
+        initrd = os.path.join(REPO_ROOT, "guest", "linux-guest.initrd")
+        with open(initrd, "rb") as f:
+            current = hashlib.sha256(f.read()).hexdigest()
+        if m_guest.group(1) != current:
+            fail("the archived on-target session (%s) was produced by guest "
+                 "binary %s, but the tree's current guest/linux-guest.initrd "
+                 "is %s. The archive is STALE: it claims to be the current "
+                 "code's own evidence, and it is not. Re-run `make -C qnx "
+                 "evidence-on-target`." % (families[-1], m_guest.group(1)[:16],
+                                           current[:16]))
+        else:
+            pass_check("the archived on-target session (%s) records the "
+                       "guest binary it ran (%s), and it is the tree's "
+                       "current guest" % (families[-1], current[:16]))
+
+    # --- R8: THE CAPTURE BUILDS THE IMAGE IT BOOTS ------------------------
+    #
+    # A capture that boots whatever happens to be lying around is a capture
+    # of the filesystem, not of the source.  The image's build must be a
+    # REAL prerequisite of the capture target.
+    with io.open(os.path.join(REPO_ROOT, "qnx", "Makefile"), encoding="utf-8") as f:
+        rules, _recipes, _vars = parse_makefile(f.read())
+    prereqs = set()
+    for line in rules.get("evidence-on-target", []):
+        prereqs.update(tok for tok in line.split("#")[0].split()
+                       if tok in rules and tok != ".PHONY")
+    if "ifs-qemu-legacy-verify" not in prereqs:
+        fail("qnx/Makefile's `evidence-on-target` target does not depend on "
+             "`ifs-qemu-legacy-verify`. The capture BOOTS that image, so the "
+             "image's build must be a real prerequisite: otherwise the "
+             "capture silently records whatever image was lying around. "
+             "A check that verifies a build output must build it.")
+
+    pass_check("the on-target capture boots the typed-launcher image, hands "
+               "the exclusive writer over under observation, triggers the "
+               "verifier as latch_verify_t, and checks the session's derived "
+               "signature BEFORE it prunes the archived family")
+
+
 def verify_evidence_build_prerequisites():
     """The evidence capture must DECLARE the build it needs.
 
@@ -7948,10 +8632,33 @@ def verify_evidence_archive():
         fail("docs/evidence/on-target/%s-console.txt is missing." % current_families[-1])
     with io.open(current_console, encoding="utf-8", errors="replace") as f:
         cur_sess = f.read()
+
+    # THE SESSION'S SIGNATURE IS DERIVED FROM THE GUEST POLICY.
+    #
+    # The three numbers below used to be typed into this gate ("84 frames
+    # received", "12 wire faults", "7 envelope vetoes").  A number typed into
+    # a gate is a promise about the guest that nobody checks; a number read
+    # out of the guest's own fault classes is a fact about it.  The capture
+    # tool derives it (and the capture REFUSES to publish a session that
+    # does not match it), and the gate derives the SAME number, so the two
+    # tools cannot disagree about what "canonical" means.
+    try:
+        sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+        import capture_evidence as _cap_sig
+        _sig = _cap_sig.guest_expected_signature()
+    except Exception as exc:
+        fail("the guest policy's designed signature could not be derived (%s), "
+             "so the archive cannot be checked against what the guest is "
+             "supposed to produce." % exc)
+        raise
+
     for label, pat in [
-        ("84 frames received", r"Proposals Received\s*:\s*84"),
-        ("12 wire faults", r"Wire Faults Caught\s*:\s*12"),
-        ("7 envelope vetoes", r"Envelope Vetoes\s*:\s*7"),
+        ("%d frames received" % _sig["proposals"],
+         r"Proposals Received\s*:\s*%d" % _sig["proposals"]),
+        ("%d wire faults" % _sig["wire_faults"],
+         r"Wire Faults Caught\s*:\s*%d" % _sig["wire_faults"]),
+        ("%d envelope vetoes" % _sig["envelope_vetoes"],
+         r"Envelope Vetoes\s*:\s*%d" % _sig["envelope_vetoes"]),
         ("0 ring drops", r"Ring Drops / WCET\s*:\s*0 drops"),
         ("last accepted seq 80", r"Last Proposed Angle\s*:\s*-180 mrad \(seq=80\)"),
         ("latched bits 0x01AE", r"Latched Fault Bits\s*:\s*0x01AE"),
@@ -8756,8 +9463,36 @@ def verify_evidence_archive():
                         _walk(item)
             _walk(manifest)
 
+        # A figure may be written with thousands separators, and the
+        # separator groups may be ANY number of them: "1,313,904 ns" is one
+        # figure, not the figure "313,904" followed by a stray "904".
+        #
+        # The old form -- `(\d+(?:[.,]\d+)?)` -- allowed exactly ONE
+        # separator group, so a figure in the millions was cut in half: the
+        # scanner matched "313,904 ns" out of "1,313,904 ns" (it could not
+        # start at the "1", because "1,313" was followed by a comma and not
+        # by a unit, and it could not start at the "1,313,904" either,
+        # because the group held only one separator).  A document that
+        # quoted the MEASURED maximum faithfully was then reported as
+        # quoting a figure that does not exist -- and the rule fired on the
+        # document instead of on the parser.  A scanner that cannot read a
+        # correct number is a scanner that will excuse a wrong one.
+        #
+        # So the comma-grouped form is matched WHOLE, greedily, and the
+        # plain decimal form is the alternative.  A comma between digit
+        # groups is a thousands separator; a DOT is a decimal point, and
+        # the two are not interchangeable.
+        #
+        # THE PATTERN LIVES HERE, ONCE.  Two scanners read figures -- the
+        # time-figure scanner and the U-4 percentile scanner -- and they
+        # MUST agree about what a figure is, or a document can satisfy one
+        # and violate the other.  A malformed grouping falls back to the
+        # old behaviour, so the new pattern never matches LESS than the
+        # old one: it can only match more, and match it whole.
+        _FIGURE_NUMBER = (r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)")
+
         TIME_FIGURE = re.compile(
-            r"(?<![\d.])(\d+(?:[.,]\d+)?)\s*(ns|[µμ]s|us|ms)\b")
+            r"(?<![\d.])(" + _FIGURE_NUMBER + r")\s*(ns|[µμ]s|us|ms)\b")
 
         def _time_figures_ns(text):
             out = []
@@ -8915,7 +9650,7 @@ def verify_evidence_archive():
     # hole by mutating the README exactly that way.
     u4_archive_rel = "docs/evidence/governor/LATENCY.md"
     u4_percentile = re.compile(r"\bp(?:50|90|95|99)\b[^.\n|]{0,40}?"
-                                r"(?<![\d.])(\d+(?:[.,]\d+)?)\s*"
+                                r"(?<![\d.])(" + _FIGURE_NUMBER + r")\s*"
                                 r"(?:cyc|cycles?|ns|[µμ]s|us|ms)\b")
     # A WITHDRAWN figure may be named, but only in a sentence that declares
     # it invalid -- the same rule the quarantine gate applies below. The
@@ -9636,6 +10371,11 @@ def main():
     verify_manifest_sidecar(governor_manifest_path, governor_sha256_path, "Enabled GOVERNOR schema-3 servo contract")
     verify_manifest_sidecar(homeostat_manifest_path, homeostat_sha256_path, "HOMEOSTAT schema-3 servo contract")
     verify_guest_burst_fits_queue()
+    # The TRANSPORT the shipped configuration uses, and the COVER the
+    # supervisor's backlog has to hold for it.  The ring's depth is one
+    # half of that invariant; the transport's worst-case delivery gap is
+    # the other half.  See verify_transport_cover_meets_the_deadman().
+    verify_transport_cover_meets_the_deadman()
     # The plain v1 profile's CONSOLE DISCIPLINE: a console write inside the
     # supervisor's dead-man window is a safety event, not a diagnostic.
     # See verify_plain_profile_console_discipline().
@@ -13191,6 +13931,13 @@ def main():
     # the host-sim build its own capture tool runs.  See
     # `verify_evidence_build_prerequisites()`.
     verify_evidence_build_prerequisites()
+
+    # 8b. The on-target CAPTURE must be able to RUN, and must not lie about
+    # what it ran: it boots the TYPED-LAUNCHER image, hands the exclusive
+    # proposal writer over under OBSERVATION, triggers the verifier under
+    # its own type, and checks the session's DERIVED signature before it
+    # prunes the archived family.  See verify_on_target_capture_is_honest().
+    verify_on_target_capture_is_honest()
 
     # 9. Verify the DOCUMENTS say what the CODE says.
     #

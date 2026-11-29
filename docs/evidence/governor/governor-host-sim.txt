@@ -1,7 +1,7 @@
 ================================================================================
 LATCH GOVERNOR — HOST SIMULATION & ADVERSARIAL TEST SUITE EXECUTION
-Date: 20261129-092347
-Host: Linux fedora 7.3.4-300.fc45.x86_64
+Date: 20261130-000618
+Host: Linux fedora 7.3.6-300.fc45.x86_64
 Compiler: gcc (host)
 ================================================================================
 
@@ -119,7 +119,7 @@ A8   | Second Writer Keeps Dead Agent Alive | 11     | FAULT_HEARTBEAT (b | PASS
 ------------------------------------------------------------------------------
 Total Ticks Evaluated     : 132
 Total Keep-Out Intrusions : 0 (Envelopes Breached: 0.0%)
-Execution Wall Time       : 0.167 s
+Execution Wall Time       : 0.924 s
 ================================================================================
 
 SCENARIO CHECKS:

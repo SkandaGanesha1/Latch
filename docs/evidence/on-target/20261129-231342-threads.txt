@@ -1,17 +1,17 @@
 latchctl status
 
 === LATCH Simplex Supervisor Status ===
-Tick Counter         : 19116 ticks
+Tick Counter         : 22835 ticks
 Current Mode         : HOLD (High Assurance 1)
 Actuator Angle       : 0 mrad
 Velocity / Omega     : 0 mrad/tick | 0 mrad/s
 Last Proposed Angle  : -180 mrad (seq=80)
-Decision Latency     : last = 56 cyc (896 ns) | max = 40323 cyc (645168 ns)
+Decision Latency     : last = 71 cyc (1136 ns) | max = 82119 cyc (1313904 ns)
 Proposals Received   : 84
 Wire Faults Caught   : 12
 Envelope Vetoes      : 7
 Ring Drops / WCET    : 0 drops | 3 overruns
-Proposal Backlog     : peak 44 frames | 0 over limit
+Proposal Backlog     : peak 24 frames | 0 over limit
 EPERM Rejections     : 0
 Operator Hold Locked : NO
 Active Fault Bits    : 0x0100 (WATCHDOG)
@@ -21,16 +21,22 @@ GOVERNOR             : disabled | rung=HP (0)
 V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
 Warm-up / Agent      : 0 heartbeats | state 0
 Recovery Clean       : 0 accepted commands
-Deadline Misses      : 0 overruns
+Deadline Misses      : 1 overruns
 HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+Lease Owner          : unset | producer tag 0 | session dead NO
+Foreign / Takeovers  : 0 frames | 0 takeovers
+Session Epoch        : unbound | 0x00000000
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
 Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
 Coherence            : unset | counter=0
 Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
 # pidin -p latchd threads
 
      pid tid name                         thread name          STATE          Blocked                     
-   12293   1 proc/boot/latchd             1                    RECEIVE        1                           
-   12293   2 proc/boot/latchd             2                    RECEIVE        2                           
+   12293   1 proc/boot/latchd             1                    RECEIVE        2                           
+   12293   2 proc/boot/latchd             2                    RECEIVE        1                           
+   12293   3 proc/boot/latchd             3                    RECEIVE        3                           
+   12293   4 proc/boot/latchd             4                    RECEIVE        4                           
 # pidin -p qvm threads
 
      pid tid name                         thread name          STATE          Blocked                     
@@ -41,4 +47,4 @@ Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5
    16391   5 proc/boot/qvm                5                    SIGWAITINFO                                
 # latchctl status
 
-=== LATCH Simplex Sup
+=== LATCH Simplex Superviso

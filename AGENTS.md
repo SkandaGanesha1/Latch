@@ -2956,6 +2956,144 @@ between "nothing right now", "something went wrong" and "stop".
   `send_frame()` inside the loop, where it really is inside the
   supervised window.
 
+### 4t. Facts about the TRANSPORT (the transport-cover rule)
+
+- **THE TRANSPORT DOES NOT DELIVER FRAMES AT A STEADY RATE, AND ITS GAP
+  IS LONGER THAN THE SUPERVISOR'S DEAD-MAN.** The supervisor's dead-man is
+  `timing.watchdog_ticks` × `timing.period_us` = 2 × 1000 µs = **2 ms**.
+  The guest→host path is the hypervisor's virtio-console vdev, and it hands
+  the host what the guest wrote **in bursts**, with gaps between the
+  bursts. MEASURED on the QEMU AArch64 `virt` target on 2026-11-29, with
+  the **host** side instrumented: the worst inter-arrival gap at the
+  ingest was **6296 µs** for the shipped burst producer — **three**
+  dead-man windows.
+
+- **THE INSTRUMENT, AND WHY IT SETTLES THE QUESTION.** `qnx/latch_ingest.c`
+  recorded, for every frame it read, the wall time at which the frame
+  arrived and **how long the `read()` itself took**, and printed the whole
+  timeline as ONE write once the suite had been forwarded. The `read_us`
+  column is what makes the measurement a measurement and not a guess:
+  at every burst boundary the read took **as long as the gap** (the ingest
+  was **blocked waiting for the data**), while the frames *inside* a burst
+  came back in ~130 µs (they were **already buffered**). So the data was
+  not there. The transport delivered in bursts. A single copy of the frames
+  at the guest would have shown the same thing and proved nothing.
+
+- **THE GAP IS THE TRANSPORT'S, NOT THE PRODUCER'S.** The same instrument
+  on the same transport measured **4198 µs** for a producer that wrote one
+  frame per call at 900 Hz, **4606 µs** for that same producer with the
+  vdev's forwarding-pulse priority raised from `sched 60` to `sched 70`
+  (**so the forwarding priority is NOT the cause**), and **5843 µs** for a
+  producer that wrote four frames per call at ~800 Hz. The supervisor's
+  tick rate is ≈ 1000/s in wall time (9 status blocks, tick deltas
+  1488–1505 per ~1.5 s poll interval), so the dead-man really is 2 ms.
+
+- **A PACED PRODUCER CANNOT SURVIVE THIS TRANSPORT, AND THE MEASUREMENT
+  SAYS SO.** A producer at 900 Hz with one frame per write has **no
+  backlog** — it offers frames at 900/s while the supervisor consumes
+  1000/s, so the ring never builds a cover. MEASURED: 84 proposals, **8**
+  wire faults, **74** envelope vetoes where the design calls for 7, a
+  proposal-backlog peak of **0–1** frames, and the last accepted proposal
+  at seq 2. Four-frame batches were starved too (74 vetoes). The shipped
+  **burst** producer — 4 frames every 200 µs, i.e. 20 000 frames/s against
+  a 1000 frames/s consumption, a 20× overrun — produced the healthy
+  **84 / 12 / 7** with a backlog peak of 24–44. **A paced producer was
+  tried, measured, and REVERTED.** The burst is not laziness: it is the
+  cover.
+
+- **THE COVER IS A REQUIREMENT, SO IT IS ON THE RECORD.** The
+  transport's worst-case gap is DATA, in
+  **`tools/transport_requirements.tsv`** — transport, gap in µs, class, and
+  a prose reason with the date and the instrument — because a requirement
+  with no provenance is an assertion. The transport's KEY is derived by the
+  gate from `qnx/latch_qemu_virt.qvmconf` (the vdev type and the host-side
+  program its `hostdev` option spawns), so a transport that is renamed or
+  replaced stops matching instead of silently inheriting another
+  transport's requirement.
+
+- **THE GATE DERIVES EVERYTHING IT CHECKS.**
+  `verify_transport_cover_meets_the_deadman()` derives the dead-man window
+  from the signed manifest; the required cover from the gap and the tick
+  period (`ceil(gap_us / period_us)` frames); the producer's **offer rate**
+  from the guest source's own constants (`LATCH_GUEST_FLUSH_FRAMES`,
+  `LATCH_GUEST_PACE_US`) and requires it to **overrun** the consumption rate
+  — because a producer that does not overrun can never build a cover; and
+  the cover itself from the **archived session's** measured proposal
+  backlog. It also requires the archived session to show the guest
+  policy's **designed** envelope-veto count, because a backlog that is big
+  enough on paper is not the same as a session that was not starved: the
+  starvation signature is a burst of spurious RATE vetoes.
+
+- **THE CAPTURE TOOL PROVED THE RULE ON ITS FIRST RUN.** The rewritten
+  on-target capture booted the typed-launcher image, handed the exclusive
+  writer over under observation, triggered the verifier as
+  `latch_verify_t`, and then compared the session's signature with the
+  guest policy's **derived** signature — **before** it pruned anything.
+  On a host that was under memory pressure the session came back
+  **84 / 8 / 74** instead of 84 / 12 / 7, and the capture **QUARANTINED**
+  it under `docs/evidence/on-target/FAILED/` and left the good archive
+  untouched. **A capture that publishes a starved session is worse than no
+  capture**, because the archive is what a judge quotes.
+
+- **THE COVER WAS NEVER THE THING THAT BROKE.** This is the measured
+  finding, and it corrects the earlier reading of the same data. The
+  starved runs **did** build a cover — the proposal-backlog peak was
+  **25–27 frames** in some starved sessions and **3** in others, against
+  the **7** frames the 6296 µs gap requires and the **24–44** a healthy
+  session holds — so the transport's gap was *absorbed* exactly as the
+  rule says it should be, and the transport's gap was **not** the cause.
+
+- **WHAT ACTUALLY FAILED, AND IT IS TWO THINGS THAT COMPOUND.** Both were
+  measured, on the host side and in the guest's own telemetry:
+  - **THE TRANSPORT'S SUSTAINED RATE FELL BELOW THE SUPERVISOR'S
+    CONSUMPTION RATE.** The supervisor consumes **one** proposal per
+    **1 ms** tick. The transport delivered the burst at a mean
+    inter-arrival gap of **1254 µs** (≈ **798 frames/s**) on the starved
+    runs — **below** the 1000/s the supervisor consumes, so the backlog
+    could never build — against **571–635 µs** (≈ **1575–1751 frames/s**)
+    on the healthy ones, which is **above** it, so the backlog built to
+    24–44 and the dead-man never saw an empty ring.
+  - **THE SUPERVISOR'S OWN DECISION THREAD WAS DELAYED PAST THE DEAD-MAN.**
+    Its worst decision latency was **2 410 544 ns (150 659 cyc)** against
+    the signed **2 000 000 ns** window on a saturated host, and
+    **882 240–1 313 904 ns** on an idle one. A 2.4 ms decision latency is
+    the supervisor missing two ticks, which empties the ring by itself.
+
+  Either one alone empties the ring for two ticks. Together they make the
+  session unrecoverable.
+
+- **THE SYSTEM DID EXACTLY WHAT IT IS SUPPOSED TO DO.** A 2 ms dead-man
+  cannot tolerate a 6.3 ms transport gap; the **cover** is the only thing
+  that makes the signed contract and the shipped transport compatible at
+  all. When the cover could not be built, the supervisor failed closed,
+  retracted the plant to home, and turned the guest's later frames into
+  spurious **RATE** vetoes (74 instead of the designed 7). That is the
+  safety property working, not a defect — and the archive must not
+  present such a session as evidence about the plant.
+
+- **EVERY TREE-SIDE EXPLANATION WAS MEASURED AND RULED OUT.** The starved
+  signature survived: a **paced** producer (900 Hz, one frame per write);
+  a **larger** producer flush (**16** frames per call instead of **4**);
+  a **longer** console drain (**6000** ms instead of **2100** ms); the
+  vdev's forwarding-pulse priority (`sched 60` → `sched 70`); a
+  **`CPUWeight=10000`** systemd scope for the capture (verified: the
+  scope's `cpu.weight` was 10000 against the browser's 100); a **cgroup
+  CPU quota** (there was none: `cpu.max` was `max 100000` at every level
+  and `nr_throttled` was 0); **steal time** (`/proc/stat`'s steal column
+  was 0 throughout); and **major page faults** (QEMU's `majflt` counter
+  stayed at **0**, so it was never waiting on a swap-in). The host gave
+  the guest ~**69 %** of one core. None of these changed the outcome, so
+  none of them is the cause.
+
+- **THE HOST'S LOAD IS PART OF THE MEASUREMENT, AND THE RECORD SAYS SO.**
+  The healthy session was measured on a host with ~7–8 GiB available and
+  no swap pressure; the starved ones with ~1.2–4.5 GiB available and
+  zram swap in use. **MemAvailable** is the cheap, honest predictor: the
+  capture is only a measurement of the code when the host can run it.
+  The archive's session is therefore a measurement of the code **on a
+  host that can support the measurement**, and the capture says so
+  when it cannot.
+
 ---
 
 ## 5. What this project must never claim

@@ -691,12 +691,12 @@ with a partial transcript.
 | **Verified VM Target** | QEMU AArch64 `virt` (`4x Cortex-A76`, GICv2 `0x08000000`/`0x08010000`, `62,500,000 Hz` timer) | `tools/verify_qemu_aarch64.py` (`qemu-system-aarch64`) |
 | **Toolchain** | `qcc -Vgcc_ntoaarch64le -Wc,-std=c11 -Wall -Wextra -Werror -Wpedantic -O2 -D_QNX_SOURCE` | `qnx/Makefile` (`TARGET=aarch64`) |
 | **Decision Frequency** | 1.000 kHz (`CLOCK_MONOTONIC` 1 ms `SIGEV_PULSE`) | `ChannelCreate()` / `ChannelCreatePulsePool` (64 pulses, SCHED_FIFO 63) |
-| **Measured Decision Latency** | **64 cycles (1,024 ns)** last, **40,323 cycles (645,168 ns)** max on QEMU **TCG** — *not* a WCET. The Linux host-sim's max decision latency is host-load dependent, so it is recorded per capture in `docs/evidence/host-sim/` rather than quoted here. | `docs/evidence/on-target/20261125-090128-status.txt` (the `latchctl status` block) & `docs/evidence/host-sim/` |
-| **Guest Suite (on target)** | `Proposals Received: 84` · `Wire Faults Caught: 12` · `Envelope Vetoes: 7` · `Ring Drops: 0` · `Last Proposed: -180 mrad (seq=80)` · `Latched: 0x01AE (CRC\|SEQ\|NAN\|KEEPOUT\|RATE\|WATCHDOG)` | `docs/evidence/on-target/20261125-090128-status.txt` — live Linux 6.12 `/init` → `virtio-console` → `latch-ingest` → `latchd` |
+| **Measured Decision Latency** | **161 cycles (2,576 ns)** last, **82,119 cycles (1,313,904 ns)** max on QEMU **TCG** — *not* a WCET. The Linux host-sim's max decision latency is host-load dependent, so it is recorded per capture in `docs/evidence/host-sim/` rather than quoted here. | `docs/evidence/on-target/20261129-231342-status.txt` (the `latchctl status` block) & `docs/evidence/host-sim/` |
+| **Guest Suite (on target)** | `Proposals Received: 84` · `Wire Faults Caught: 12` · `Envelope Vetoes: 7` · `Ring Drops: 0` · `Last Proposed: -180 mrad (seq=80)` · `Latched: 0x01AE (CRC\|SEQ\|NAN\|KEEPOUT\|RATE\|WATCHDOG)` | `docs/evidence/on-target/20261129-231342-status.txt` — live Linux 6.12 `/init` → `virtio-console` → `latch-ingest` → `latchd` |
 | **Evidence Tape (on target)** | 17 `HA-HOME` rows retracting `-170 → -10 mrad`, monotonic; **0** rows with `theta_applied` inside `[250, 650]` mrad | `docs/evidence/tape/latch_tape6-metrics.txt` (from `/dev/shmem/latch_tape.csv`) |
 | **Attestation Hashes** | `latch.manifest` (Servo): `1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823`<br>`syringe_pump_bolus.manifest` (Syringe): `a9d877ebf63d5670006593ac8eadc7303b324c52c1d30e29aeacb8b9253e0e5e`<br>`governor_servo.manifest` (GOVERNOR Servo): `a29b81341077ac0e4276d91b5ff703c700243db69b674f7cbb466c0689ddc53b`<br>`syringe_governor.manifest` (GOVERNOR Syringe): `7378df8166a4a83c6a91cd4fc74f7c434819ee417165710a65bd9e5328e046fd`<br>`homeostat_servo.manifest` (HOMEOSTAT Servo): `4e65a92283e30e84898e332db1be9e510e8200f95094d28e6bb999e93dc9ba30` | True NIST FIPS 180-2 SHA-256 (`sha256sum` sidecars) |
 | **Security Isolation** | Custom ability `latch/actuator` (flags 0) | `iofunc_client_info_able()` default-deny for root & non-root |
-| **Verification Suite** | Exit code 0 (`VERIFY_RC=0`) only upon all 5 microkernel invariants passing | `docs/evidence/on-target/20261125-090128-verify.txt` — the `[1/5]`…`[5c/5]` section |
+| **Verification Suite** | Exit code 0 (`VERIFY_RC=0`) only upon all 5 microkernel invariants passing | `docs/evidence/on-target/20261129-231342-verify.txt` — the `[1/5]`…`[5c/5]` section |
 
 > **The on-target evidence is committed — and every number above is traceable to
 > a file.** Start at **`docs/evidence/README.md`**: it maps each claim to the
@@ -731,7 +731,7 @@ with a partial transcript.
 > sends its own five fault phases (keep-out, CRC, sequence replay and the
 > three ability probes), so it adds 38 frames of its own; the archived
 > post-verify report is the authority
-> (`docs/evidence/on-target/20261125-090128-verify.txt`).
+> (`docs/evidence/on-target/20261129-231342-verify.txt`).
 
 > **QEMU target = mock I²C.** The QEMU AArch64 `virt` image runs `latchd -n`, so **no
 > PCA9685 is present and the horn does not move** in that take. The Raspberry Pi 4B
@@ -748,7 +748,7 @@ build if any document asserts a worst-case execution time in microseconds.
 
 | Card | Profile | Last | Max | Source file | What it is |
 |---|---|---|---|---|---|
-| **L-1** | Legacy supervisor, on target (QEMU AArch64 `virt`) | 64 cyc (1,024 ns) | 40,323 cyc (645,168 ns) | `docs/evidence/on-target/20261125-090128-status.txt` | A **TCG observation** of the 1 kHz decision tick. The `last` value is the pre-verification snapshot; the `*-console.txt` transcript contains earlier polls that read `0 cyc` because they were taken before the guest booted. |
+| **L-1** | Legacy supervisor, on target (QEMU AArch64 `virt`) | 161 cyc (2,576 ns) | 82,119 cyc (1,313,904 ns) | `docs/evidence/on-target/20261129-231342-status.txt` | A **TCG observation** of the 1 kHz decision tick. The `last` value is the pre-verification snapshot; the `*-console.txt` transcript contains earlier polls that read `0 cyc` because they were taken before the guest booted. |
 | **L-2** | GOVERNOR supervisor, on target (QEMU AArch64 `virt`) | — | 80,911 cyc (1,294,576 ns ≈ 1.29 ms) | `docs/evidence/governor/governor-status-transition.txt` | A **TCG observation**, and it is **above the 1 ms tick period**. The cause is visible in the transcript: the host QNX, the guest Linux and `latchd` (SCHED_FIFO 63) all contend for the same physical cores. This is an emulation-stall observation, not a safety-logic failure — the watchdog **fails closed** on a late tick. |
 | **L-3** | Host-sim (Linux, POSIX pipe) | — | host-load dependent | `docs/evidence/host-sim/` (per capture) | **Not quoted here on purpose.** The same code has produced archived `max_latency` values in the low-single-digit-microsecond range on different runs — the number moves with the machine's load, and `make evidence` re-measures it on every capture. The docs point at the archive so the figure cannot go stale. |
 | **L-4** | The rejected comparison | — | — | `docs/evidence/quarantine/REJECTED-governor-LATENCY.md` | **WITHDRAWN.** The old "QNX vs Linux" WCET row came from a generator that inserted fixed values, and no reproducible source samples exist for the Linux side. The withdrawn figures are **not repeated here** — a rejected number that keeps getting copied is a rejected number that comes back. The withdrawn copies live only in the quarantine directory. |
