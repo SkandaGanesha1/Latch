@@ -2650,6 +2650,142 @@ between "nothing right now", "something went wrong" and "stop".
   host-safe check that CI does not reach; and a check stops building
   the artefact it checks.
 
+- **"A CHECK MUST BUILD WHAT IT CHECKS" IS NOW DERIVED FROM THE FILES,
+  NOT FROM THE PROSE — BECAUSE THE PROSE VERSION WAS WRONG, AND THIS
+  TREE PROVED IT.** The first version of that rule read the relation
+  out of the recipe's *sentence*: "Run 'make X' first" was taken to mean
+  that `X` produced the artefact the check verified. Then a second
+  check was added, and its recipe carried a **comment** — "the SAME
+  pipeline \`make check\` runs" — and the rule fired: it demanded that
+  `check-asan` depend on `check`. The rule was reading a **back
+  reference** as an **instruction to build**. A sentence is not a fact
+  about the build graph; a file is. So the relation is now derived from
+  the files:
+
+  - the artefacts a target **writes** — the destinations of its
+    recipe's redirections, of its compiler's `-o`, of its `--out`, and
+    of its own rule target when the recipe writes `$@`; and
+  - the artefacts a target **touches** — every file expression that
+    appears in its recipe.
+
+  A check that touches an artefact another target writes is consuming
+  that target's output, so the producer must be a **real** dependency.
+  The tree names its artefacts through ONE variable each
+  (`$(GUEST_INITRD)`, `$(GOVERNOR_GUEST_INITRD)`, `$(LATENCY_INITRD)`),
+  so the producer and the consumer name the same file and the relation
+  falls out of the text. The mutation that proves this removes the
+  dependency **and** the sentence that named the producer: a prose-only
+  rule would find nothing to complain about.
+
+- **ONE MAKEFILE PARSER, NOT TWO.** The CI blind-spot gate and the
+  sanitizer-coverage gate both read `qnx/Makefile`, and they must AGREE
+  about what it says. There is now ONE parser,
+  `parse_makefile()` at the top of `tools/consistency_check.py`, and
+  both gates call it: a second parser is a second opinion nobody
+  cross-checked.
+
+---
+
+### 4q. Facts about WHAT THE SANITIZERS COVER (CI-EXPANSION-B)
+
+- **"IT EXITED ZERO" PROVES THE SANITIZERS FOUND NOTHING. IT DOES NOT
+  PROVE THE INSTRUMENTED BINARIES DID THE SAME WORK.** Those are
+  different claims, and the v13 audit's blind spot 4 is the gap
+  between them: the unit suites under ASan/UBSan never ran `latchd.c`,
+  `latch_ingest.c` or `latchctl.c` — the files that parse untrusted
+  frames, apply the envelope and drive the plant. A memory error in
+  the ingest's frame parser is invisible to a suite that never runs
+  it.
+
+- **SO THE CHAIN RUNS THE PIPELINE TWICE AND COMPARES THE TAPES.** The
+  SAME pipeline `make check` runs — the guest's 200-frame suite through
+  the ingest into the supervisor — is run with every binary built by
+  the sanitizer compiler, and then AGAIN with the plain binaries, and
+  the two tapes are compared with `tools/compare_tape_semantics.py`.
+  That tool compares **every column whose name does not mention a
+  cycle**: the cycle columns are wall-clock *readings* and differ from
+  run to run by construction; every other column is the system's
+  *behaviour*, and two runs of the same code must agree on it exactly.
+  The column rule is derived from the tape's own header rather than
+  from a list somebody has to remember to update.
+
+  **MEASURED: the two tapes agree on 0 of 200 rows differing across
+  all seven behaviour columns** (`tick`, `seq`, `u_proposed`,
+  `theta_applied`, `mode`, `mode_name`, `fault_bits`), while the
+  sanitizer run's wall-clock columns differ by construction (max
+  latency 3156 ns sanitized against 1934 ns plain — the instrumented
+  build is slower, which is exactly why the cycle columns are
+  excluded and the behaviour columns are not).
+
+- **THE COVERAGE GATE IS DERIVED FROM THE MAKEFILE'S OWN WORDS.** It
+  finds the binaries the `check` recipe runs, the rules that build
+  them, the **sources those rules are made of**, and the sources the
+  `check-asan` recipe compiles with the sanitizer compiler. So:
+
+  - a NEW source file that joins the supervisor and the sanitizer
+    chain does not follow **fails the build**;
+  - the derivation **follows the OBJECT RULES** the binaries link. The
+    supervisor's rule names `latchd.c` and links `$(MANIFEST_OBJ)` and
+    `$(IPC_OBJ)`, so the supervisor is ALSO made of `latch_manifest.c`
+    and `latch_ipc.c` — and a chain that sanitized `latchd.c` but not
+    `latch_ipc.c` would have missed the IPC layer entirely. The
+    derivation finds **11** sources, not the 9 a naive reading gives;
+  - the chain must run the pipeline with the **instrumented** binaries,
+    in the **mode flags the canonical pipeline uses** (derived from the
+    `check` recipe, not written down);
+  - the comparison must be between **TWO DIFFERENT BUILDS**. If the
+    plain run used the instrumented binaries as well, the two tapes
+    would be the same tape and the comparison would prove nothing at
+    all — the classic "I optimised the stage" defect. So the recipe
+    must contain a pipeline run that does **not** use the instrumented
+    binaries; and
+  - the coverage is checked **PER BINARY**, not as a union over the
+    whole chain, and the union was too weak: `latch_ipc.c` is compiled
+    by the IPC unit suite as well as by the supervisor, so deleting it
+    from the supervisor's instrumented build still leaves it in the
+    union — and the instrumented `latchd` would then link an
+    **unsanitized** object. The question is not "is this source
+    sanitized somewhere?" but "is this source sanitized **in the binary
+    that runs the pipeline**?", so the compile line is matched to the
+    binary it **produces**; and
+  - `check-asan` must depend on what **BUILDS** the canonical binaries
+    (`host-sim`), so the plain tape cannot be a stale one left over
+    from an earlier build.
+
+- **THE SANITIZER COMPILER IS CHOSEN BY A PROBE, NOT ASSUMED.** The
+  chain compiles a one-line probe with `-fsanitize=address,undefined`,
+  links it, and takes the first compiler that can actually **LINK** the
+  runtime — `clang` first, `gcc` second, because a compiler whose
+  `libasan` is missing compiles fine and fails at the link. The
+  chosen compiler is written to `build/asan/.compiler` and the
+  pipeline stage reads it back, so the two stages cannot disagree
+  about which compiler they are using.
+
+- **TWO MUTATIONS THAT WERE NOT CAUGHT, AND WHAT EACH ONE TAUGHT.**
+  A mutation that is not caught is usually a mutation that was wrong,
+  not a gate that was weak — and both of these were wrong in
+  instructive ways:
+
+  1. *"the IPC layer leaves the sanitizer chain"*: the mutation
+     deleted `latch_ipc.c` from the supervisor's instrumented compile
+     line, and the gate did not notice. **The gate was right and the
+     mutation was wrong about what it modelled**: `latch_ipc.c` is
+     compiled by the IPC unit suite as well, so the source was still
+     sanitized *somewhere*. But that is not what the rule is about —
+     the instrumented `latchd` would have linked an **unsanitized**
+     object, and the pipeline would have exercised unsanitized code.
+     So the rule was **strengthened** to be per-binary, and the
+     mutation was rewritten to delete the source from the supervisor's
+     compile line *and* from the union that hid it.
+  2. *"the plain run no longer uses the canonical binaries"*: the
+     mutation renamed the plain run's **output tape**, which does not
+     change which binaries it runs, so the rule had nothing to
+     complain about. The rule it was reaching for is the one that
+     matters: the comparison must be between **two different builds**.
+     A "plain run" that quietly started using the instrumented
+     binaries would compare a tape with itself and prove nothing — so
+     that is the rule, and that is the mutation.
+
 ---
 
 ## 5. What this project must never claim

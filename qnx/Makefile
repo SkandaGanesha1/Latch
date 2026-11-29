@@ -242,7 +242,7 @@ mutation-check:
 # surface as a confusing "cannot find libasan.so.8.0.0" instead of an
 # actionable message. So the target PROBES by compiling AND linking a tiny
 # program, and reports exactly which compiler it used.
-check-asan:
+check-asan: host-sim
 	@echo "=== Running AddressSanitizer & UndefinedBehaviorSanitizer Checks ==="
 	@mkdir -p $(BUILD_DIR)/asan
 	@printf 'int main(void){return 0;}\n' > $(BUILD_DIR)/asan/.probe.c
@@ -312,6 +312,35 @@ check-asan:
 	./$(BUILD_DIR)/asan/latch_rt_health_test && \
 	$$ASAN_CC $$ASAN_FLAGS latch_infer_angle_test.c -o $(BUILD_DIR)/asan/latch_infer_angle_test -lpthread -lrt -lm && \
 	./$(BUILD_DIR)/asan/latch_infer_angle_test
+	@# ---------------------------------------------------------------------
+	@# THE HOST-SIM PIPELINE, UNDER THE SANITIZERS
+	@#
+	@# The v13 audit's blind spot 4, in its remaining half: `latchd.c`,
+	@# `latch_ingest.c` and `latchctl.c` were NEVER built or run under
+	@# ASan/UBSan.  The unit suites above cover the DECISIONS; they do not
+	@# cover the three files that parse untrusted frames, apply the
+	@# envelope and drive the plant.
+	@#
+	@# So the SAME pipeline `make check` runs -- the guest's 200-frame
+	@# suite through the ingest into the supervisor -- is run here with
+	@# every binary built by the sanitizer compiler.
+	@#
+	@# "It exited zero" would only prove that the sanitizers found
+	@# nothing.  So the pipeline is run AGAIN with the plain binaries and
+	@# the two tapes are COMPARED: every column that is not a wall-clock
+	@# reading must be identical.  That is what turns "it did not crash"
+	@# into "it did exactly what the plain build did".
+	@ASAN_CC=$$(cat $(BUILD_DIR)/asan/.compiler); \
+	ASAN_FLAGS="-fsanitize=address,undefined -std=c11 -Wall -Wextra -O1 -g -I. -D_POSIX_C_SOURCE=200809L -DLATCH_HOST_SIM"; \
+	$$ASAN_CC $$ASAN_FLAGS latchd.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c latch_manifest.c latch_ipc.c -o $(BUILD_DIR)/asan/latchd -lpthread -lrt -lm && \
+	$$ASAN_CC $$ASAN_FLAGS latch_ingest.c governor_wire.c latch_manifest.c -o $(BUILD_DIR)/asan/latch-ingest -lpthread -lrt -lm && \
+	$$ASAN_CC $$ASAN_FLAGS latchctl.c latch_manifest.c -o $(BUILD_DIR)/asan/latchctl -lpthread -lrt -lm
+	./$(BUILD_DIR)/asan/latchd -m latch.manifest
+	./$(BUILD_DIR)/asan/latchctl manifest-verify latch.manifest
+	python3 ../guest/liar.py suite --raw-stdout --manifest latch.manifest | ./$(BUILD_DIR)/asan/latch-ingest -m latch.manifest -o - | ./$(BUILD_DIR)/asan/latchd -m latch.manifest --pipe-in --csv $(BUILD_DIR)/asan/suite_tape.csv
+	python3 ../guest/liar.py suite --raw-stdout --manifest latch.manifest | ./$(BUILD_DIR)/host-sim/latch-ingest -m latch.manifest -o - | ./$(BUILD_DIR)/host-sim/latchd -m latch.manifest --pipe-in --csv $(BUILD_DIR)/asan/suite_tape_plain.csv
+	python3 ../tools/compare_tape_semantics.py $(BUILD_DIR)/asan/suite_tape_plain.csv $(BUILD_DIR)/asan/suite_tape.csv --label "the sanitized pipeline vs the plain pipeline"
+	@echo "[ASAN/UBSAN] THE HOST-SIM PIPELINE RAN UNDER THE SANITIZERS AND AGREED WITH THE PLAIN RUN"
 	@echo "[ASAN/UBSAN] ALL SANITIZER SUITES PASSED (0 MEMORY / UB VIOLATIONS)"
 
 fuzz: host-sim

@@ -36,6 +36,52 @@ def pass_check(msg: str):
     print(f"[CONSISTENCY PASS] {msg}")
 
 
+def parse_makefile(text: str):
+    """Split a Makefile into its RULES, their RECIPES and its VARIABLES.
+
+    Returns `(rules, recipes, variables)`:
+
+      * `rules[target]` is the list of that rule's prerequisite lists
+        (a target may be declared more than once);
+      * `recipes[target]` is the list of its recipe lines, WITH their
+        leading tabs, so a caller can tell a recipe line from a
+        top-level line; and
+      * `variables[name]` is the value of the last `NAME = value`,
+        `NAME := value` or `NAME ?= value` assignment seen.
+
+    Two gates read the same Makefile -- the CI blind-spot gate and the
+    sanitizer-coverage gate -- and they must AGREE about what the
+    Makefile says.  So there is ONE parser, here, rather than one per
+    gate: a second parser is a second opinion nobody cross-checked.
+    """
+    rules = {}
+    recipes = {}
+    variables = {}
+    cur = None
+    for line in text.splitlines():
+        if line.startswith("\t"):
+            if cur is not None:
+                recipes.setdefault(cur, []).append(line)
+            continue
+        # A RULE: `target: prerequisites`.  The `(?![=])` keeps
+        # `NAME := value` -- an ASSIGNMENT -- out of the rule table.
+        m = re.match(r"^([A-Za-z0-9_.$(){}/%\- ]+?):(?!=)(.*)$", line)
+        if m:
+            cur = m.group(1).strip()
+            rules.setdefault(cur, []).append(m.group(2))
+            continue
+        # An ASSIGNMENT.
+        m = re.match(r"^([A-Za-z0-9_]+)\s*(?::|\?)?=\s*(.*)$", line)
+        if m:
+            variables[m.group(1)] = m.group(2).strip()
+            cur = None
+            continue
+        if line.strip() and not line.strip().startswith("#"):
+            # A conditional (`ifeq ...`) or a stray line: it ends the rule.
+            cur = None
+    return rules, recipes, variables
+
+
 def strip_comments(text: str) -> str:
     """Remove shell-style '#' comments so assertions match real commands only.
 
@@ -12808,6 +12854,17 @@ def main():
     # fails the build.  See `verify_ci_reaches_every_check_it_can_run()`.
     verify_ci_reaches_every_check_it_can_run()
 
+    # 12. The sanitizer chain must cover the WHOLE host-sim pipeline.
+    #
+    # The unit suites cover the DECISIONS; they never ran the files that
+    # parse untrusted frames, apply the envelope and drive the plant.  The
+    # gate DERIVES both sides from `qnx/Makefile` -- the binaries `make
+    # check` runs, the sources they are made of, and the sources the
+    # `check-asan` recipe compiles -- so a new source file that joins the
+    # supervisor and the sanitizer chain does not follow fails the build.
+    # See `verify_sanitizers_cover_the_host_pipeline()`.
+    verify_sanitizers_cover_the_host_pipeline()
+
     print("\n[SUCCESS] All architectural consistency checks PASSED with 0 errors.")
 
 
@@ -13157,21 +13214,9 @@ def verify_ci_reaches_every_check_it_can_run():
                  "spot is on the record instead of in a gap.")
 
         # --- 2. THE MAKEFILE, SPLIT INTO RULES AND RECIPES --------------------
-        rules = {}
-        recipes = {}
-        cur = None
-        for line in makefile_text.splitlines():
-            if line.startswith("\t"):
-                if cur is not None:
-                    recipes.setdefault(cur, []).append(line)
-                continue
-            m = re.match(r"^([A-Za-z0-9_.$(){}/%\- ]+?):(?!=)(.*)$", line)
-            if m:
-                cur = m.group(1).strip()
-                rules.setdefault(cur, []).append(m.group(2))
-            elif line.strip() and not line.strip().startswith("#"):
-                # A variable assignment or a conditional: it ends the rule.
-                cur = None
+        # ONE parser, shared with the sanitizer-coverage gate below: two
+        # gates that read the same Makefile must agree about what it says.
+        rules, recipes, variables = parse_makefile(makefile_text)
 
         top_targets = set(r for r in rules if r != ".PHONY")
 
@@ -13455,33 +13500,226 @@ def verify_ci_reaches_every_check_it_can_run():
 
         # --- 9. A CHECK MUST BUILD WHAT IT CHECKS ------------------------------
         #
-        # When a check's own recipe names the producer of the artefact it
-        # verifies ("Run 'make X' first"), and X is reproducible from this
-        # tree's tracked sources, then X must be a REAL dependency of the
-        # check.  A check that only NAMES its producer inspects whatever
-        # happens to be lying around -- and that is exactly how the guest's
-        # initramfs went years without its source ever being compiled.
+        # When a check VERIFIES an artefact, the artefact must be BUILT by
+        # something the check depends on.  A check that only NAMES its
+        # producer inspects whatever happens to be lying around -- and that
+        # is exactly how the guest's initramfs survived years of its
+        # source never being compiled.
+        #
+        # THE RELATION IS DERIVED FROM THE FILES, NOT READ FROM PROSE.
+        #
+        # The first version of this rule read the relation out of the
+        # recipe's PROSE -- "Run 'make X' first" -- and this tree proved
+        # that rule WRONG the moment a second check was added: a COMMENT
+        # that says "the same pipeline `make check` runs" is a
+        # BACK-REFERENCE, not an instruction to build anything, and the
+        # prose rule read it as one.  (That false positive is recorded in
+        # AGENTS.md and has its own mutation.)
+        #
+        # A sentence is not a fact about the build graph.  A FILE is.  So
+        # the relation is now derived from the files themselves:
+        #
+        #   * the ARTEFACTS a target WRITES -- the destinations of its
+        #     recipe's redirections, of its compiler's `-o` option, of
+        #     its `--out` option, and of its own rule target when the
+        #     recipe writes `$@`;
+        #
+        #   * the ARTEFACTS a target TOUCHES -- every file expression
+        #     that appears anywhere in its recipe.
+        #
+        # A check C that touches an artefact that a target X writes is
+        # consuming X's output, so X must be a REAL dependency of C.
+        # The tree names its artefacts through ONE variable each
+        # (`$(GUEST_INITRD)`, `$(GOVERNOR_GUEST_INITRD)`,
+        # `$(LATENCY_INITRD)`), so the producer and the consumer name the
+        # same file and the relation falls out of the text.
+        #
+        # A DELIVERED artefact -- the language model, the Linux guest
+        # kernel Image, the committed evidence RECORD -- is exempt: a
+        # check verifies a delivered artefact rather than rebuilding it.
+
+        def _normalise_expr(expr):
+            """Two expressions that name the same file compare equal."""
+            e = expr.strip().strip("'\"")
+            # `$(abspath $(GUEST_INITRD))` names the same file as
+            # `$(GUEST_INITRD)`.
+            m = re.fullmatch(r"\$\(abspath\s+(.+)\)", e)
+            if m:
+                e = m.group(1).strip()
+            if e.startswith("./"):
+                e = e[2:]
+            return e
+
+        def _shell_word(text, i):
+            """Read ONE shell word from `text` at `i`.
+
+            A Makefile recipe is a shell script, so its words are not
+            whitespace-separated tokens: `$(abspath $(GUEST_INITRD))` is
+            ONE word, `$(BUILD_DIR)/guest-initramfs/init` is ONE word
+            (a variable reference followed by a literal suffix), and a
+            redirection's destination is the word that FOLLOWS the `>`.
+            The scanner honours quotes and nested parentheses.
+            """
+            n = len(text)
+            start = i
+            while i < n and text[i].isspace():
+                i += 1
+            if i >= n:
+                return None, i
+            parts = []
+            while i < n:
+                ch = text[i]
+                if ch.isspace() or ch in ";|&<>":
+                    break
+                if ch == '"':
+                    j = i + 1
+                    start = j
+                    while j < n and text[j] != '"':
+                        j += 1
+                    parts.append(text[start:j])
+                    i = j + 1
+                    continue
+                if ch == "'":
+                    j = i + 1
+                    start = j
+                    while j < n and text[j] != "'":
+                        j += 1
+                    parts.append(text[start:j])
+                    i = j + 1
+                    continue
+                if ch == "$" and i + 1 < n and text[i + 1] == "(":
+                    depth = 0
+                    j = i
+                    while j < n:
+                        if text[j] == "(":
+                            depth += 1
+                        elif text[j] == ")":
+                            depth -= 1
+                            if depth == 0:
+                                j += 1
+                                break
+                        j += 1
+                    parts.append(text[i:j])
+                    i = j
+                    continue
+                j = i
+                while j < n and not text[j].isspace() and text[j] not in ";|&<>'":
+                    if text[j] == "$" and j + 1 < n and text[j + 1] == "(":
+                        break
+                    j += 1
+                if j == i:
+                    parts.append(text[i])
+                    i += 1
+                    continue
+                parts.append(text[i:j])
+                i = j
+            if i == start:
+                # Never fail to advance: a word that is only a delimiter
+                # is consumed by the caller.
+                i += 1
+            return "".join(parts), i
+
+        def _artefacts_written_by(target):
+            """The file expressions this target's recipe WRITES."""
+            out = set()
+            body = _recipe_text(target)
+            n = len(body)
+            i = 0
+            while i < n:
+                ch = body[i]
+                if ch == ">" and not (i and body[i - 1] in "0123456789&"):
+                    # a redirection's destination
+                    word, j = _shell_word(body, i + 1)
+                    if word and not word.startswith("&"):
+                        out.add(_normalise_expr(word))
+                    i = j
+                    continue
+                if body[i:i + 2] == "-o" and (i == 0 or body[i - 1].isspace()):
+                    # a compiler's output file
+                    word, j = _shell_word(body, i + 2)
+                    if word:
+                        out.add(_normalise_expr(word))
+                    i = j
+                    continue
+                if body[i:i + 6] == "--out " or body[i:i + 6] == "--out\t":
+                    # an image builder's output file
+                    word, j = _shell_word(body, i + 6)
+                    if word:
+                        out.add(_normalise_expr(word))
+                    i = j
+                    continue
+                if ch in "'\"" or (ch == "$" and i + 1 < n
+                                   and body[i + 1] == "("):
+                    _word, i = _shell_word(body, i)
+                    continue
+                i += 1
+            # A rule that writes its own target: `$(LATCHD_BIN): ... -o $@`.
+            # The rule's target is a FILE only when it is spelled like one
+            # -- `guest-initrd` is a target NAME, `$(LATCHD_BIN)` is a path.
+            if "$@" in body and ("/" in target or "$" in target):
+                out.add(_normalise_expr(target))
+            # `-` is the standard output and `/dev/null` is the bit bucket:
+            # neither is an ARTEFACT that a check could verify.
+            return {e for e in out if e and e not in ("-", "/dev/null")}
+
+        def _artefacts_touched_by(target):
+            """Every file expression that appears in this target's recipe."""
+            out = set()
+            body = _recipe_text(target)
+            n = len(body)
+            i = 0
+            while i < n:
+                ch = body[i]
+                if ch in "'\"" or (ch == "$" and i + 1 < n
+                                   and body[i + 1] == "("):
+                    word, j = _shell_word(body, i)
+                    if word:
+                        out.add(_normalise_expr(word))
+                    i = j
+                    continue
+                if not ch.isspace() and ch not in ";|&<>":
+                    word, j = _shell_word(body, i)
+                    if word:
+                        out.add(_normalise_expr(word))
+                    i = j
+                    continue
+                i += 1
+            return out
+
+        # The artefacts every target in the tree writes, derived once.
+        written_by = {}
+        for t in sorted(top_targets):
+            written_by[t] = _artefacts_written_by(t)
+
         for t in sorted(obligations):
             if not _is_check(t):
                 continue
             real = _closure({t}, include_hints=False)
-            for producer in sorted(_hint_producers_of(t)):
+            touched = _artefacts_touched_by(t)
+            if not touched:
+                continue
+            for producer in sorted(top_targets):
+                if producer == t or producer in real:
+                    continue
+                shared = written_by.get(producer, set()) & touched
+                if not shared:
+                    continue
                 producer_tools = _tools_of(producer)
                 delivered = sorted(set(producer_tools)
                                     & set(_CI_DELIVERED_CLASSES))
                 if delivered:
-                    # A DELIVERED artefact (the model, the kernel Image, the
-                    # committed evidence RECORD) is verified, not rebuilt.
+                    # A DELIVERED artefact (the model, the kernel Image,
+                    # the committed evidence RECORD) is verified, not
+                    # rebuilt.
                     continue
-                if producer not in real:
-                    problems.append(
-                        "%s verifies the artefact that %s produces, but %s is "
-                        "not a real dependency of %s -- it is only named in "
-                        "prose. A check that does not BUILD what it checks "
-                        "inspects whatever happens to be lying around, so the "
-                        "check can pass on a stale artefact while the source "
-                        "does not even compile. Make %s a prerequisite of %s."
-                        % (t, producer, producer, t, producer, t))
+                problems.append(
+                    "%s verifies %s, which %s writes, but %s is not a real "
+                    "dependency of %s. A check that does not BUILD what it "
+                    "checks inspects whatever happens to be lying around, so "
+                    "the check can pass on a stale artefact while the source "
+                    "does not even compile. Make %s a prerequisite of %s."
+                    % (t, ", ".join(sorted(shared)), producer, producer, t,
+                       producer, t))
 
         if problems:
             fail("CI has %d blind spot(s) this tree can see:\n%s\n"
@@ -13511,6 +13749,370 @@ def verify_ci_reaches_every_check_it_can_run():
                       len(rows) - len(exempt_targets), len(exempt_targets),
                       ", ".join(sorted(available)) or "none of the external ones",
                       "\n".join(lines)))
+
+
+def verify_sanitizers_cover_the_host_pipeline():
+    """The sanitizer chain must cover the WHOLE host-sim pipeline.
+
+    The v13 audit's blind spot 4, in its remaining half: the unit
+    suites under ASan/UBSan never ran `latchd.c`, `latch_ingest.c`
+    or `latchctl.c` -- the files that parse untrusted frames, apply
+    the envelope and drive the plant.
+
+    The obligation set is DERIVED from `qnx/Makefile`: the binaries
+    the `check` recipe runs, the sources their rules are made of, and
+    the sources the `check-asan` recipe compiles with the sanitizer
+    compiler.  See the comment block inside for the full derivation.
+    """
+    # ------------------------------------------------------------------
+    # THE SANITIZER-COVERAGE GATE  (CI-EXPANSION-B)
+    # ------------------------------------------------------------------
+    #
+    # The v13 audit's blind spot 4: the sanitizer chain covered seven
+    # unit suites, and the chain grew to twenty-four, but the three
+    # files that make up the WHOLE pipeline -- `latchd.c`,
+    # `latch_ingest.c` and `latchctl.c` -- were never built or run
+    # under ASan/UBSan.
+    #
+    # That gap has a shape: the unit suites cover the DECISIONS (the
+    # ladder, the envelope, the policy, the wire codec), and the
+    # pipeline covers the FILES that parse untrusted frames, apply the
+    # envelope and drive the plant.  A memory error in the ingest's
+    # frame parser, or in the supervisor's ring handling, is invisible
+    # to a suite that never runs them.
+    #
+    # THE DERIVATION
+    # --------------
+    # Nothing here is a hand-written list of "the files that must be
+    # sanitized".  The gate derives both sides from `qnx/Makefile`:
+    #
+    #   1. THE PIPELINE -- the binaries the `check` target runs.  The
+    #      names are taken from the recipe itself (every `./...` token
+    #      whose basename has no extension), so the pipeline is whatever
+    #      `make check` actually executes.
+    #
+    #   2. THE RULES -- for each of those binary names, the Makefile
+    #      rule that builds it, found by resolving the rule's VARIABLE
+    #      target (`$(LATCHD_BIN)`) to the path it is assigned
+    #      (`$(OUT_DIR)/latchd`) and matching the basename.  The rule's
+    #      `.c` prerequisites are the sources that binary is made of.
+    #
+    #   3. THE CHAIN -- the `.c` files the `check-asan` recipe compiles
+    #      on a line that names BOTH the sanitizer compiler and the
+    #      sanitizer flags.  (The compiler PROBE is excluded by
+    #      construction: it names the compiler but not the flags.)
+    #
+    # THE RULES
+    # ---------
+    #   * Every source the pipeline's binaries are made of MUST be
+    #     compiled by the sanitizer chain.  So "a new source file
+    #     joined the supervisor and the sanitizer chain did not follow
+    #     it" fails the build -- the blind spot cannot come back.
+    #
+    #   * The chain must actually RUN the pipeline, in the same mode
+    #     the canonical pipeline runs in (the mode flags are DERIVED
+    #     from the `check` recipe, not written down here).
+    #
+    #   * The chain must COMPARE the sanitized run with the plain run.
+    #     "It exited zero" proves the sanitizers found nothing; it does
+    #     not prove the instrumented binaries did the same WORK.  The
+    #     comparison is what turns the first into the second.
+
+    qnx_dir = os.path.join(REPO_ROOT, "qnx")
+    makefile_path = os.path.join(qnx_dir, "Makefile")
+    compare_tool = os.path.join(REPO_ROOT, "tools",
+                                 "compare_tape_semantics.py")
+
+    for p in (makefile_path, compare_tool):
+        if not os.path.isfile(p):
+            fail("Required artifact missing: %s" % p)
+
+    with io.open(makefile_path, encoding="utf-8", errors="replace") as f:
+        makefile_text = f.read()
+
+    # --- 1. THE MAKEFILE, SPLIT INTO RULES, RECIPES AND ASSIGNMENTS -----
+    # ONE parser, shared with the CI blind-spot gate above: two gates
+    # that read the same Makefile must agree about what it says.
+    rules, recipes, variables = parse_makefile(makefile_text)
+
+    check_recipe = "\n".join(recipes.get("check", []))
+    asan_recipe = "\n".join(recipes.get("check-asan", []))
+    if not check_recipe:
+        fail("qnx/Makefile has no `check` recipe, so the pipeline the "
+             "sanitizers must cover cannot be derived.")
+    if not asan_recipe:
+        fail("qnx/Makefile has no `check-asan` recipe, so there is no "
+             "sanitizer chain to cover the pipeline.")
+
+    # --- 2. THE PIPELINE'S BINARIES, DERIVED FROM THE `check` RECIPE ----
+    pipeline_bins = []
+    for token in check_recipe.split():
+        if not token.startswith("./"):
+            continue
+        name = os.path.basename(token)
+        if not name or "." in name:
+            continue
+        if name not in pipeline_bins:
+            pipeline_bins.append(name)
+    if not pipeline_bins:
+        fail("no executable could be derived from the `check` recipe, so "
+             "the sanitizer-coverage gate would pass vacuously.")
+
+    # --- 3. THE RULE OF EACH PIPELINE BINARY ----------------------------
+    bin_rules = {}
+    for target, prereq_lines in rules.items():
+        m = re.match(r"^\$\(([A-Za-z0-9_]+)\)$", target)
+        if not m:
+            continue
+        value = variables.get(m.group(1))
+        if not value:
+            continue
+        name = os.path.basename(value)
+        if name in pipeline_bins and name not in bin_rules:
+            bin_rules[name] = target
+    missing_rules = [b for b in pipeline_bins if b not in bin_rules]
+    if missing_rules:
+        fail("the `check` recipe runs %s, but qnx/Makefile has no rule "
+             "whose target resolves to that binary, so the sources the "
+             "sanitizer chain must cover cannot be derived."
+             % ", ".join(sorted(missing_rules)))
+
+    # --- 4. THE SOURCES EACH PIPELINE BINARY IS MADE OF ------------------
+    #
+    # A binary's rule does not only list its own `.c` files: it also
+    # lists the OBJECT files it links, and each object rule has its own
+    # `.c` prerequisite.  `latchd` links `$(MANIFEST_OBJ)` and
+    # `$(IPC_OBJ)`, so the supervisor is ALSO made of `latch_manifest.c`
+    # and `latch_ipc.c` -- and a chain that sanitized `latchd.c` but not
+    # `latch_ipc.c` would have missed the IPC layer entirely.  So the
+    # derivation follows the object rules.
+    def _sources_of(rule_target, depth=0):
+        """The `.c` sources a rule is made of, following the objects it links."""
+        out = set()
+        if depth > 4:
+            return out
+        for line in rules.get(rule_target, []):
+            for tok in line.split("#")[0].split():
+                if tok.endswith(".c"):
+                    out.add(os.path.basename(tok))
+                elif tok in rules:
+                    out |= _sources_of(tok, depth + 1)
+                else:
+                    m = re.match(r"^\$\(([A-Za-z0-9_]+)\)$", tok)
+                    if not m:
+                        continue
+                    value = variables.get(m.group(1))
+                    if not value:
+                        continue
+                    base = os.path.basename(value)
+                    for key in rules:
+                        if os.path.basename(key) == base:
+                            out |= _sources_of(key, depth + 1)
+        return out
+
+    required = set()
+    per_binary = {}
+    for name in pipeline_bins:
+        sources = _sources_of(bin_rules[name])
+        per_binary[name] = sources
+        required |= sources
+    if not required:
+        fail("the pipeline's binaries have no `.c` prerequisites in "
+             "qnx/Makefile, so the sanitizer-coverage gate would pass "
+             "vacuously.")
+
+    # --- 5. THE SOURCES THE SANITIZER CHAIN COMPILES ---------------------
+    #
+    # PER BINARY, and not as a union over the whole chain.  The union is
+    # too weak, and this tree proved it: `latch_ipc.c` is compiled by
+    # the IPC unit suite as well as by the supervisor, so deleting it
+    # from the supervisor's instrumented build still leaves it in the
+    # union -- and the instrumented `latchd` would then link an
+    # UNSANITIZED object.  The question is not "is this source
+    # sanitized somewhere?" but "is this source sanitized in the binary
+    # that runs the pipeline?", so the compile line is matched to the
+    # binary it PRODUCES.
+    asan_build = {}
+    for line in recipes.get("check-asan", []):
+        if "ASAN_CC" not in line or "ASAN_FLAGS" not in line:
+            continue
+        srcs = {os.path.basename(tok) for tok in line.split()
+                if tok.endswith(".c")}
+        for mm in re.finditer(
+                r"-o\s+\$\(BUILD_DIR\)/asan/([A-Za-z0-9_.-]+)", line):
+            asan_build.setdefault(mm.group(1), set()).update(srcs)
+
+    # --- 6. THE CANONICAL PIPELINE LINE ------------------------------------
+    #
+    # The `check` recipe runs the pipeline as a CHAIN: one line that
+    # pipes the guest's frames through the ingest into the supervisor.
+    # That line is the definition of "the pipeline", and it is derived,
+    # not written down: it is the line that runs MORE THAN ONE of the
+    # pipeline binaries.
+    canonical_chain = None
+    for line in recipes.get("check", []):
+        bins = [os.path.basename(tok) for tok in line.split()
+                if tok.startswith("./")
+                and os.path.basename(tok) in pipeline_bins]
+        if len(bins) >= 2:
+            canonical_chain = line
+            break
+    if canonical_chain is None:
+        problems.append(
+            "the `check` recipe has no line that chains the pipeline "
+            "binaries together, so the gate cannot tell which run is the "
+            "canonical pipeline.")
+        canonical_exprs = []
+    else:
+        canonical_exprs = [(os.path.basename(tok), tok)
+                           for tok in canonical_chain.split()
+                           if tok.startswith("./")
+                           and os.path.basename(tok) in pipeline_bins]
+
+    # --- 7. THE RULES ----------------------------------------------------
+    problems = []
+
+    not_covered = []
+    for name in sorted(pipeline_bins):
+        missing = sorted(per_binary[name] - asan_build.get(name, set()))
+        if missing:
+            not_covered.append("%s (missing %s)"
+                               % (name, ", ".join(missing)))
+    if not_covered:
+        problems.append(
+            "the pipeline's binaries are made of %d source file(s), and "
+            "the sanitizer chain does NOT build them from the sanitized "
+            "sources: %s. Those files parse untrusted frames, apply the "
+            "envelope and drive the plant, and the unit suites never run "
+            "them: a memory error in them is invisible to CI. Compile "
+            "them with the sanitizer compiler in the `check-asan` recipe."
+            % (len(required), "; ".join(not_covered)))
+
+    # The pipeline must be RUN under the sanitizers, in the same mode
+    # the canonical pipeline runs in.  The mode flags are DERIVED from
+    # the `check` recipe: every `--flag` on a line that runs a pipeline
+    # binary.
+    mode_flags = set()
+    for line in recipes.get("check", []):
+        if not any(os.path.basename(tok) in pipeline_bins
+                   for tok in line.split() if tok.startswith("./")):
+            continue
+        for tok in line.split():
+            if tok.startswith("--"):
+                mode_flags.add(tok)
+    if not mode_flags:
+        problems.append(
+            "no pipeline mode flag could be derived from the `check` "
+            "recipe, so the gate cannot tell whether the sanitized run "
+            "is the SAME pipeline.")
+
+    asan_lines = recipes.get("check-asan", [])
+    pipeline_lines = [ln for ln in asan_lines if "--pipe-in" in ln]
+    if not pipeline_lines:
+        problems.append(
+            "the `check-asan` recipe never runs the PIPELINE under the "
+            "sanitizers: no line of it carries the `--pipe-in` mode the "
+            "canonical pipeline runs in. Building the binaries is not "
+            "the same as exercising them.")
+    else:
+        # The SANITIZED run must drive the whole chain with the
+        # INSTRUMENTED binaries.
+        sanitized = "\n".join(pipeline_lines)
+        missing_bins = [name for name, _ in canonical_exprs
+                        if ("$(BUILD_DIR)/asan/%s" % name) not in sanitized]
+        if missing_bins:
+            problems.append(
+                "the sanitized pipeline does not run %s with the "
+                "instrumented binaries. The sanitizer chain must drive "
+                "the WHOLE pipeline with the instrumented build."
+                % ", ".join(sorted(missing_bins)))
+        missing_flags = sorted(f for f in mode_flags
+                               if f not in asan_recipe)
+        if missing_flags:
+            problems.append(
+                "the sanitized pipeline does not use the mode flags the "
+                "canonical pipeline uses (%s). A pipeline run in a "
+                "different mode is a different pipeline."
+                % ", ".join(missing_flags))
+
+        # The COMPARISON must be between TWO DIFFERENT BUILDS.  If the
+        # plain run used the instrumented binaries as well, the two
+        # tapes would be the same tape and the comparison would prove
+        # nothing at all -- the classic "I optimised the stage" defect.
+        # So the recipe must contain a pipeline run that does NOT use
+        # the instrumented binaries.
+        plain_runs = [ln for ln in pipeline_lines
+                      if not any("$(BUILD_DIR)/asan/%s" % name in ln
+                                 for name, _ in canonical_exprs)]
+        if not plain_runs:
+            problems.append(
+                "every pipeline run in the `check-asan` recipe uses the "
+                "INSTRUMENTED binaries, so the comparison is a tape "
+                "compared with itself and proves nothing. The stage must "
+                "run the pipeline a second time with the PLAIN binaries "
+                "and compare the two tapes.")
+
+    if "compare_tape_semantics.py" not in asan_recipe:
+        problems.append(
+            "the `check-asan` recipe does not COMPARE the sanitized run "
+            "with the plain run (tools/compare_tape_semantics.py is not "
+            "called). \"It exited zero\" proves the sanitizers found "
+            "nothing; it does not prove the instrumented binaries did "
+            "the same WORK.")
+
+    # --- 8. THE SANITIZED STAGE NEEDS THE CANONICAL BUILD -----------------
+    #
+    # The `check-asan` recipe runs the canonical pipeline's binaries, so
+    # it needs whatever BUILDS them -- which is exactly what the
+    # canonical `check` recipe declares as its prerequisites.  Without
+    # that dependency the plain run would compare the sanitized tape
+    # with whatever happened to be lying in the build directory: a stale
+    # tape from a previous build would be accepted as the reference.
+    check_prereqs = set()
+    for line in rules.get("check", []):
+        for tok in line.split("#")[0].split():
+            if tok in rules and tok != ".PHONY":
+                check_prereqs.add(tok)
+    asan_prereqs = set()
+    for line in rules.get("check-asan", []):
+        for tok in line.split("#")[0].split():
+            if tok in rules and tok != ".PHONY":
+                asan_prereqs.add(tok)
+    missing_prereqs = sorted(check_prereqs - asan_prereqs)
+    if missing_prereqs:
+        problems.append(
+            "the `check-asan` recipe runs the canonical pipeline's "
+            "binaries but does not depend on %s, which is what BUILDS "
+            "them. The plain tape it compares against could then be a "
+            "stale one from an earlier build. Make %s a prerequisite of "
+            "check-asan."
+            % (", ".join(missing_prereqs), ", ".join(missing_prereqs)))
+
+    if problems:
+        fail("the sanitizer chain does not cover the host-sim pipeline:\n%s\n"
+             "A unit suite that never runs the pipeline's own files "
+             "cannot see a memory error in them."
+             % "\n".join("    - " + p for p in problems))
+
+    per_binary_lines = []
+    for name in sorted(pipeline_bins):
+        per_binary_lines.append("    %-16s %s"
+                                % (name, ", ".join(sorted(per_binary[name]))))
+    pass_check("the sanitizer chain covers the WHOLE host-sim pipeline -- "
+               "%d pipeline binary/binaries derived from the `check` "
+               "recipe (%s), made of %d source file(s), ALL of which the "
+               "`check-asan` recipe compiles with the sanitizer compiler "
+               "IN THE BINARY THAT RUNS THE PIPELINE; the chain RUNS the "
+               "pipeline with the instrumented binaries in the same mode "
+               "the canonical pipeline uses (%s), runs it AGAIN with the "
+               "plain binaries and COMPARES the two tapes on every "
+               "behaviour column, and depends on %s so the plain tape "
+               "cannot be a stale one. The pipeline's sources:\n%s"
+               % (len(pipeline_bins), ", ".join(sorted(pipeline_bins)),
+                  len(required), ", ".join(sorted(mode_flags)),
+                  ", ".join(sorted(check_prereqs)) or "nothing",
+                  "\n".join(per_binary_lines)))
+
 
 
 if __name__ == "__main__":

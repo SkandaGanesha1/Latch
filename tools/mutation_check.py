@@ -3107,6 +3107,123 @@ MUTATIONS = [
      "qnx/Makefile",
      [("check-guest-initrd: guest-initrd",
        "check-guest-initrd:")]),
+
+    # ------------------------------------------------------------------
+    # The rule that says "a check must build what it checks" reads the
+    # relation out of the FILES, not out of the recipe's PROSE.  The
+    # mutation below removes BOTH the dependency AND the prose that
+    # named the producer: a prose-only rule would find nothing to
+    # complain about, and the check would inspect whatever happened to
+    # be lying around.  So this mutation proves that the FILE relation
+    # is what the rule is built on.
+    # ------------------------------------------------------------------
+    ("CI-EXPANSION: the guest-initramfs check stops BUILDING the "
+     "artefact it checks, AND the error message no longer names the "
+     "producer -- so only the FILE relation can catch it",
+     "qnx/Makefile",
+     [("check-guest-initrd: guest-initrd\n"
+       "\t@if [ -z \"$(GUEST_INITRD)\" ] || [ ! -f \"$(GUEST_INITRD)\" ]; then \\\n"
+       "\t\techo \"ERROR: GUEST_INITRD is missing ('$(GUEST_INITRD)'). Run 'make guest-initrd' first.\"; \\",
+       "check-guest-initrd:\n"
+       "\t@if [ -z \"$(GUEST_INITRD)\" ] || [ ! -f \"$(GUEST_INITRD)\" ]; then \\\n"
+       "\t\techo \"ERROR: GUEST_INITRD is missing ('$(GUEST_INITRD)').\"; \\")]),
+
+    # ===================== CI-EXPANSION-B: THE SANITIZERS ==================
+    #
+    # The v13 audit's blind spot 4, in its remaining half: the unit
+    # suites under ASan/UBSan never ran `latchd.c`, `latch_ingest.c`
+    # or `latchctl.c` -- the files that parse untrusted frames, apply
+    # the envelope and drive the plant.
+    #
+    # The gate `verify_sanitizers_cover_the_host_pipeline()` asks the
+    # question the blind spot is actually about: DOES THE SANITIZER
+    # CHAIN COVER THE WHOLE PIPELINE?  It derives the answer from
+    # `qnx/Makefile` -- the binaries `make check` runs, the sources
+    # their rules are made of (FOLLOWING THE OBJECT RULES they link),
+    # and the sources the `check-asan` recipe compiles with the
+    # sanitizer compiler -- so a NEW source file that joins the
+    # supervisor and the sanitizer chain does not follow fails the
+    # build.
+    #
+    # These mutations take the gate apart, one RULE at a time:
+    #
+    #   1. every source of the pipeline's binaries must be compiled by
+    #      the sanitizer chain;
+    #   2. the chain must RUN the pipeline with the INSTRUMENTED
+    #      binaries, in the canonical mode flags;
+    #   3. the plain run must use the CANONICAL binaries, so the
+    #      comparison is against the canonical pipeline's tape;
+    #   4. the chain must COMPARE the two tapes;
+    #   5. the chain must depend on what BUILDS the canonical binaries,
+    #      so the plain tape cannot be a stale one.
+
+    ("CI-EXPANSION-B: the supervisor's own source is no longer compiled "
+     "by the sanitizer chain, so a memory error in the file that parses "
+     "untrusted frames and drives the plant is invisible to CI",
+     "qnx/Makefile",
+     [("$$ASAN_CC $$ASAN_FLAGS latchd.c governor_policy.c",
+       "$$ASAN_CC $$ASAN_FLAGS governor_policy.c")]),
+
+    ("CI-EXPANSION-B: the ingest's own source is no longer compiled by "
+     "the sanitizer chain, so the frame parser is never sanitized",
+     "qnx/Makefile",
+     [("$$ASAN_CC $$ASAN_FLAGS latch_ingest.c governor_wire.c",
+       "$$ASAN_CC $$ASAN_FLAGS governor_wire.c")]),
+
+    ("CI-EXPANSION-B: the operator tool's own source is no longer "
+     "compiled by the sanitizer chain",
+     "qnx/Makefile",
+     [("$$ASAN_CC $$ASAN_FLAGS latchctl.c latch_manifest.c",
+       "$$ASAN_CC $$ASAN_FLAGS latch_manifest.c")]),
+
+    ("CI-EXPANSION-B: the IPC layer is no longer compiled by the "
+     "sanitizer chain -- the source the supervisor LINKS is a different "
+     "file from the ones it NAMES, so the derivation has to follow the "
+     "object rules",
+     "qnx/Makefile",
+     [("$$ASAN_CC $$ASAN_FLAGS latchd.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c latch_manifest.c latch_ipc.c -o $(BUILD_DIR)/asan/latchd",
+       "$$ASAN_CC $$ASAN_FLAGS latchd.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c latch_manifest.c -o $(BUILD_DIR)/asan/latchd")]),
+
+    ("CI-EXPANSION-B: a NEW source file joins the supervisor and the "
+     "sanitizer chain does not follow it -- the blind spot comes "
+     "straight back",
+     "qnx/Makefile",
+     [("$(LATCHD_BIN): latchd.c latch_protocol.h",
+       "$(LATCHD_BIN): latchd.c latchlog.c latch_protocol.h")]),
+
+    ("CI-EXPANSION-B: the sanitized pipeline runs the PLAIN supervisor, "
+     "so the sanitizers never drive the pipeline at all",
+     "qnx/Makefile",
+     [("| ./$(BUILD_DIR)/asan/latchd -m latch.manifest --pipe-in --csv $(BUILD_DIR)/asan/suite_tape.csv",
+       "| ./$(BUILD_DIR)/host-sim/latchd -m latch.manifest --pipe-in --csv $(BUILD_DIR)/asan/suite_tape.csv")]),
+
+    ("CI-EXPANSION-B: the sanitized pipeline is run in a DIFFERENT mode "
+     "from the canonical one, so it is a different pipeline",
+     "qnx/Makefile",
+     [("| ./$(BUILD_DIR)/asan/latchd -m latch.manifest --pipe-in --csv $(BUILD_DIR)/asan/suite_tape.csv",
+       "| ./$(BUILD_DIR)/asan/latchd -m latch.manifest --csv $(BUILD_DIR)/asan/suite_tape.csv")]),
+
+    ("CI-EXPANSION-B: the plain run no longer uses the PLAIN binaries, "
+     "so the two tapes are the same tape and the comparison proves "
+     "nothing at all",
+     "qnx/Makefile",
+     [("| ./$(BUILD_DIR)/host-sim/latch-ingest -m latch.manifest -o - | ./$(BUILD_DIR)/host-sim/latchd -m latch.manifest --pipe-in --csv $(BUILD_DIR)/asan/suite_tape_plain.csv",
+       "| ./$(BUILD_DIR)/asan/latch-ingest -m latch.manifest -o - | ./$(BUILD_DIR)/asan/latchd -m latch.manifest --pipe-in --csv $(BUILD_DIR)/asan/suite_tape_plain.csv")]),
+
+    ("CI-EXPANSION-B: the two tapes are no longer COMPARED, so "
+     "\"it exited zero\" is the only claim left -- and that proves "
+     "nothing about the instrumented binaries doing the same WORK",
+     "qnx/Makefile",
+     [("\tpython3 ../tools/compare_tape_semantics.py "
+       "$(BUILD_DIR)/asan/suite_tape_plain.csv $(BUILD_DIR)/asan/suite_tape.csv "
+       "--label \"the sanitized pipeline vs the plain pipeline\"\n",
+       "")]),
+
+    ("CI-EXPANSION-B: the sanitizer stage no longer depends on what "
+     "BUILDS the canonical binaries, so the tape it compares against "
+     "can be a stale one from an earlier build",
+     "qnx/Makefile",
+     [("check-asan: host-sim\n", "check-asan:\n")]),
 ]
 
 
