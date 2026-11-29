@@ -1079,7 +1079,7 @@ cost a boot cycle; read them before changing the transport.
       | cpio -idm --quiet) && sha256sum /tmp/x/init
   ```
 
-  The legacy container is `c6584dae…` and the plain GOVERNOR container is
+  The legacy container is `1db472e7…` and the plain GOVERNOR container is
   `224eaf01…`; the W4 and W5 **binaries** are `f0c51a86…` and
   `80a96b2e…`. All four are unchanged by the U-4 work.
 
@@ -2599,8 +2599,8 @@ between "nothing right now", "something went wrong" and "stop".
   three guest-initramfs checks now depend on their producers, and
   their build is **reproducible**: the tracked
   `guest/linux-guest.initrd` rebuilds **byte-identical**
-  (`c6584daee587dced5e6fb1357ad61c332fb8d0787c6178c648dfd78ced614423`,
-  3431 bytes), so CI can rebuild it without dirtying the checkout.
+  (`1db472e7978eadd9e0a0b5d4043bfd760d0f56c86ca52d987b96249575039dc8`,
+  3446 bytes), so CI can rebuild it without dirtying the checkout.
 
   Artefacts that are **not** build outputs are exempt from this rule:
   the language model, the Linux guest kernel `Image` and the committed
@@ -2872,6 +2872,89 @@ between "nothing right now", "something went wrong" and "stop".
   three are the direction that matters — a codelab that quotes a
   number the system no longer has is a judge following instructions
   that do not describe the machine in front of them.
+
+### 4s. Facts about the PLAIN PROFILE'S CONSOLE DISCIPLINE
+
+- **A CONSOLE WRITE INSIDE THE SUPERVISOR'S DEAD-MAN WINDOW IS A
+  SAFETY EVENT, NOT A DIAGNOSTIC.** The supervisor's dead-man is ARMED BY
+  THE FIRST FRAME: it counts ticks in which no proposal arrived, and
+  `timing.watchdog_ticks` is 2 — two milliseconds. A console write inside
+  that window stops the guest from producing frames while the kernel's
+  console thread pushes the marker out through the emulated PL011 at the
+  measured **1.3–1.8 ms per character**. The supervisor sees an empty
+  ring for two ticks, fails closed into HA-HOLD → HA-HOME, retracts
+  `theta` to 0, and turns every later frame into a spurious RATE veto.
+  A diagnostic that can change the measured quantity is a defect.
+
+- **THE PLAIN v1 PROFILE SHIPPED WITH THAT DEFECT, AND THE ARCHIVE
+  ALREADY CONTAINED THE PROOF.** The plain profile printed its nine
+  phase markers BETWEEN the phases. Measured on the QEMU AArch64 target
+  on 2026-11-29, the shipping tree reproduced the archived bring-up's
+  run 1 **EXACTLY** — 84 proposals, 8 wire faults, 51 envelope vetoes,
+  last proposal at seq 25 — against an archive whose canonical session
+  says 84 / 12 / 7 with the last proposal at seq 80
+  (`docs/evidence/on-target/02-run1-51-envelope-vetoes.txt`). With the
+  plan moved in front of the first frame the same tree reported 84 / 12 /
+  7 with a proposal-backlog peak of 28 frames — the canonical
+  signature, exactly.
+
+- **THE REGRESSION WAS INVISIBLE, AND THAT IS THE PART WORTH
+  RECORDING.** The kernel's `printk_devkmsg` rate limit defaults to
+  `"ratelimit"` (10 messages per 5 seconds per process), so the plain
+  profile's fourteen markers were **MOSTLY SILENTLY DROPPED** — and a
+  dropped marker costs no console time. Commit `2eba17b` lifted that
+  limit, because "a marker that vanishes without anyone noticing is a
+  lie", and that fix made the markers VISIBLE — and the visibility moved
+  the timing it was not supposed to touch. The scripted GOVERNOR
+  profile, the W4 probe, the W5 watcher and the U-4 soak were all
+  rebuilt around the rule "print the plan BEFORE the session opens, then
+  be quiet"; the plain v1 profile was the one profile with **no
+  console-discipline gate**, so it was the one profile the rule never
+  reached. **A fix that makes a silent drop visible can change the
+  timing it did not touch.**
+
+- **THE FIX MIRRORS THE GOVERNOR PROFILE'S PATTERN, AND ITS WAIT IS
+  DERIVED.** The plain profile now prints its whole nine-phase plan
+  before the first frame, waits `LATCH_PLAIN_CONSOLE_DRAIN_MS`
+  (2100 ms) for the host to drain, and writes **nothing** to the console
+  between its frames. The end-of-suite marker is kept: it follows the
+  400 ms silence, after the session is over. The wait is not guessed —
+  `tools/consistency_check.py` counts every character the plain build
+  can print before its first frame (the start-up markers **and** the
+  plan), adds the kernel's ~15-character timestamp prefix per line,
+  multiplies by the measured 1.8 ms/char upper bound, and fails the
+  build if the constant is shorter than that. **Grow the plan and the
+  wait has to grow with it.** A `/dev/kmsg` write returns as soon as the
+  record is in the kernel's ring buffer; the HOST keeps serving it
+  afterwards, so the wait is for the HOST, not for the write.
+
+- **THE GATE HAS SIX RULES, AND EVERY ONE OF THEM CAN FAIL.** (1) no
+  marker between the first and the last frame; (2) a post-suite marker
+  must follow a silence ≥ the **signed** watchdog, derived from
+  `timing.watchdog_ticks` × `timing.period_us` in the manifest rather
+  than typed into the gate; (3) the drain sits after the last pre-frame
+  marker and before the first frame — and there must be **exactly one**
+  drain, because a gate that reads only the first occurrence can be
+  satisfied by a drain in the right place while a second one sits in
+  the wrong one; (4) the wait covers the plan's measured cost; (5) no
+  pre-frame marker may be **loop-carried**, because the cost model counts
+  a marker once per call site and a loop-carried marker prints once per
+  iteration; (6) the plan has a line for every fault class, whose count
+  is derived from the source's own `Fault class N` comments.
+
+- **THE MUTATIONS ARE EIGHT, ONE PER RULE.** A marker moves back inside
+  the window; the drain is removed; the drain is shorter than the
+  measured plan cost; the drain moves **before** the plan; the drain
+  moves **after** the first frame; the final silence is shorter than the
+  signed watchdog; a marker is printed after the last frame but before
+  the silence; and a start-up marker is moved back into the retry loop.
+  The fifth one is the interesting one: it was first written to move the
+  drain to just before the suite's first `for` loop — which is *still
+  before* the first frame, because the `send_frame()` is inside the
+  loop — so the gate correctly passed it. **The mutation was wrong, not
+  the gate**, and it was rewritten to put the drain after the first
+  `send_frame()` inside the loop, where it really is inside the
+  supervised window.
 
 ---
 

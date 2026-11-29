@@ -16,6 +16,8 @@ exit status: 0
 [CONSISTENCY PASS] GOVERNOR guest suite (235 frames) fits its enabled schema-3 queue/backlog contract
 [CONSISTENCY PASS] GOVERNOR A4 delay, recovery, and final silence are consistent with contract lease ticks
 [CONSISTENCY PASS] the scripted GOVERNOR profile lets the console drain for 1700 ms before the session opens (measured plan cost 1660 ms)
+[CONSISTENCY PASS] the plain v1 profile prints its plan BEFORE the session opens and writes nothing to the console between its frames (14 pre-frame marker(s), 1 post-suite marker(s), 2 ms signed watchdog)
+[CONSISTENCY PASS] the plain v1 profile lets the console drain for 2100 ms before its first frame (measured plan cost 1926 ms)
 [CONSISTENCY PASS] Enabled GOVERNOR schema-3 servo contract is complete and selects wire protocol v2
 [CONSISTENCY PASS] Medical Syringe Governor schema-3 contract is complete and selects wire protocol v2
 [CONSISTENCY PASS] Manifest schema version 2 valid
@@ -110,7 +112,7 @@ exit status: 0
 [CONSISTENCY PASS] The evidence README embeds the run index as it stands (27 line(s))
 [CONSISTENCY PASS] The derived on-target numbers agree with the raw capture they were derived from (20261125-090128-status.txt)
 [CONSISTENCY PASS] README.md and docs/LATCH-implementation.md quote the archived on-target decision latency, each figure bound to its label (last 64 cyc / 1024 ns, max 40323 cyc / 645168 ns)
-[CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/host-sim/ instead of quoting its load-dependent latency (1894 ns across 1 archived capture(s))
+[CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/host-sim/ instead of quoting its load-dependent latency (2044 ns across 1 archived capture(s))
 [CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/governor/LATENCY.md instead of quoting its figures (the U-4 measurement is regenerated, so a copied number would rot silently)
 [CONSISTENCY PASS] README.md's reproducibility card names every QSC package id + version the SBOM declares (8 package(s))
 [CONSISTENCY PASS] Every QSC package id + version the SBOM declares is installed on this workstation (checked against /home/skanda/qnx800/.packages/metadata)

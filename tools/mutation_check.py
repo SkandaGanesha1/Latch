@@ -3371,6 +3371,100 @@ MUTATIONS = [
      "guest/latch_action.h",
      [("#define LATCH_WIRE_V2_SIZE       32u",
        "#define LATCH_WIRE_V2_SIZE       36u")]),
+    # ===================== PLAIN-CONSOLE: THE CONSOLE DISCIPLINE ==========
+    #
+    # The plain v1 profile shipped with its nine phase markers printed
+    # BETWEEN the phases -- i.e. inside the window in which the
+    # supervisor's dead-man is counting.  A console line costs ~30-40 ms
+    # of guest time on this platform, the dead-man's lease is 2 ticks
+    # (2 ms), and a console burst inside the window is indistinguishable
+    # from a guest that stopped talking.
+    #
+    # MEASURED on the QEMU AArch64 target, 2026-11-29: the shipping tree
+    # reproduced the archived bring-up's run 1 EXACTLY -- 84 proposals, 8
+    # wire faults, 51 envelope vetoes, last proposal at seq 25 -- against
+    # an archive whose canonical session says 84 / 12 / 7 with the last
+    # proposal at seq 80.  With the plan moved in front of the first
+    # frame, the same tree reported 84 / 12 / 7 and the backlog peak of 28
+    # frames -- the archived canonical signature, exactly.
+    #
+    # Six rules, one mutation each.
+
+    ("PLAIN-CONSOLE: a phase marker moves back inside the supervised "
+     "window, so the dead-man expires while the guest is merely printing",
+     "guest/latch_guest_init.c",
+     [('    phase_marker("[guest] phase 7/9: valid frames\\n");\n'
+       '    phase_marker("[guest] phase 8/9: sequence replay -> host SEQ fault\\n");\n',
+       '    phase_marker("[guest] phase 8/9: sequence replay -> host SEQ fault\\n");\n'),
+      ('    /* ---- Fault class 7: valid frames ---- */\n'
+       '    uint32_t last_good_seq = seq;\n',
+       '    /* ---- Fault class 7: valid frames ---- */\n'
+       '    phase_marker("[guest] phase 7/9: valid frames\\n");\n'
+       '    uint32_t last_good_seq = seq;\n')]),
+
+    ("PLAIN-CONSOLE: the console-drain wait is removed, so the host is "
+     "still serving the plan when the session opens",
+     "guest/latch_guest_init.c",
+     [('    sys_sleep_ms(LATCH_PLAIN_CONSOLE_DRAIN_MS);\n', '')]),
+
+    ("PLAIN-CONSOLE: the console-drain wait is shorter than the measured "
+     "cost of the plan it is supposed to drain",
+     "guest/latch_guest_init.c",
+     [('#define LATCH_PLAIN_CONSOLE_DRAIN_MS 2100u\n',
+       '#define LATCH_PLAIN_CONSOLE_DRAIN_MS 1000u\n')]),
+
+    ("PLAIN-CONSOLE: the console-drain wait moves BEFORE the plan, so the "
+     "plan is still being printed while the wait runs",
+     "guest/latch_guest_init.c",
+     [('    phase_marker("[guest] phase 1/9: legal ramp (-10 mrad steps) -> host HP\\n");\n',
+       '    sys_sleep_ms(LATCH_PLAIN_CONSOLE_DRAIN_MS);\n'
+       '    phase_marker("[guest] phase 1/9: legal ramp (-10 mrad steps) -> host HP\\n");\n'),
+      ('    sys_sleep_ms(LATCH_PLAIN_CONSOLE_DRAIN_MS);\n\n'
+       '    /* ---- Fault class 1: legal ramp (host stays in HP) ---- */\n',
+       '\n    /* ---- Fault class 1: legal ramp (host stays in HP) ---- */\n')]),
+
+    ("PLAIN-CONSOLE: the console-drain wait moves AFTER the first frame, so "
+     "the dead-man is already counting while the console drains",
+     "guest/latch_guest_init.c",
+     [('    sys_sleep_ms(LATCH_PLAIN_CONSOLE_DRAIN_MS);\n\n'
+       '    /* ---- Fault class 1: legal ramp (host stays in HP) ---- */\n',
+       '\n    /* ---- Fault class 1: legal ramp (host stays in HP) ---- */\n'),
+      ('    for (int t = 1; t <= 25; ++t) {\n'
+       '        if (theta > -150) theta -= 10;\n'
+       '        pack_frame(&f, seq++, theta, LATCH_WIRE_FLAG_NONE, 0);\n'
+       '        send_frame(hvc_fd, &f);\n'
+       '    }\n'
+       '    flush_frames(hvc_fd);\n',
+       '    for (int t = 1; t <= 25; ++t) {\n'
+       '        if (theta > -150) theta -= 10;\n'
+       '        pack_frame(&f, seq++, theta, LATCH_WIRE_FLAG_NONE, 0);\n'
+       '        send_frame(hvc_fd, &f);\n'
+       '        sys_sleep_ms(LATCH_PLAIN_CONSOLE_DRAIN_MS);\n'
+       '    }\n'
+       '    flush_frames(hvc_fd);\n')]),
+
+    ("PLAIN-CONSOLE: the suite's final silence is shorter than the signed "
+     "watchdog, so a marker after the last frame is still inside the "
+     "supervised window",
+     "guest/latch_guest_init.c",
+     [('    sys_sleep_ms(400);\n', '    sys_sleep_ms(1);\n')]),
+
+    ("PLAIN-CONSOLE: a marker is printed after the last frame but BEFORE "
+     "the silence, so it lands inside the dead-man's window",
+     "guest/latch_guest_init.c",
+     [('    flush_frames(hvc_fd);\n\n'
+       '    /* ---- Fault class 9: REAL SILENCE ----\n',
+       '    flush_frames(hvc_fd);\n'
+       '    phase_marker("[guest] phase 9/9: REAL SILENCE\\n");\n\n'
+       '    /* ---- Fault class 9: REAL SILENCE ----\n')]),
+
+    ("PLAIN-CONSOLE: a start-up marker is moved back into the retry loop, "
+     "so the console traffic before the first frame is larger than the "
+     "drain the gate derives",
+     "guest/latch_guest_init.c",
+     [('        sys_sleep_ms(100);\n',
+       '        phase_marker("[guest] waiting for /dev/hvc0...\\n");\n'
+       '        sys_sleep_ms(100);\n')]),
 ]
 
 

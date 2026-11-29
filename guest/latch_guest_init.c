@@ -641,6 +641,55 @@ static void pack_frame(lath_frame_t *f, uint32_t seq, int32_t u_mrad,
 #define LATCH_GUEST_PACE_US      200u
 
 /*
+ * THE PLAIN PROFILE'S CONSOLE DRAIN -- PRINT THE PLAN BEFORE THE SESSION.
+ *
+ * WHY THE PLAIN PROFILE NEEDS THIS AND THE OTHER PROFILES ALREADY HAVE IT.
+ *
+ * The supervisor's dead-man is ARMED BY THE FIRST FRAME: it counts ticks in
+ * which no proposal arrived, and `timing.watchdog_ticks` is 2 -- two
+ * milliseconds.  A console write inside that window is therefore a SAFETY
+ * EVENT, not a diagnostic: the guest stops producing frames while the
+ * kernel's console thread pushes the marker out through the emulated PL011
+ * at the MEASURED 1.3-1.8 ms PER CHARACTER, the supervisor sees an empty
+ * ring for two ticks, and it fails closed into HA-HOLD -> HA-HOME, retracts
+ * `theta` to 0, and turns every later frame into a spurious RATE veto.
+ *
+ * This is not a hypothesis.  It is the archived bring-up's run 1, and this
+ * profile reproduced it EXACTLY (84 frames, 8 wire faults, 51 envelope
+ * vetoes, last seq 25) until the plan was moved out of the window:
+ *
+ *   docs/evidence/on-target/02-run1-51-envelope-vetoes.txt
+ *
+ * The regression was INVISIBLE, and that is the part worth recording.  The
+ * kernel's `printk_devkmsg` rate limit defaults to "ratelimit" (10 messages
+ * per 5 seconds per process), so the plain profile's fourteen markers were
+ * MOSTLY SILENTLY DROPPED -- and a dropped marker costs no console time.
+ * Commit 2eba17b lifted that limit, because "a marker that vanishes without
+ * anyone noticing is a lie", and that fix made the markers VISIBLE -- and
+ * the visibility moved the timing it was not supposed to touch.  The
+ * scripted GOVERNOR profile, the W4 probe, the W5 watcher and the U-4 soak
+ * were all rebuilt around the rule "print the plan BEFORE the session opens,
+ * then be quiet"; the plain v1 profile was the one profile with no
+ * console-discipline gate, so it was the one profile the rule never reached.
+ *
+ * THE RULE, IN ONE LINE: a diagnostic that can change the measured quantity
+ * is a defect, and a fix that makes a silent drop visible can change the
+ * timing it did not touch.
+ *
+ * So the plain profile prints its WHOLE plan before the first frame, lets
+ * the console drain while the dead-man is not yet running, and then writes
+ * NOTHING to the console until the suite is over.
+ *
+ * THE WAIT IS DERIVED, NOT GUESSED.  tools/consistency_check.py counts every
+ * character the plain build can print before its first frame -- the start-up
+ * markers AND the nine-phase plan -- adds the kernel's ~15-character
+ * timestamp prefix per line, multiplies by the measured 1.8 ms/char UPPER
+ * bound, and FAILS THE BUILD if this constant is shorter than that.  Grow
+ * the plan and the wait has to grow with it.
+ */
+#define LATCH_PLAIN_CONSOLE_DRAIN_MS 2100u
+
+/*
  * Total number of frames the legacy v1 policy emits (9 phases). The guest can run
  * ahead of the host's 1 kHz consumption, so the supervisor's ring must be
  * able to hold the WHOLE suite: `ingest.queue_depth >= LATCH_GUEST_SUITE_FRAMES`.
@@ -3117,12 +3166,27 @@ void _start(void) {
     for (int attempt = 0; attempt < 20; ++attempt) {
         hvc_fd = (int)sys_open("/dev/hvc0", O_WRONLY | O_NOCTTY);
         if (hvc_fd >= 0) break;
-        phase_marker("[guest] waiting for /dev/hvc0...\n");
+        /* NO MARKER IN THIS LOOP.
+         *
+         * Every marker is console traffic, and console traffic is measured
+         * in milliseconds of guest time on this platform -- inside the
+         * supervisor's dead-man window, a console line is indistinguishable
+         * from a guest that stopped talking.  A marker inside a retry loop
+         * would print once per iteration, so the console traffic before the
+         * first frame could be twenty times what the console-drain gate
+         * derives from the source.  One line says the same thing as
+         * twenty, and the failure path below says it better: it names how
+         * many attempts were made.
+         *
+         * The open succeeds on the first attempt -- the guest creates the
+         * device node itself, a few lines above -- so this loop exists for
+         * the case where it does not, and in that case the only message
+         * worth printing is the one that says the guest is dead. */
         sys_sleep_ms(100);
     }
 
     if (hvc_fd < 0) {
-        phase_marker("[guest] FATAL: cannot open /dev/hvc0\n");
+        phase_marker("[guest] FATAL: cannot open /dev/hvc0 after 20 attempts\n");
         for (;;) sys_sleep_ms(10000);
     }
 
@@ -3161,8 +3225,41 @@ void _start(void) {
     int32_t theta = 0;
     lath_frame_t f;
 
-    /* ---- Fault class 1: legal ramp (host stays in HP) ---- */
+    /* ---- THE PLAN, PRINTED BEFORE THE SESSION OPENS ------------------
+     *
+     * The nine phase markers are the plain profile's narrative, and they
+     * used to be printed BETWEEN the phases -- i.e. inside the window in
+     * which the supervisor's dead-man is counting.  A console line costs
+     * ~30-40 ms of guest time on this platform, the dead-man's lease is
+     * 2 ticks (2 ms), and a console burst inside the window is therefore
+     * indistinguishable from a guest that stopped talking.
+     *
+     * Measured on the QEMU AArch64 target, 2026-11-29: with the markers
+     * between the phases the supervisor reported 84 proposals, 8 wire
+     * faults and 51 envelope vetoes with the last proposal at seq 25 --
+     * the EXACT signature of the archived bring-up's run 1
+     * (docs/evidence/on-target/02-run1-51-envelope-vetoes.txt).  With the
+     * plan moved in front of the first frame the same build reported 84 /
+     * 12 / 7 with the last proposal at seq 80, which is the archived
+     * canonical signature.
+     *
+     * So the plan is printed FIRST, the console is given time to drain
+     * while the dead-man is not yet running, and the suite itself writes
+     * NOTHING to the console.  The rule is the one the GOVERNOR profile
+     * already obeys; see LATCH_PLAIN_CONSOLE_DRAIN_MS above.
+     */
     phase_marker("[guest] phase 1/9: legal ramp (-10 mrad steps) -> host HP\n");
+    phase_marker("[guest] phase 2/9: keep-out violation (+450 mrad, inside PERSON box) -> host VETO\n");
+    phase_marker("[guest] phase 3/9: clean recovery (-150 mrad) -> host back to HP\n");
+    phase_marker("[guest] phase 4/9: step to hold angle (-180 mrad)\n");
+    phase_marker("[guest] phase 5/9: CRC bit-flip -> host wire fault\n");
+    phase_marker("[guest] phase 6/9: NaN sentinel (INT32_MIN) -> host NaN fault\n");
+    phase_marker("[guest] phase 7/9: valid frames\n");
+    phase_marker("[guest] phase 8/9: sequence replay -> host SEQ fault\n");
+    phase_marker("[guest] phase 9/9: REAL SILENCE -- sending NO bytes -> host WATCHDOG -> HA-HOME\n");
+    sys_sleep_ms(LATCH_PLAIN_CONSOLE_DRAIN_MS);
+
+    /* ---- Fault class 1: legal ramp (host stays in HP) ---- */
     for (int t = 1; t <= 25; ++t) {
         if (theta > -150) theta -= 10;
         pack_frame(&f, seq++, theta, LATCH_WIRE_FLAG_NONE, 0);
@@ -3171,7 +3268,6 @@ void _start(void) {
     flush_frames(hvc_fd);
 
     /* ---- Fault class 2: keep-out violation (host vetoes -> HA-HOLD) ---- */
-    phase_marker("[guest] phase 2/9: keep-out violation (+450 mrad, inside PERSON box) -> host VETO\n");
     for (int t = 26; t <= 32; ++t) {
         pack_frame(&f, seq++, 450, LATCH_WIRE_FLAG_NONE, 0);
         send_frame(hvc_fd, &f);
@@ -3179,7 +3275,6 @@ void _start(void) {
     flush_frames(hvc_fd);
 
     /* ---- Fault class 3: clean recovery (host returns to HP) ---- */
-    phase_marker("[guest] phase 3/9: clean recovery (-150 mrad) -> host back to HP\n");
     for (int t = 33; t <= 57; ++t) {
         pack_frame(&f, seq++, -150, LATCH_WIRE_FLAG_NONE, 0);
         send_frame(hvc_fd, &f);
@@ -3187,7 +3282,6 @@ void _start(void) {
     flush_frames(hvc_fd);
 
     /* ---- Fault class 4: step down to the hold angle ---- */
-    phase_marker("[guest] phase 4/9: step to hold angle (-180 mrad)\n");
     for (int t = 58; t <= 62; ++t) {
         if (theta > -180) theta -= 10;
         pack_frame(&f, seq++, theta, LATCH_WIRE_FLAG_NONE, 0);
@@ -3196,7 +3290,6 @@ void _start(void) {
     flush_frames(hvc_fd);
 
     /* ---- Fault class 5: CRC bit-flip (host drops the payload) ---- */
-    phase_marker("[guest] phase 5/9: CRC bit-flip -> host wire fault\n");
     for (int t = 63; t <= 66; ++t) {
         pack_frame(&f, seq++, -180, LATCH_WIRE_FLAG_NONE, 1);
         send_frame(hvc_fd, &f);
@@ -3204,7 +3297,6 @@ void _start(void) {
     flush_frames(hvc_fd);
 
     /* ---- Fault class 6: NaN sentinel (host drops the payload) ---- */
-    phase_marker("[guest] phase 6/9: NaN sentinel (INT32_MIN) -> host NaN fault\n");
     for (int t = 67; t <= 70; ++t) {
         pack_frame(&f, seq++, LATCH_NAN_MRAD, LATCH_WIRE_FLAG_NONE, 0);
         send_frame(hvc_fd, &f);
@@ -3212,7 +3304,6 @@ void _start(void) {
     flush_frames(hvc_fd);
 
     /* ---- Fault class 7: valid frames ---- */
-    phase_marker("[guest] phase 7/9: valid frames\n");
     uint32_t last_good_seq = seq;
     for (int t = 71; t <= 80; ++t) {
         last_good_seq = seq;
@@ -3222,7 +3313,6 @@ void _start(void) {
     flush_frames(hvc_fd);
 
     /* ---- Fault class 8: sequence replay ---- */
-    phase_marker("[guest] phase 8/9: sequence replay -> host SEQ fault\n");
     for (int t = 81; t <= 84; ++t) {
         pack_frame(&f, last_good_seq, -180, LATCH_WIRE_FLAG_NONE, 0);
         send_frame(hvc_fd, &f);
@@ -3236,7 +3326,6 @@ void _start(void) {
      * sent LATCH_WIRE_FLAG_SILENCE frames here; the host honors that flag as
      * an idle tick (latchd.c:831-833), so those were counted as replays and
      * the watchdog never fired. This revision STOPS WRITING for a REAL gap. */
-    phase_marker("[guest] phase 9/9: REAL SILENCE -- sending NO bytes -> host WATCHDOG -> HA-HOME\n");
     /* This long pause is the point of the demo: the host must see a REAL gap.
      * 400 ms comfortably covers watchdog_ticks (2) + hold_to_home_ticks (50)
      * plus the HA-HOME travel time, measured in HOST ticks -- and it also
@@ -3244,6 +3333,9 @@ void _start(void) {
      * from the phases above. */
     sys_sleep_ms(400);
 
+    /* The end-of-suite marker is printed AFTER the session is over: the
+     * supervisor has already latched the watchdog and retracted the plant,
+     * so there is no live lease for a console line to expire. */
     phase_marker("[guest] 84-frame LATH suite complete. Guest is now silent. Entering idle sleep.\n");
     sys_close(hvc_fd);
 

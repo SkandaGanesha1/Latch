@@ -7361,6 +7361,317 @@ def verify_guest_burst_fits_queue():
                f"before the session opens (measured plan cost {required_drain_ms} ms)")
 
 
+def _loop_depth_at(code: str, pos: int) -> int:
+    """How many loop constructs ENCLOSE the character at `pos`?
+
+    The console-drain cost model counts a marker once per CALL SITE, and
+    that is only an upper bound if a call site prints once.  A marker
+    inside a retry loop prints once per iteration, so the cost model has
+    to know about it.
+
+    This walks the block structure FORWARD and keeps a stack: a '{' pushes
+    a block, a '}' pops it, and a block whose header names `for`, `while`
+    or `do` is a loop.  The header is the text since the last statement
+    end -- and a statement end is a ';' at paren depth zero, so the ';'s
+    INSIDE a `for (...)` header are not mistaken for one.
+
+    String literals are skipped, so a brace or a semicolon inside a
+    marker cannot change the answer.
+    """
+    stack = []          # one entry per open block: True for a loop
+    paren = 0
+    stmt_end = 0        # offset just after the last statement end
+    i = 0
+    n = len(code)
+    while i < n and i < pos:
+        ch = code[i]
+        if ch == '"':
+            i += 1
+            while i < n:
+                if code[i] == "\\":
+                    i += 2
+                    continue
+                if code[i] == '"':
+                    break
+                i += 1
+            i += 1
+            continue
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            if paren > 0:
+                paren -= 1
+        elif ch == ";" and paren == 0:
+            stmt_end = i + 1
+        elif ch == "{":
+            header = code[stmt_end:i]
+            stack.append(bool(re.search(r"\b(for|while|do)\b", header)))
+        elif ch == "}":
+            if stack:
+                stack.pop()
+        i += 1
+    return sum(1 for is_loop in stack if is_loop)
+
+
+def verify_plain_profile_console_discipline():
+    """The PLAIN v1 profile must print its plan BEFORE the session opens.
+
+    THE DEFECT THIS GATE EXISTS FOR.
+
+    The supervisor's dead-man is ARMED BY THE FIRST FRAME: it counts ticks
+    in which no proposal arrived, and `timing.watchdog_ticks` is 2 -- two
+    milliseconds.  A console write inside that window is therefore a SAFETY
+    EVENT, not a diagnostic.  The guest stops producing frames while the
+    kernel's console thread pushes the marker out through the emulated
+    PL011 at the measured 1.3-1.8 ms PER CHARACTER, the supervisor sees an
+    empty ring for two ticks, and it fails closed into HA-HOLD -> HA-HOME,
+    retracts `theta` to 0, and turns every later frame into a spurious RATE
+    veto.
+
+    This is not a hypothesis.  The plain v1 profile shipped with its nine
+    phase markers printed BETWEEN the phases, and it reproduced the
+    archived bring-up's run 1 EXACTLY -- 84 proposals, 8 wire faults, 51
+    envelope vetoes, last proposal at seq 25 -- against an archive whose
+    canonical session says 84 / 12 / 7 with the last proposal at seq 80.
+    Measured on the QEMU AArch64 target, 2026-11-29.
+
+    The regression was INVISIBLE, and that is the part worth recording.
+    The kernel's `printk_devkmsg` rate limit defaults to "ratelimit" (10
+    messages per 5 seconds per process), so the plain profile's fourteen
+    markers were MOSTLY SILENTLY DROPPED -- and a dropped marker costs no
+    console time.  Commit 2eba17b lifted that limit, because "a marker that
+    vanishes without anyone noticing is a lie", and that fix made the
+    markers VISIBLE -- and the visibility moved the timing it was not
+    supposed to touch.
+
+    The scripted GOVERNOR profile, the W4 probe, the W5 watcher and the
+    U-4 soak were all rebuilt around the rule "print the plan BEFORE the
+    session opens, then be quiet"; the plain v1 profile was the one
+    profile with no console-discipline gate, so it was the one profile the
+    rule never reached.  THIS is that gate.
+
+    FOUR RULES, AND EVERY ONE OF THEM CAN FAIL:
+
+      1. no marker may appear between the FIRST and the LAST frame;
+      2. a marker after the last frame must follow a silence that outlasts
+         the signed watchdog (derived from the manifest, not typed here);
+      3. the console-drain wait must sit after the last pre-frame marker
+         and before the first frame; and
+      4. the wait must cover the MEASURED cost of every character the
+         plain build can print before its first frame.
+
+    Rule 4 is the one that keeps the fix honest: the plan is printed up
+    front, but a /dev/kmsg write returns as soon as the record is in the
+    kernel's ring buffer, and the HOST is still serving it afterwards.  So
+    the wait has to be long enough for the host to finish, and it has to
+    grow with the plan.
+    """
+    guest_txt = guest_policy_source()
+    code = strip_c_comments(guest_txt)
+
+    def _uint_macro(name: str) -> int:
+        match = re.search(r"#define\s+" + re.escape(name) + r"\s+(\d+)u", guest_txt)
+        if not match:
+            fail(f"guest/latch_guest_init.c: {name} is not declared as an "
+                 f"unsigned constant")
+            return 0
+        return int(match.group(1))
+
+    # The plain profile's suite is the ONLY place that calls send_frame()
+    # with a v1 `lath_frame_t` -- the GOVERNOR profiles go through
+    # send_governor_frame().  So the suite's window is derivable from the
+    # source rather than written down here.
+    start = code.find("void _start(void)")
+    if start < 0:
+        fail("guest/latch_guest_init.c must define _start()")
+        return
+    end = code.find("\n}\n", start)
+    if end < 0:
+        fail("could not locate the end of _start()")
+        return
+    body = code[start:end]
+
+    sends = [m.start() for m in re.finditer(r"\bsend_frame\s*\(", body)]
+    if not sends:
+        fail("the plain v1 profile must send its suite with send_frame(): the "
+             "console-discipline gate cannot find the window it governs")
+        return
+    first_send, last_send = sends[0], sends[-1]
+
+    markers = phase_marker_calls(body)
+    if not markers:
+        fail("the plain v1 profile must print its plan with phase_marker(): a "
+             "profile that prints nothing has no console discipline to check")
+        return
+
+    # ---- RULE 1: NOTHING MAY BE PRINTED INSIDE THE WINDOW ----------------
+    for ms, me, arg in markers:
+        if me > first_send and ms < last_send:
+            fail("the plain v1 profile must not write to the console between its "
+                 "first and its last frame: the supervisor's dead-man is armed by "
+                 "the first frame and counts a gap of "
+                 "timing.watchdog_ticks (2 ticks = 2 ms), while a console line "
+                 "costs ~30-40 ms of guest time on this platform. The supervisor "
+                 "then fails closed, retracts theta, and turns every later frame "
+                 "into a spurious RATE veto. Measured on the QEMU AArch64 target, "
+                 "2026-11-29: 84 proposals, 8 wire faults, 51 envelope vetoes, "
+                 "last proposal at seq 25 -- the archived run 1's signature. Print "
+                 "the plan before the first frame instead.")
+
+    # ---- RULE 2: A MARKER AFTER THE LAST FRAME MUST FOLLOW A SILENCE ----
+    #
+    # The suite's last phase is a REAL silence: the guest stops writing, the
+    # supervisor's watchdog fires, and the plant has been retracted.  After
+    # that the console is free -- a diagnostic cannot expire a lease that
+    # has already expired.  The silence has to outlast the SIGNED watchdog,
+    # so the bound comes from the manifest.
+    with open(os.path.join(REPO_ROOT, "qnx", "latch.manifest"), "r",
+              encoding="utf-8") as f:
+        mfst = json.load(f)
+    watchdog_ticks = mfst.get("timing", {}).get("watchdog_ticks")
+    period_us = mfst.get("timing", {}).get("period_us")
+    if watchdog_ticks is None or period_us is None:
+        fail("manifest: timing.watchdog_ticks / timing.period_us are missing, so "
+             "the plain profile's post-suite silence cannot be checked against the "
+             "signed watchdog")
+        return
+    silence_ms = (watchdog_ticks * period_us + 999) // 1000
+
+    post = [(ms, me, arg) for ms, me, arg in markers if ms >= last_send]
+    for ms, me, arg in post:
+        # The silence has to be BETWEEN the last frame and this marker.
+        between = body[last_send:ms]
+        sleeps = [int(x) for x in re.findall(r"sys_sleep_ms\s*\(\s*(\d+)\s*\)", between)]
+        if not sleeps or max(sleeps) < silence_ms:
+            fail("the plain v1 profile's marker after the last frame must follow "
+                 "a silence of at least %d ms (the signed watchdog: %d ticks x "
+                 "%d us), because until the dead-man expires the console is "
+                 "inside the supervised window. Measured on the QEMU AArch64 "
+                 "target, 2026-11-29." % (silence_ms, watchdog_ticks, period_us))
+
+    # ---- RULE 3: THE DRAIN SITS BETWEEN THE PLAN AND THE FIRST FRAME ----
+    pre = [(ms, me, arg) for ms, me, arg in markers if me <= first_send]
+    if not pre:
+        fail("the plain v1 profile must print its plan BEFORE its first frame: "
+             "the supervisor's dead-man is armed by the first frame")
+        return
+    # EVERY drain call site is examined, not just the first one.  A gate
+    # that looks at the first occurrence can be satisfied by a drain that
+    # sits in the right place while a SECOND drain sits in the wrong one --
+    # and the wrong one is the one that actually runs inside the supervised
+    # window.  So the rule is "exactly one drain, in the right place".
+    drains = [m.start() for m in
+              re.finditer(r"sys_sleep_ms\s*\(\s*LATCH_PLAIN_CONSOLE_DRAIN_MS\s*\)",
+                          body)]
+    if not drains:
+        fail("the plain v1 profile must let the console drain before its first "
+             "frame (sys_sleep_ms(LATCH_PLAIN_CONSOLE_DRAIN_MS)): a /dev/kmsg "
+             "write returns as soon as the record is in the kernel's ring "
+             "buffer, but the HOST keeps serving it at the measured 1.3-1.8 ms "
+             "per character, and the dead-man counts that drain as guest "
+             "silence. Measured on the QEMU AArch64 target, 2026-11-26: 268 "
+             "supervisor ticks for a 112.6 ms guest event.")
+        return
+    if len(drains) != 1:
+        fail("the plain v1 profile has %d console-drain waits; it must have "
+             "EXACTLY ONE. Every drain site is checked, because a second one "
+             "can sit inside the supervised window where the first one does "
+             "not -- and a gate that only reads the first occurrence would "
+             "certify that arrangement." % len(drains))
+        return
+    drain_at = drains[0]
+    last_pre_end = max(me for _, me, _ in pre)
+    if drain_at < last_pre_end:
+        fail("the plain v1 profile's console-drain wait must come AFTER the last "
+             "plan marker, otherwise the plan is still being printed while the "
+             "wait runs")
+        return
+    if drain_at > first_send:
+        fail("the plain v1 profile's console-drain wait must come BEFORE the "
+             "first frame: the dead-man starts counting at the first frame, so "
+             "the console must already be quiet when the session opens")
+        return
+    # A drain inside a loop is a drain that runs once per iteration -- 25
+    # times for the suite's first phase -- so the wait the gate derives is
+    # not the wait the guest performs.
+    if _loop_depth_at(body, drain_at) > 0:
+        fail("the plain v1 profile's console-drain wait must not be inside a "
+             "loop: a loop-carried drain runs once per iteration, so the wait "
+             "the gate derives from the source is not the wait the guest "
+             "performs. Drain once, before the first frame.")
+
+    # ---- RULE 5: EVERY PRE-FRAME MARKER PRINTS AT MOST ONCE -------------
+    #
+    # The cost model above counts a marker ONCE PER CALL SITE, and that is
+    # only an upper bound if the call site really executes once.  A marker
+    # inside a retry loop executes once per iteration -- and the guest DID
+    # have one: the "waiting for /dev/hvc0" marker used to be printed on
+    # every attempt, so the console traffic it could produce was twenty
+    # times the count the model sees.
+    #
+    # So the rule is not "the model is careful".  The rule is that a
+    # marker may not be loop-carried at all: one line says the same thing
+    # as twenty, and a bounded count is a count the gate can reason about.
+    for ms, me, arg in pre:
+        if _loop_depth_at(body, ms) > 0:
+            fail("the plain v1 profile's start-up markers must not be printed "
+                 "from inside a loop: the console-drain cost model counts a "
+                 "marker once per call site, and a loop-carried marker prints "
+                 "once per iteration -- so the console traffic before the first "
+                 "frame would be larger than the drain the gate derives. Print "
+                 "the line once, outside the loop.")
+
+    # ---- RULE 6: THE PLAN HAS A LINE FOR EVERY FAULT CLASS ---------------
+    #
+    # The suite's phases are named in the source itself ("Fault class 1:
+    # ..."), so the number of phases is DERIVED rather than written down
+    # here.  The profile has to announce each one before the session
+    # opens, or the archived console stops explaining what the supervisor
+    # did -- and a profile that announces nothing is a profile whose
+    # narrative has been edited away without anybody noticing.
+    fault_classes = len(re.findall(r"----\s*Fault class\s+\d+", body))
+    if fault_classes and len(pre) < fault_classes:
+        fail(f"the plain v1 profile printed {len(pre)} line(s) before its first "
+             f"frame, but the suite has {fault_classes} fault classes: the "
+             f"profile must announce every phase before the session opens, "
+             f"because after the session opens a console line is a safety "
+             f"event rather than a diagnostic")
+
+    # ---- RULE 4: THE WAIT COVERS THE PLAN'S MEASURED COST ----------------
+    #
+    # The cost model is the one the GOVERNOR profile's gate already uses:
+    # the measured UPPER BOUND of 1.8 ms per character, plus the kernel's
+    # ~15-character timestamp prefix on every line it prints.
+    #
+    # Every marker the plain build can print before its first frame is
+    # counted -- the start-up markers in _start() AND the nine-phase plan.
+    # Some of them sit on paths that do not execute (the GOVERNOR-profile
+    # variant of the start-up marker, the fatal path), so the count is an
+    # UPPER BOUND and the wait is generous.  That is the safe direction.
+    console_ms_per_char = 1.8
+    kernel_prefix_chars = 15
+    plan_chars = 0
+    for _, _, arg_text in pre:
+        plan_chars += string_literal_chars(arg_text) + kernel_prefix_chars
+    required_drain_ms = int(plan_chars * console_ms_per_char + 0.5)
+    drain_ms = _uint_macro("LATCH_PLAIN_CONSOLE_DRAIN_MS")
+    if drain_ms < required_drain_ms:
+        fail(f"the plain v1 profile's console-drain wait ({drain_ms} ms) is "
+             f"shorter than the measured cost of its plan ({plan_chars} "
+             f"characters at up to {console_ms_per_char} ms/char = "
+             f"{required_drain_ms} ms): the console traffic would still be "
+             f"draining on the host when the session opens. Grow "
+             f"LATCH_PLAIN_CONSOLE_DRAIN_MS with the plan.")
+
+    pass_check(f"the plain v1 profile prints its plan BEFORE the session opens "
+               f"and writes nothing to the console between its frames "
+               f"({len(pre)} pre-frame marker(s), {len(post)} post-suite "
+               f"marker(s), {silence_ms} ms signed watchdog)")
+    pass_check(f"the plain v1 profile lets the console drain for {drain_ms} ms "
+               f"before its first frame (measured plan cost "
+               f"{required_drain_ms} ms)")
+
+
 def verify_evidence_build_prerequisites():
     """The evidence capture must DECLARE the build it needs.
 
@@ -9325,6 +9636,10 @@ def main():
     verify_manifest_sidecar(governor_manifest_path, governor_sha256_path, "Enabled GOVERNOR schema-3 servo contract")
     verify_manifest_sidecar(homeostat_manifest_path, homeostat_sha256_path, "HOMEOSTAT schema-3 servo contract")
     verify_guest_burst_fits_queue()
+    # The plain v1 profile's CONSOLE DISCIPLINE: a console write inside the
+    # supervisor's dead-man window is a safety event, not a diagnostic.
+    # See verify_plain_profile_console_discipline().
+    verify_plain_profile_console_discipline()
     # The guest policy's source, read once and shared by every gate below.
     guest_txt = guest_policy_source()
 
