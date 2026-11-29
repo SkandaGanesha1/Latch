@@ -26,6 +26,19 @@ import tempfile
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
+# The checks that resolve their payloads against the SDP sysroot, and so
+# CANNOT RUN without it.  Each one is declared in
+# `tools/consistency_skips.tsv` with the reason it cannot run here, and
+# the register is checked for COMPLETENESS against this set.
+_SDP_PAYLOAD_CHECK_LABELS = set()
+
+# The reasons a check cannot run, read from `tools/consistency_skips.tsv`.
+_SKIP_REASONS = {}
+
+# The checks that did NOT RUN on this machine, and why.  A skip is a
+# third outcome: it is counted, and the summary prints every one.
+_SKIPS = []
+
 
 def fail(msg: str):
     print(f"[CONSISTENCY ERROR] {msg}", file=sys.stderr)
@@ -34,6 +47,30 @@ def fail(msg: str):
 
 def pass_check(msg: str):
     print(f"[CONSISTENCY PASS] {msg}")
+
+
+def skip_check(label: str):
+    """Record a check that did NOT RUN, and say so out loud.
+
+    The v13 audit's blind spot 2: a gate that could not run printed
+    "[CONSISTENCY PASS] ... skipping ..." -- a PASS that is really a
+    SKIP, indistinguishable from a check that ran and passed.
+
+    A skip is a THIRD OUTCOME.  It is counted, it names the file that
+    declares it, it carries a REASON, and the summary prints every one
+    of them.  The reason itself lives in `tools/consistency_skips.tsv` --
+    DATA, not code -- so that the policy is reviewable in one place, and
+    so that the mutation battery can take the policy apart without
+    taking the gate apart.
+    """
+    reason = _SKIP_REASONS.get(label)
+    if reason is None:
+        fail("the check %s did not run, and tools/consistency_skips.tsv "
+             "does not declare it. Every check that cannot run on this "
+             "machine must be EXEMPT with a REASON, so that the blind "
+             "spot is on the record instead of in a gap." % label)
+    _SKIPS.append((label, reason))
+    print("[CONSISTENCY SKIP] %s did not run: %s" % (label, reason))
 
 
 def parse_makefile(text: str):
@@ -7019,9 +7056,16 @@ def check_sdp_payloads(build_text: str, label: str):
     different SDP build gets the right answer for THEIR build.
     """
     target = os.environ.get("QNX_TARGET")
+    # The set of checks that are CONDITIONAL on the SDP is derived as
+    # the gate goes: every build file whose payload-existence check
+    # cannot run without the SDP records itself here, whether or not
+    # this machine has one.  The skip register is checked against that
+    # set at the end, so a check that can skip cannot be undeclared.
+    _SDP_PAYLOAD_CHECK_LABELS.add(label)
     if not target:
-        pass_check(f"{label}: SDP sysroot not in the environment ($QNX_TARGET unset) - "
-                   f"skipping the payload-existence check")
+        # A SKIP is not a PASS.  It says so, it counts, and it names the
+        # file that declares the reason.
+        skip_check(label)
         return
 
     roots = [
@@ -9225,6 +9269,12 @@ def verify_documentation_claims():
 
 def main():
     print("=== LATCH Architectural Consistency & Invariant Verification ===")
+
+    # The SKIP REGISTER is read FIRST, because a check may skip while
+    # the gates are running: the reason a check cannot run has to be on
+    # the record BEFORE the check declines to run, not afterwards.
+    # See `load_skip_register()`.
+    load_skip_register()
 
     manifest_path = os.path.join(REPO_ROOT, "qnx", "latch.manifest")
     sha256_path = os.path.join(REPO_ROOT, "qnx", "latch.manifest.sha256")
@@ -12865,7 +12915,409 @@ def main():
     # See `verify_sanitizers_cover_the_host_pipeline()`.
     verify_sanitizers_cover_the_host_pipeline()
 
-    print("\n[SUCCESS] All architectural consistency checks PASSED with 0 errors.")
+    # 13. The SKIP REGISTER must declare every check that cannot run.
+    #
+    # A check that cannot run is not a PASS.  It is a third outcome, and
+    # the summary at the end of this run prints every one of them, with
+    # the reason.  The register is DATA (`tools/consistency_skips.tsv`),
+    # so the policy can be reviewed in one place and mutated without
+    # mutating the gate.
+    # See `verify_skip_register_is_complete()`.
+    verify_skip_register_is_complete()
+
+    # 14. The CODELAB a judge follows must quote the system's REAL numbers.
+    #
+    # `codelab/dead-mans-handle.md` was the one judge-facing document no
+    # gate read.  Every number it quotes is now DERIVED -- from the signed
+    # manifest, the governor contract, the shipped headers, the code and
+    # the evidence archive -- so the codelab and the system cannot drift
+    # apart without the build noticing.
+    # See `verify_codelab_claims()`.
+    verify_codelab_claims()
+
+    print("\n[SUCCESS] All architectural consistency checks PASSED with 0 "
+          "errors.")
+
+
+def load_skip_register():
+    """Read `tools/consistency_skips.tsv` -- the reasons a check cannot run.
+
+    The register is DATA, not code: a policy list is reviewable in one
+    place, and the mutation battery can take the policy apart without
+    taking the gate apart.  This is the CI exemption register's
+    sibling, and it is read at the START of the run, because a check
+    may skip while the gates are running.
+    """
+    skip_register_path = os.path.join(REPO_ROOT, "tools",
+                                       "consistency_skips.tsv")
+    if not os.path.isfile(skip_register_path):
+        fail("Required artifact missing: %s" % skip_register_path)
+
+    skip_reasons = {}
+    with io.open(skip_register_path, encoding="utf-8") as f:
+        for lineno, raw in enumerate(f, 1):
+            line = raw.rstrip("\n")
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            fields = line.split("\t")
+            if len(fields) != 2:
+                fail("tools/consistency_skips.tsv:%d is malformed: expected "
+                     "two TAB-separated fields (label, reason), got %d. A "
+                     "policy that cannot be parsed is a policy that cannot "
+                     "be checked." % (lineno, len(fields)))
+            label, reason = (x.strip() for x in fields)
+            if not label or not reason:
+                fail("tools/consistency_skips.tsv:%d has an empty field. "
+                     "Every skip needs a label AND a reason: a class name "
+                     "is a classification, a reason is an excuse, and the "
+                     "difference between a recorded limitation and a gap "
+                     "is exactly the reason." % lineno)
+            if label in skip_reasons:
+                fail("tools/consistency_skips.tsv:%d declares %s twice. A "
+                     "register with two entries for one check has no "
+                     "single reason, so no reader can tell which one the "
+                     "gate meant." % (lineno, label))
+            # The reason must NAME THE BLOCKER.  "Not available here" is
+            # not a reason; "$QNX_TARGET is unset" is.
+            if "QNX_TARGET" not in reason and "SDP" not in reason:
+                fail("tools/consistency_skips.tsv:%d declares %s with a "
+                     "reason that does not say what BLOCKS the check. A "
+                     "reason has to name the thing that is missing -- the "
+                     "SDP, or the environment variable that points at it "
+                     "-- or it is not a reason at all." % (lineno, label))
+            skip_reasons[label] = reason
+
+    if not skip_reasons:
+        fail("tools/consistency_skips.tsv is empty. Every check that "
+             "cannot run on this machine must be declared with a reason, "
+             "so that the blind spot is on the record instead of in a "
+             "gap.")
+
+    _SKIP_REASONS.clear()
+    _SKIP_REASONS.update(skip_reasons)
+
+
+def verify_skip_register_is_complete():
+    """Every check that cannot run here must be DECLARED, with a reason.
+
+    The v13 audit's blind spot 2: a gate that could not run printed
+    "[CONSISTENCY PASS] ... skipping ..." -- a PASS that is really a
+    SKIP, indistinguishable from a check that ran and passed.
+
+    A skip is a THIRD OUTCOME.  It is counted, it names the file that
+    declares it, it carries a REASON, and the summary prints every one
+    of them.  The reasons live in `tools/consistency_skips.tsv` -- DATA,
+    not code -- so that the policy is reviewable in one place, and so
+    that the mutation battery can take the policy apart without taking
+    the gate apart.
+
+    The register is checked for COMPLETENESS against the set of checks
+    that are conditional on the SDP, and that set is DERIVED as the
+    gate goes: every build file whose payload-existence check cannot
+    run without the SDP records itself, whether or not this machine has
+    one.  So a check that can skip cannot be undeclared, and an entry
+    for a check that does not exist is a stale name.
+    """
+    conditional_labels = set(_SDP_PAYLOAD_CHECK_LABELS)
+
+    undeclared = sorted(conditional_labels - set(_SKIP_REASONS))
+    if undeclared:
+        fail("%s can be skipped on a machine without the QNX SDP, and "
+             "tools/consistency_skips.tsv does not declare it. Every check "
+             "that cannot run must be EXEMPT with a REASON, so that the "
+             "blind spot is on the record instead of in a gap."
+             % ", ".join(undeclared))
+    unknown = sorted(set(_SKIP_REASONS) - conditional_labels)
+    if unknown:
+        fail("tools/consistency_skips.tsv declares %s, which is not a check "
+             "that can be skipped. A stale entry is a hole in the proof: "
+             "it keeps a name that no longer means anything."
+             % ", ".join(unknown))
+
+    # --- THE SUMMARY: A SKIP IS NOT A PASS ------------------------------
+    #
+    # The summary is what makes the blind spot visible to a reader who
+    # never reads the source.  Before this, a machine without the SDP
+    # printed five PASSes for five checks that did not run; now it
+    # prints five SKIPs, counts them, and names the file that declares
+    # each one.
+    if _SKIPS:
+        print("\n[CONSISTENCY SUMMARY] %d check(s) SKIPPED. A SKIP IS NOT A "
+              "PASS: it is a check that did not run on this machine. Each "
+              "one is declared in tools/consistency_skips.tsv, with the "
+              "reason it could not run." % len(_SKIPS))
+        for skip_label, skip_reason in _SKIPS:
+            print("    - %s: %s" % (skip_label, skip_reason))
+    else:
+        print("\n[CONSISTENCY SUMMARY] 0 check(s) skipped: every check that "
+              "could run on this machine ran.")
+
+
+def verify_codelab_claims():
+    """The codelab a judge follows must quote the system's REAL numbers.
+
+    `codelab/dead-mans-handle.md` is a document a judge FOLLOWS: it
+    tells them what to type, what to watch for and what the numbers
+    mean.  Every other judge-facing document in the tree is gated --
+    `docs/DEVPOST_SUBMISSION.md`, `docs/06_video_and_submission_plan.md`,
+    `docs/SBOM.md` -- and the codelab was the one that was not.  A
+    codelab whose numbers have drifted away from the code is worse than
+    no codelab: a judge follows it, sees something different from what
+    it promises, and concludes the system does not do what it says.
+
+    THE CLAIMS ARE DERIVED, NOT TRANSCRIBED
+    ----------------------------------------
+
+    Nothing here is a hand-written list of "the codelab must say X".
+    Every number is read out of the thing it describes -- the signed
+    manifest, the governor contract, the shipped headers, the code and
+    the evidence archive -- and the codelab is then required to state
+    THAT number.  So if the manifest's lookahead changes from 10 to 12,
+    the codelab's "10-tick" stops matching and the gate fails, which
+    is the point: the codelab and the system cannot drift apart
+    without the build noticing.
+    """
+    codelab_path = os.path.join(REPO_ROOT, "codelab", "dead-mans-handle.md")
+    manifest_path = os.path.join(REPO_ROOT, "qnx", "latch.manifest")
+    contract_path = os.path.join(REPO_ROOT, "qnx", "contracts",
+                                  "governor_servo.manifest")
+    protocol_path = os.path.join(REPO_ROOT, "qnx", "latch_protocol.h")
+    guest_action_path = os.path.join(REPO_ROOT, "guest", "latch_action.h")
+    latchd_path = os.path.join(REPO_ROOT, "qnx", "latchd.c")
+    run_index_path = os.path.join(REPO_ROOT, "docs", "evidence", "derived",
+                                   "on-target-run-index.txt")
+
+    for p in (codelab_path, manifest_path, contract_path, protocol_path,
+              guest_action_path, latchd_path, run_index_path):
+        if not os.path.isfile(p):
+            fail("Required artifact missing: %s" % p)
+
+    with io.open(codelab_path, encoding="utf-8", errors="replace") as f:
+        codelab = f.read()
+    with io.open(manifest_path, encoding="utf-8", errors="replace") as f:
+        plant = json.load(f)
+    with io.open(contract_path, encoding="utf-8", errors="replace") as f:
+        contract = json.load(f)
+    with io.open(protocol_path, encoding="utf-8", errors="replace") as f:
+        protocol = f.read()
+    with io.open(guest_action_path, encoding="utf-8", errors="replace") as f:
+        guest_action = f.read()
+    with io.open(latchd_path, encoding="utf-8", errors="replace") as f:
+        latchd_code = f.read()
+    with io.open(run_index_path, encoding="utf-8", errors="replace") as f:
+        run_index = f.read()
+
+    def _macro_int(text, name):
+        m = re.search(r"^#define\s+%s\s+(\d+)u?\b" % re.escape(name),
+                      text, re.M)
+        if not m:
+            fail("qnx/latch_protocol.h does not define %s as an integer, so "
+                 "the codelab's claim about it cannot be derived." % name)
+        return int(m.group(1))
+
+    def _static_assert_size(text, typename):
+        m = re.search(r"_Static_assert\s*\(\s*sizeof\s*\(\s*%s\s*\)\s*==\s*"
+                      r"(\d+)" % re.escape(typename), text)
+        if not m:
+            fail("the shipped header does not assert the size of %s, so the "
+                 "codelab's frame-size claim cannot be derived." % typename)
+        return int(m.group(1))
+
+    # --- THE DERIVED CLAIMS ----------------------------------------------
+    claims = []
+
+    # The CPUs the two processes run on.  The manifest names them.
+    claims.append((
+        "the ingest's CPU",
+        r"`?_cpu-%d\b" % plant["ingest"]["cpu"],
+        "the manifest puts latch-ingest on CPU %d"
+        % plant["ingest"]["cpu"]))
+    claims.append((
+        "the supervisor's CPU",
+        r"`?_cpu-%d\b" % plant["decision"]["cpu"],
+        "the manifest puts latchd on CPU %d" % plant["decision"]["cpu"]))
+
+    # The forward-lookahead horizon of the envelope.
+    lookahead = plant["envelope"]["lookahead_ticks"]
+    claims.append((
+        "the envelope's lookahead horizon",
+        r"\b%d-tick\b" % lookahead,
+        "the manifest's envelope looks %d ticks ahead" % lookahead))
+
+    # The I2C address of the servo.
+    addr = plant["actuator"]["addr"]
+    claims.append((
+        "the PCA9685's I2C address",
+        r"0x%02x\b" % addr,
+        "the manifest puts the PCA9685 at 0x%02x" % addr))
+
+    # The evidence ring.
+    tape_cap = plant["tape"]["capacity"]
+    claims.append((
+        "the evidence tape's capacity",
+        r"\b%d-entry\b" % tape_cap,
+        "the manifest's tape holds %d rows" % tape_cap))
+
+    # The recovery hysteresis, and the hold-to-home delay.
+    hyst = contract["governor"]["ladder"]["promote_clean_frames"]
+    claims.append((
+        "the recovery hysteresis",
+        r"\b%d\b" % hyst,
+        "the governor contract promotes only after %d clean commands"
+        % hyst))
+    hold = plant["recovery"]["hold_to_home_ticks"]
+    claims.append((
+        "the hold-to-home delay",
+        r"\b%d ticks\b" % hold,
+        "the manifest retracts to home after %d ticks in HOLD" % hold))
+
+    # The watchdog.
+    watchdog = plant["timing"]["watchdog_ticks"]
+    claims.append((
+        "the watchdog's trip time",
+        r"\b%d ticks\b" % watchdog,
+        "the manifest's watchdog trips after %d ticks" % watchdog))
+
+    # The dead-man lease, in MILLISECONDS: ticks times the tick period.
+    lease_ticks = contract["governor"]["deadman"]["lease_ticks"]
+    period_us = contract["timing"]["period_us"]
+    lease_ms = lease_ticks * period_us // 1000
+    claims.append((
+        "the dead-man lease",
+        r"\b%d ms\b" % lease_ms,
+        "the contract's lease is %d ticks of %d us = %d ms"
+        % (lease_ticks, period_us, lease_ms)))
+
+    # The coherence window.
+    gap = contract["governor"]["deadman"]["coherence_max_gap"]
+    claims.append((
+        "the coherence window",
+        r"(?:\\Delta|Δ)\s*c\s*(?:\\le|≤|<=)\s*%d\b" % gap,
+        "the contract allows a coherence gap of %d" % gap))
+
+    # The flight recorder's ring and its page size.
+    event_cap = _macro_int(protocol, "LATCH_GOV_EVENT_CAPACITY")
+    claims.append((
+        "the flight recorder's ring",
+        r"\b%d-entry\b" % event_cap,
+        "the shipped header's event ring holds %d entries" % event_cap))
+    dump_max = _macro_int(protocol, "LATCH_GOV_EVENT_DUMP_MAX")
+    claims.append((
+        "the flight recorder's page size",
+        r"\(%d\)" % dump_max,
+        "the shipped header's dump max is %d entries per call" % dump_max))
+
+    # The wire frame's size -- asserted by the shipped header, so the
+    # codelab's "32-byte frame" cannot drift away from the ABI.
+    #
+    # The pattern is CONTEXT-SCOPED, not a bare number: the v1 frame and
+    # the v2 frame are both 32 bytes, so a bare "32-byte" pattern would
+    # be satisfied by EITHER one and the two claims would be the same
+    # claim wearing two hats.  So the v1 claim is anchored on the line
+    # that names the `LATH` frame, and the v2 claim on the line that
+    # names protocol v2.
+    v1_size = _static_assert_size(protocol, "latch_wire_frame_t")
+    claims.append((
+        "the wire frame's size",
+        r"\b%d-byte\b[^\n]*\bLATH\b" % v1_size,
+        "the shipped header asserts the frame is %d bytes" % v1_size))
+
+    # The v2 frame's size, from the GUEST's own header -- the other side
+    # of the trust boundary.
+    m = re.search(r"^#define\s+LATCH_WIRE_V2_SIZE\s+(\d+)u?\b",
+                  guest_action, re.M)
+    if not m:
+        fail("guest/latch_action.h does not define LATCH_WIRE_V2_SIZE, so "
+             "the codelab's v2 frame-size claim cannot be derived.")
+    v2_size = int(m.group(1))
+    claims.append((
+        "the GOVERNOR v2 frame's size",
+        r"(?i)\bv2\b[^\n]*\b%d-byte\b" % v2_size,
+        "the guest's own header says the v2 frame is %d bytes" % v2_size))
+
+    # The v2 CRC's coverage: 16 bytes of head plus 12 bytes of tail.
+    crc_head = 16
+    crc_tail = v2_size - 20
+    crc_bytes = crc_head + crc_tail
+    claims.append((
+        "the v2 CRC's coverage",
+        r"\b%d-byte\b" % crc_bytes,
+        "the guest's CRC covers %d bytes of the %d-byte frame"
+        % (crc_bytes, v2_size)))
+
+    # The coherence counter's modulus: the code masks it to 24 bits.
+    m = re.search(r"coherence[^;]*?&[^;]*?(0x[0-9A-Fa-f]{6,8})u", latchd_code)
+    if not m:
+        fail("qnx/latchd.c does not mask the coherence counter, so the "
+             "codelab's modulus claim cannot be derived.")
+    mask = int(m.group(1), 16)
+    modulus_bits = mask.bit_length()
+    claims.append((
+        "the coherence counter's modulus",
+        r"2\^\{%d\}" % modulus_bits,
+        "the supervisor masks the coherence counter to %d bits"
+        % modulus_bits))
+
+    # The bring-up story: the envelope-veto count in the archived run
+    # index.  The index is the evidence; the codelab quotes it.
+    #
+    # The index's table holds four kinds of row: the guest's BOOT
+    # transcript (no counters at all), the RUNS -- the files the archive
+    # names `NN-runN-...`, each of which differs from the one before it
+    # by exactly one fix -- a REJECTED experiment, and the CANONICAL
+    # session.  Only the runs are the story, so only the runs are
+    # read: the archive's own naming convention is the discriminator,
+    # and a run that repeats its predecessor's count (run 3 changed
+    # nothing measurable) contributes no new number.
+    vetoes = []
+    in_table = False
+    for line in run_index.splitlines():
+        if line.strip().startswith("file "):
+            in_table = True
+            continue
+        if not in_table:
+            continue
+        parts = line.split()
+        if len(parts) < 4 or not parts[0].endswith(".txt"):
+            continue
+        if "-run" not in parts[0]:
+            continue
+        try:
+            value = int(parts[3])
+        except ValueError:
+            continue
+        if not vetoes or vetoes[-1] != value:
+            vetoes.append(value)
+    if len(vetoes) < 2:
+        fail("the archived run index does not carry the envelope-veto "
+             "column, so the codelab's bring-up story cannot be derived.")
+    veto_story = r"\s*(?:→|->)\s*".join(str(v) for v in vetoes)
+    claims.append((
+        "the bring-up story's envelope-veto counts",
+        veto_story,
+        "the archived run index records the veto counts %s"
+        % " -> ".join(str(v) for v in vetoes)))
+
+    # --- THE RULE --------------------------------------------------------
+    missing = []
+    for label, pattern, source in claims:
+        if not re.search(pattern, codelab):
+            missing.append("%s (the codelab does not state it; %s)"
+                           % (label, source))
+    if missing:
+        fail("the codelab a judge follows quotes %d number(s) the system "
+             "does not have:\n%s\n"
+             "A codelab whose numbers have drifted away from the code is "
+             "worse than no codelab: a judge follows it, sees something "
+             "different from what it promises, and concludes the system "
+             "does not do what it says."
+             % (len(missing), "\n".join("    - " + m for m in missing)))
+
+    pass_check("the codelab a judge follows quotes the system's REAL "
+               "numbers -- %d claim(s), every one of them DERIVED from the "
+               "signed manifest, the governor contract, the shipped "
+               "headers, the code or the evidence archive: %s"
+               % (len(claims), ", ".join(label for label, _p, _s in claims)))
 
 
 def verify_no_baked_home_paths():

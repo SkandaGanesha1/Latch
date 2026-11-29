@@ -3224,6 +3224,153 @@ MUTATIONS = [
      "can be a stale one from an earlier build",
      "qnx/Makefile",
      [("check-asan: host-sim\n", "check-asan:\n")]),
+    # ===================== CI-EXPANSION-C: THE SKIPS =====================
+    #
+    # The v13 audit's blind spot 2: a gate that could not run printed
+    # "[CONSISTENCY PASS] ... skipping ..." -- a PASS that is really a
+    # SKIP, indistinguishable from a check that ran and passed.
+    #
+    # A skip is now a THIRD OUTCOME: it is counted, it names the file
+    # that declares it, it carries a REASON, and the summary prints
+    # every one of them.  The reasons live in
+    # `tools/consistency_skips.tsv` -- DATA, not code -- and these five
+    # mutations take that policy apart, one RULE at a time:
+    #
+    #   1. the register must DECLARE every check that can skip;
+    #   2. every entry must carry a reason;
+    #   3. an entry must not name a check that does not exist;
+    #   4. the reason must NAME THE BLOCKER; and
+    #   5. one check must not be declared twice.
+
+    ("CI-EXPANSION-C: a check that can skip is not declared in the "
+     "register, so the blind spot is back in the gap it was supposed "
+     "to have left",
+     "tools/consistency_skips.tsv",
+     [("qnx/latch_rpi4.build\tthe payload-existence check resolves every "
+       "vdev and shared library this build file ships against "
+       "$QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a "
+       "licensed product this machine has not sourced, so the check "
+       "cannot run here\n", "")]),
+
+    ("CI-EXPANSION-C: an entry carries NO REASON, so the limitation is "
+     "recorded but not explained",
+     "tools/consistency_skips.tsv",
+     [("qnx/latch_qemu.build\tthe payload-existence check resolves every "
+       "vdev and shared library this build file ships against "
+       "$QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a "
+       "licensed product this machine has not sourced, so the check "
+       "cannot run here\n",
+       "qnx/latch_qemu.build\t\n")]),
+
+    ("CI-EXPANSION-C: the register names a check this tree does not "
+     "have, so it keeps a name that no longer means anything",
+     "tools/consistency_skips.tsv",
+     [("qnx/latch_rpi4.build\tthe payload-existence check resolves every "
+       "vdev and shared library this build file ships against "
+       "$QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a "
+       "licensed product this machine has not sourced, so the check "
+       "cannot run here\n",
+       "qnx/latch_rpi4.build\tthe payload-existence check resolves every "
+       "vdev and shared library this build file ships against "
+       "$QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a "
+       "licensed product this machine has not sourced, so the check "
+       "cannot run here\n"
+       "qnx/latch_nonexistent.build\tthe payload-existence check resolves "
+       "every vdev and shared library this build file ships against "
+       "$QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a "
+       "licensed product this machine has not sourced, so the check "
+       "cannot run here\n")]),
+
+    ("CI-EXPANSION-C: the reason does not name WHAT BLOCKS the check, so "
+     "it is an assertion rather than an excuse",
+     "tools/consistency_skips.tsv",
+     [("qnx/latch_qemu_governor.build\tthe payload-existence check "
+       "resolves every vdev and shared library this build file ships "
+       "against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is "
+       "a licensed product this machine has not sourced, so the check "
+       "cannot run here\n",
+       "qnx/latch_qemu_governor.build\tnot available here\n")]),
+
+    ("CI-EXPANSION-C: one check is declared TWICE, so no reader can tell "
+     "which reason the gate meant",
+     "tools/consistency_skips.tsv",
+     [("qnx/latch_rpi4.build\tthe payload-existence check resolves every "
+       "vdev and shared library this build file ships against "
+       "$QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a "
+       "licensed product this machine has not sourced, so the check "
+       "cannot run here\n",
+       "qnx/latch_rpi4.build\tthe payload-existence check resolves every "
+       "vdev and shared library this build file ships against "
+       "$QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a "
+       "licensed product this machine has not sourced, so the check "
+       "cannot run here\n"
+       "qnx/latch_rpi4.build\tthe payload-existence check resolves every "
+       "vdev and shared library this build file ships against "
+       "$QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a "
+       "licensed product this machine has not sourced, so the check "
+       "cannot run here\n")]),
+
+    # ===================== CI-EXPANSION-C: THE CODELAB ===================
+    #
+    # The v13 audit's blind spot 7: `codelab/dead-mans-handle.md` is the
+    # document a judge FOLLOWS, and it was the one judge-facing document
+    # no gate read.  Every number it quotes is now DERIVED -- from the
+    # signed manifest, the governor contract, the shipped headers, the
+    # code and the evidence archive -- so these mutations drift the
+    # CODELAB away from the system and the build notices.
+    #
+    # The last three drift the SOURCE away from the CODELAB, which is
+    # the other direction and the one that matters: a codelab that
+    # quotes a number the system no longer has is a judge following
+    # instructions that do not describe the machine in front of them.
+
+    ("CI-EXPANSION-C: the codelab puts the ingest on the WRONG CPU, so a "
+     "judge follows it and pins the wrong process",
+     "codelab/dead-mans-handle.md",
+     [("on `_cpu-1`", "on `_cpu-9`")]),
+
+    ("CI-EXPANSION-C: the codelab quotes the WRONG lookahead horizon, so "
+     "the envelope a judge measures is not the envelope the system "
+     "applies",
+     "codelab/dead-mans-handle.md",
+     [("the 10-tick forward lookahead envelope",
+       "the 12-tick forward lookahead envelope")]),
+
+    ("CI-EXPANSION-C: the codelab's bring-up story quotes envelope-veto "
+     "counts the evidence archive does not contain",
+     "codelab/dead-mans-handle.md",
+     [("`51 \u2192 48 \u2192 27 \u2192 7`", "`51 \u2192 48 \u2192 27 \u2192 6`")]),
+
+    ("CI-EXPANSION-C: the codelab quotes a dead-man lease the contract "
+     "does not have",
+     "codelab/dead-mans-handle.md",
+     [("100 ms countdown lease", "200 ms countdown lease")]),
+
+    ("CI-EXPANSION-C: the codelab quotes a flight-recorder page size the "
+     "shipped header does not have",
+     "codelab/dead-mans-handle.md",
+     [("`LATCH_GOV_EVENT_DUMP_MAX` (64) entries per call",
+       "`LATCH_GOV_EVENT_DUMP_MAX` (32) entries per call")]),
+
+    ("CI-EXPANSION-C: the SHIPPED HEADER's dump page size changes and "
+     "the codelab keeps the old number -- the codelab and the ABI drift "
+     "apart",
+     "qnx/latch_protocol.h",
+     [("#define LATCH_GOV_EVENT_DUMP_MAX 64u",
+       "#define LATCH_GOV_EVENT_DUMP_MAX 32u")]),
+
+    ("CI-EXPANSION-C: the SUPERVISOR's coherence mask changes and the "
+     "codelab keeps the old modulus -- the codelab and the code drift "
+     "apart",
+     "qnx/latchd.c",
+     [("& 0x00FFFFFFu;", "& 0x0FFFFFFFu;")]),
+
+    ("CI-EXPANSION-C: the GUEST's own wire-v2 frame grows and the "
+     "codelab keeps the old size -- the two sides of the trust boundary "
+     "drift apart",
+     "guest/latch_action.h",
+     [("#define LATCH_WIRE_V2_SIZE       32u",
+       "#define LATCH_WIRE_V2_SIZE       36u")]),
 ]
 
 

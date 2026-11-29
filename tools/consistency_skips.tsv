@@ -1,0 +1,34 @@
+# THE CONSISTENCY-SKIP REGISTER
+#
+# Every check this tree ships that CANNOT RUN without the QNX Software
+# Development Platform must be listed here, with a PROSE REASON.
+#
+# The gate `tools/consistency_check.py` reads this file and fails if:
+#
+#   * a check that cannot run here is missing from this register -- so
+#     the blind spot is on the record instead of in a gap;
+#   * an entry carries no reason, or a reason that does not name WHAT
+#     BLOCKS the check.  A class name is a *classification*; a reason is
+#     an *excuse*; and the difference between a recorded limitation and
+#     a gap is exactly the reason;
+#   * an entry names a check this tree does not have, so the register
+#     keeps a name that no longer means anything; or
+#   * a check that skipped did not declare itself here -- so a skip can
+#     never be silent.
+#
+# A SKIP IS NOT A PASS.  Before this register existed, a check that
+# could not run printed "[CONSISTENCY PASS] ... skipping ..." -- a PASS
+# that was really a SKIP, indistinguishable from a check that ran and
+# passed.  A skip is now a THIRD OUTCOME: it is counted, it names this
+# file, and the summary prints every one of them.
+#
+# FORMAT: label <TAB> reason
+#
+# The label is the file whose payload-existence check cannot run.  A
+# line whose first non-blank character is `#` is a comment.
+
+qnx/latch_qemu.build	the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+qnx/latch_qemu_governor.build	the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+qnx/latch_qemu_infer.build	the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+qnx/latch_qemu_fbprobe.build	the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+qnx/latch_rpi4.build	the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here

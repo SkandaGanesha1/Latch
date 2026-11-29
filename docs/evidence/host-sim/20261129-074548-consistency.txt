@@ -22,13 +22,13 @@ exit status: 0
 [CONSISTENCY PASS] Manifest protocol 'LATH' version 1 verified
 [CONSISTENCY PASS] Manifest envelope bounds [-1000, 1000], home 0, and 1 keepout intervals valid
 [CONSISTENCY PASS] C protocol header constants, devctls & paths aligned
-[CONSISTENCY PASS] qnx/latch_qemu.build: SDP sysroot not in the environment ($QNX_TARGET unset) - skipping the payload-existence check
+[CONSISTENCY SKIP] qnx/latch_qemu.build did not run: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] QEMU virt buildfile EL2 flags, vdev DLLs, secpolpush, qvm unconstrained runmask, pipe/slogger2 & guest image/initrd verified
-[CONSISTENCY PASS] qnx/latch_qemu_governor.build: SDP sysroot not in the environment ($QNX_TARGET unset) - skipping the payload-existence check
+[CONSISTENCY SKIP] qnx/latch_qemu_governor.build did not run: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] Opt-in GOVERNOR QEMU profile selects one schema-3 contract for latchd/latchlog/ingest and packages v2 guest initrd
-[CONSISTENCY PASS] qnx/latch_qemu_infer.build: SDP sysroot not in the environment ($QNX_TARGET unset) - skipping the payload-existence check
+[CONSISTENCY SKIP] qnx/latch_qemu_infer.build did not run: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] Experimental in-guest inference profile: same signed contract, read-only asset disk, typed guest launch, heartbeat below the deadman lease
-[CONSISTENCY PASS] qnx/latch_qemu_fbprobe.build: SDP sysroot not in the environment ($QNX_TARGET unset) - skipping the payload-existence check
+[CONSISTENCY SKIP] qnx/latch_qemu_fbprobe.build did not run: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] C-2b notification-list locking: every resource manager that touches an iofunc notification list (latch_fb_sink.c) reaches it only through the locked wrappers -- the library's trigger walks and unlinks the armed list and its remove walks and frees it with no mutex of its own, so the notify call runs with the list locked, a lock that cannot be taken refuses the operation, and the two lock families are never held together
 [CONSISTENCY PASS] C-2 resource manager locking: every resource manager (latch_fb_sink.c, latch_guestd.c, latchd.c) reaches the iofunc library only through the locked wrappers -- the iofunc call runs with the device's shared attribute locked, a lock that cannot be taken refuses the operation, and the lock is released on the error path too
 [CONSISTENCY PASS] C-1 first reader: the decision is shared, host-tested and atomic -- a probe and a refused open do not consume the first-reader slot, the first GRANTED reader is the first reader, and the decision and the backlog discard are one critical section
@@ -76,7 +76,7 @@ exit status: 0
 [CONSISTENCY PASS] U-4 report: the archived LATENCY.md states N >= 10^6, the machine, p50/p99/max, the TCG caveat, and disclaims the WCET reading
 [CONSISTENCY PASS] U-4 report: the archived LATENCY.md is byte-for-byte what the generator produces from the raw target report it carries (the summary cannot drift away from the measurement)
 [CONSISTENCY PASS] U-4 plan: the row is VERIFIED and quotes the archive's own sample count (2124938), so the plan cannot claim a measurement the evidence does not carry
-[CONSISTENCY PASS] qnx/latch_rpi4.build: SDP sysroot not in the environment ($QNX_TARGET unset) - skipping the payload-existence check
+[CONSISTENCY SKIP] qnx/latch_rpi4.build did not run: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] RPi4 buildfile el1-host, BCM2711 I2C IRQ 149, secpolpush, qvm unconstrained runmask, pipe/slogger2, guest image/initrd verified
 [CONSISTENCY PASS] Security policy QNX 8.0 secpolcompile grammar & least-privilege rules verified
 [CONSISTENCY PASS] Guest-lifecycle privilege boundary verified: latch_guestd_t owns only spawn + settypeid:qvm_host_t, the guest-control channel is its own type, and the operator shell still cannot actuate
@@ -110,7 +110,7 @@ exit status: 0
 [CONSISTENCY PASS] The evidence README embeds the run index as it stands (27 line(s))
 [CONSISTENCY PASS] The derived on-target numbers agree with the raw capture they were derived from (20261125-090128-status.txt)
 [CONSISTENCY PASS] README.md and docs/LATCH-implementation.md quote the archived on-target decision latency, each figure bound to its label (last 64 cyc / 1024 ns, max 40323 cyc / 645168 ns)
-[CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/host-sim/ instead of quoting its load-dependent latency (3176 ns across 1 archived capture(s))
+[CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/host-sim/ instead of quoting its load-dependent latency (1894 ns across 1 archived capture(s))
 [CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/governor/LATENCY.md instead of quoting its figures (the U-4 measurement is regenerated, so a copied number would rot silently)
 [CONSISTENCY PASS] README.md's reproducibility card names every QSC package id + version the SBOM declares (8 package(s))
 [CONSISTENCY PASS] Every QSC package id + version the SBOM declares is installed on this workstation (checked against /home/skanda/qnx800/.packages/metadata)
@@ -127,7 +127,7 @@ exit status: 0
 [CONSISTENCY PASS] There is exactly ONE canonical video storyboard (DEMO_VIDEO_SCRIPT.md); every other video document is a SUPERSEDED banner naming it
 [CONSISTENCY PASS] Every `latchctl` verb a document names is a verb the CLI actually has (11 verb(s) derived from qnx/latchctl.c)
 [CONSISTENCY PASS] Every quarantined artefact carries the inline 'WITHDRAWN -- NOT EVIDENCE' banner in its own first lines, and the archival tool writes it
-[CONSISTENCY PASS] NEW-DOC-6: no shipped file names ONE person's home directory (195 files scanned; `docs/evidence/` excluded because it is the RECORD of where the measurement happened), and the three build inputs -- llama.cpp, the language model and the guest kernel Image -- DERIVE their defaults from the user's own home directory so the environment can override them
+[CONSISTENCY PASS] NEW-DOC-6: no shipped file names ONE person's home directory (196 files scanned; `docs/evidence/` excluded because it is the RECORD of where the measurement happened), and the three build inputs -- llama.cpp, the language model and the guest kernel Image -- DERIVE their defaults from the user's own home directory so the environment can override them
 [CONSISTENCY PASS] CI reaches every check and every documented measurement this tree ships that the runner can run -- 64 obligation(s) derived from qnx/Makefile and the documentation, 39 reached by .github/workflows/ci.yml, 25 exempt with a stated reason; the external tool classes the CI runner provides are CROSS. The derived table:
     check                            reached          needs nothing
     check-asan                       reached          needs nothing
@@ -197,5 +197,13 @@ exit status: 0
     latch-ingest     governor_wire.c, latch_ingest.c, latch_manifest.c
     latchctl         latch_manifest.c, latchctl.c
     latchd           gov_gate_precheck.c, gov_homeostat.c, governor_policy.c, latch_feedback.c, latch_feedback_pub.c, latch_ipc.c, latch_manifest.c, latchd.c
+
+[CONSISTENCY SUMMARY] 5 check(s) SKIPPED. A SKIP IS NOT A PASS: it is a check that did not run on this machine. Each one is declared in tools/consistency_skips.tsv, with the reason it could not run.
+    - qnx/latch_qemu.build: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+    - qnx/latch_qemu_governor.build: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+    - qnx/latch_qemu_infer.build: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+    - qnx/latch_qemu_fbprobe.build: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+    - qnx/latch_rpi4.build: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+[CONSISTENCY PASS] the codelab a judge follows quotes the system's REAL numbers -- 17 claim(s), every one of them DERIVED from the signed manifest, the governor contract, the shipped headers, the code or the evidence archive: the ingest's CPU, the supervisor's CPU, the envelope's lookahead horizon, the PCA9685's I2C address, the evidence tape's capacity, the recovery hysteresis, the hold-to-home delay, the watchdog's trip time, the dead-man lease, the coherence window, the flight recorder's ring, the flight recorder's page size, the wire frame's size, the GOVERNOR v2 frame's size, the v2 CRC's coverage, the coherence counter's modulus, the bring-up story's envelope-veto counts
 
 [SUCCESS] All architectural consistency checks PASSED with 0 errors.

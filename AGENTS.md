@@ -2788,6 +2788,93 @@ between "nothing right now", "something went wrong" and "stop".
 
 ---
 
+### 4r. Facts about WHAT DID NOT RUN (CI-EXPANSION-C)
+
+- **A SKIP IS NOT A PASS.** This is the third outcome, and it has to
+  be a **third outcome** — not a pass with a caveat in its text, and
+  not a pass that is simply absent. Before this, five checks printed
+  `[CONSISTENCY PASS] ... skipping the payload-existence check` on a
+  machine without the QNX SDP: a **PASS** that was really a **SKIP**,
+  and a reader counting PASS lines could not tell the difference. Now
+  they print `[CONSISTENCY SKIP] <label> did not run: <reason>`, they
+  are **counted**, and the run ends with a summary that lists every
+  one:
+
+  ```
+  [CONSISTENCY SUMMARY] 5 check(s) SKIPPED. A SKIP IS NOT A PASS: ...
+      - qnx/latch_qemu.build: ...
+      - qnx/latch_qemu_governor.build: ...
+      ...
+  ```
+
+- **THE REASONS LIVE IN A DATA FILE: `tools/consistency_skips.tsv`.**
+  Not in the gate. A policy list belongs in one reviewable place, and
+  the mutation battery has to be able to take the policy apart without
+  taking the gate apart — so the register is DATA (`label<TAB>reason`),
+  exactly like `tools/ci_exemptions.tsv`, its sibling for the CI
+  blind-spot gate. The gate reads it at the **START** of the run,
+  because a check may skip *while* the gates are running: the reason
+  has to be on the record **before** the check declines to run.
+
+- **A REASON HAS TO NAME THE BLOCKER.** The register's loader rejects
+  a reason that does not mention `QNX_TARGET` or `SDP`. "Not available
+  here" is an **assertion**; "$QNX_TARGET is unset" is an **excuse**.
+  The difference between a recorded limitation and a gap is exactly
+  the reason, so a reason that names nothing is not a reason.
+
+- **THE REGISTER IS CHECKED FOR COMPLETENESS, AGAINST A DERIVED SET.**
+  The set of checks that *can* skip is not written down — it is
+  collected as the gate runs: every build file whose payload-existence
+  check is conditional on the SDP records itself, whether or not this
+  machine has an SDP. So a check that can skip cannot be **undeclared**,
+  and an entry for a check that does not exist is a **stale name** that
+  keeps a hole open.
+
+- **THE CODELAB A JUDGE FOLLOWS IS NOW GATED — AND ITS NUMBERS ARE
+  DERIVED, NOT TRANSCRIBED.** `codelab/dead-mans-handle.md` was the
+  one judge-facing document no gate read. The gate derives **17
+  claims** out of the signed manifest, the governor contract, the
+  shipped headers, the code and the evidence archive, and requires the
+  codelab to state each one: the two CPUs, the lookahead horizon, the
+  PCA9685 address, the tape capacity, the recovery hysteresis, the
+  hold-to-home delay, the watchdog, the dead-man lease in
+  milliseconds, the coherence window, the flight recorder's ring and
+  page size, the v1 and v2 frame sizes, the v2 CRC's coverage, the
+  coherence modulus, and the archived bring-up story's envelope-veto
+  counts.
+
+  **DERIVED, NOT TRANSCRIBED, IS THE WHOLE POINT.** If the manifest's
+  lookahead changes from 10 to 12, the codelab's "10-tick" stops
+  matching and the build fails — and nobody has to remember to update
+  a document. A codelab whose numbers have drifted away from the code
+  is worse than no codelab: a judge follows it, sees something
+  different from what it promises, and concludes the system does not
+  do what it says.
+
+- **THE v1 AND THE v2 FRAME-SIZE CLAIMS ARE CONTEXT-SCOPED, BECAUSE
+  BOTH FRAMES ARE 32 BYTES.** The first version of the gate matched a
+  bare "32-byte" for each of them — so the two claims were the same
+  claim wearing two hats, and a codelab that quoted the v2 size in the
+  wrong place would still have satisfied the v1 claim. The v1 claim is
+  now anchored on the line that names the `LATH` frame and the v2 claim
+  on the line that names protocol v2. A claim that cannot fail on its
+  own is not a claim.
+
+- **THE MUTATIONS ARE THIRTEEN, ONE PER RULE.** Five on the register:
+  a check that can skip is not declared; an entry carries no reason;
+  the register names a check that does not exist; the reason does not
+  name the blocker; one check is declared twice. Five that drift the
+  **codelab** away from the system: the wrong CPU, the wrong lookahead
+  horizon, the wrong bring-up story, the wrong lease, the wrong page
+  size. Three that drift the **source** away from the codelab: the
+  shipped header's dump page size changes, the supervisor's coherence
+  mask changes, and the guest's own wire-v2 frame grows. The last
+  three are the direction that matters — a codelab that quotes a
+  number the system no longer has is a judge following instructions
+  that do not describe the machine in front of them.
+
+---
+
 ## 5. What this project must never claim
 
 - No ASIL / SIL / ISO 26262 / IEC 61508 / IEC 62304 certification claim.
