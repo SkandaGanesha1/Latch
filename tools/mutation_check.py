@@ -3213,11 +3213,18 @@ MUTATIONS = [
      "producer -- so only the FILE relation can catch it",
      "qnx/Makefile",
      [("check-guest-initrd: guest-initrd\n"
-       "\t@if [ -z \"$(GUEST_INITRD)\" ] || [ ! -f \"$(GUEST_INITRD)\" ]; then \\\n"
-       "\t\techo \"ERROR: GUEST_INITRD is missing ('$(GUEST_INITRD)'). Run 'make guest-initrd' first.\"; \\",
+       "\t@if [ ! -f \"$(GUEST_INITRD)\" ]; then \\\n"
+       "\t\techo \"ERROR: the SHIPPED guest initramfs is missing "
+       "('$(GUEST_INITRD)').\"; \\\n"
+       "\t\techo \"       It is a tracked artefact; restore it from git, or "
+       "rebuild it\"; \\\n"
+       "\t\techo \"       with 'make guest-initrd-ship'.\"; \\\n",
        "check-guest-initrd:\n"
-       "\t@if [ -z \"$(GUEST_INITRD)\" ] || [ ! -f \"$(GUEST_INITRD)\" ]; then \\\n"
-       "\t\techo \"ERROR: GUEST_INITRD is missing ('$(GUEST_INITRD)').\"; \\")]),
+       "\t@if [ ! -f \"$(GUEST_INITRD)\" ]; then \\\n"
+       "\t\techo \"ERROR: the SHIPPED guest initramfs is missing "
+       "('$(GUEST_INITRD)').\"; \\\n"
+       "\t\techo \"       It is a tracked artefact; restore it from git.\"; "
+       "\\\n")]),
 
     # ===================== CI-EXPANSION-B: THE SANITIZERS ==================
     #
@@ -3775,6 +3782,79 @@ MUTATIONS = [
      "tools/consistency_check.py",
      [(r'_FIGURE_NUMBER = (r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)")',
        r'_FIGURE_NUMBER = (r"(?:\d+(?:[.,]\d+)?)")')]),
+
+    # ============= SHIPPED-ARTEFACT: A BUILD MUST NOT OVERWRITE IT =======
+    #
+    # The guest initramfs is a TRACKED binary, and a cross-compiled
+    # binary is TOOLCHAIN-DEPENDENT: the compiler identifies itself in
+    # the ELF's `.comment` section, so the hosted runner's GCC produces
+    # different bytes from the author's even from identical sources.
+    #
+    # The build used to write the tracked path DIRECTLY.  On the hosted
+    # runner that left the checkout holding a DIFFERENT binary than the
+    # repository ships, and the on-target archive's provenance -- which
+    # names the shipped binary by digest -- then looked STALE when it
+    # was not.  The gate was right and the build was wrong.
+    #
+    # Four rules, four mutations: the build output is a different file;
+    # the build does not touch the shipped path; exactly one target
+    # refreshes the shipped artefact; and the check COMPARES the two.
+
+    ("SHIPPED-ARTEFACT: the build output and the shipped initramfs are the "
+     "SAME file, so a build overwrites the artefact the repository ships",
+     "qnx/Makefile",
+     [("GUEST_INITRD_BUILD ?= $(BUILD_DIR)/guest-linux-guest.initrd",
+       "GUEST_INITRD_BUILD ?= $(GUEST_INITRD)")]),
+
+    ("SHIPPED-ARTEFACT: the `guest-initrd` build writes the SHIPPED path "
+     "directly, so the hosted runner's rebuild replaces the repository's "
+     "binary with the builder's",
+     "qnx/Makefile",
+     [("gzip -n -9 > $(abspath $(GUEST_INITRD_BUILD))",
+       "gzip -n -9 > $(abspath $(GUEST_INITRD))")]),
+
+    ("SHIPPED-ARTEFACT: the `guest-initrd-ship` target is gone, so there "
+     "is no way to refresh the shipped artefact as a deliberate ACT",
+     "qnx/Makefile",
+     [("guest-initrd-ship: guest-initrd\n", "")]),
+
+    ("SHIPPED-ARTEFACT: the target that refreshes the shipped artefact is "
+     "RENAMED, so the rule that names the one target allowed to write the "
+     "tracked path no longer matches",
+     "qnx/Makefile",
+     [("guest-initrd-ship: guest-initrd\n", "guest-initrd-refresh: guest-initrd\n")]),
+
+    ("SHIPPED-ARTEFACT: `check-guest-initrd` does not COMPARE the shipped "
+     "initramfs with a fresh build, so nothing notices when the shipped "
+     "artefact drifts away from the sources",
+     "qnx/Makefile",
+     [("python3 ../tools/verify_guest_initrd_freshness.py $(GUEST_INITRD) "
+       "$(GUEST_INITRD_BUILD)", ":")]),
+
+    ("SHIPPED-ARTEFACT: the freshness checker cannot tell a STALE "
+     "artefact from a DIFFERENT TOOLCHAIN, so it would fail every run on "
+     "a different compiler -- and be deleted",
+     "tools/verify_guest_initrd_freshness.py",
+     [("The shipped guest initramfs is STALE:",
+       "The shipped guest initramfs is NOT-STALE:"),
+      ("is a DIFFERENT TOOLCHAIN, not a stale artefact",
+       "is a NOT-A-TOOLCHAIN, and a stale artefact")]),
+
+    ("SHIPPED-ARTEFACT: CI RUNS the target that refreshes the tracked "
+     "initramfs, so the job leaves the checkout holding a DIFFERENT binary "
+     "than the repository ships -- and the on-target archive's provenance, "
+     "which names the shipped binary by digest, then looks stale when it "
+     "is not",
+     ".github/workflows/ci.yml",
+     [("          make -C qnx check-guest-initrd\n",
+       "          make -C qnx guest-initrd-ship\n"
+       "          make -C qnx check-guest-initrd\n")]),
+
+    ("SHIPPED-ARTEFACT: the exemption that keeps the artefact-refresh "
+     "target off the CI runner is DELETED, so the target that rewrites a "
+     "tracked artefact is no longer even on the record",
+     "tools/ci_exemptions.tsv",
+     [("guest-initrd-ship\tRECORD\t", "guest-initrd-refresh\tRECORD\t")]),
 ]
 
 

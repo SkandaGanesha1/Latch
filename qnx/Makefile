@@ -84,7 +84,7 @@ GUESTD_BIN    := $(OUT_DIR)/latch_guestd
 MANIFEST_OBJ  := $(OUT_DIR)/latch_manifest.o
 IPC_OBJ       := $(OUT_DIR)/latch_ipc.o
 
-.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check clean dirs qemu guest-initrd guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check
+.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check
 
 ifeq ($(GUESTD_OK),1)
 all: $(LATCHD_BIN) $(INGEST_BIN) $(LATCHCTL_BIN) $(LATCHLOG_BIN) $(VERIFY_BIN) $(GUESTD_BIN)
@@ -886,25 +886,66 @@ qemu:
 SOURCE_DATE_EPOCH ?= 1700000000
 GOVERNOR_GUEST_INITRD ?= $(BUILD_DIR)/governor-linux-guest.initrd
 
+# THE SHIPPED ARTEFACT AND THE BUILD OUTPUT ARE TWO DIFFERENT FILES.
+#
+# `$(GUEST_INITRD)` is the TRACKED `../guest/linux-guest.initrd`: the one
+# the repository SHIPS, the one the build files package into the IFS, and
+# the one the archived on-target session's provenance names by digest.
+#
+# `$(GUEST_INITRD_BUILD)` is where the compiler's output goes.  The build
+# used to write the tracked path DIRECTLY, and that was a defect with two
+# faces:
+#
+#   * a build overwrote a TRACKED artefact, so a CI job that compiled the
+#     guest left the checkout holding a DIFFERENT binary than the one the
+#     repository ships -- and every later check then verified a tree that
+#     was not the tree being shipped;
+#   * the on-target capture's provenance (the guest binary's SHA-256) was
+#     compared against the tree's initramfs, so the hosted runner's
+#     rebuild made the gate report that the ARCHIVE was stale when the
+#     archive was not.  The gate was right and the build was wrong.
+#
+# THE REPRODUCIBILITY CLAIM IS NOW EXACT.  The previous revision said the
+# build is "REPRODUCIBLE ... so rebuilding it leaves the tree
+# byte-identical".  That is true for a GIVEN toolchain and FALSE across
+# toolchains, and the reason is in the binary: the compiler identifies
+# itself in the ELF's `.comment` section ("GCC: (GNU) 16.2.1 ..."), so a
+# different compiler produces different bytes even from identical sources.
+# The hosted runner's GCC is not the author's GCC.  The build is therefore
+# byte-identical for the toolchain that produced the shipped artefact, and
+# `check-guest-initrd` says so out loud instead of pretending otherwise.
+GUEST_INITRD_BUILD ?= $(BUILD_DIR)/guest-linux-guest.initrd
+
 guest-initrd:
 	@mkdir -p $(BUILD_DIR)/guest-initramfs/dev $(BUILD_DIR)/guest-initramfs/proc $(BUILD_DIR)/guest-initramfs/sys
 	aarch64-linux-gnu-gcc -nostdlib -ffreestanding -static -O2 -Wall -Wextra -Werror ../guest/latch_guest_init.c -o $(BUILD_DIR)/guest-initramfs/init
 	chmod +x $(BUILD_DIR)/guest-initramfs/init
-	# REPRODUCIBLE: the initramfs is a TRACKED binary, so it must be
-	# byte-identical every time it is built.
+	# REPRODUCIBLE FOR A GIVEN TOOLCHAIN: the entry mtimes are pinned to
+	# SOURCE_DATE_EPOCH, gzip omits the name and the timestamp, and the
+	# file order is sorted, so nothing about the FILESYSTEM reaches the
+	# output.  What does reach it is the COMPILER: it identifies itself in
+	# the ELF's `.comment` section, so a different compiler yields
+	# different bytes from identical sources.
 	#
 	# The previous revision used `gzip -9`, which embeds the INPUT's
 	# modification time in the gzip header, and `cpio --format=newc`, which
-	# embeds each FILE's mtime. So every rebuild produced a different tracked
+	# embeds each FILE's mtime. So every rebuild produced a different
 	# binary even when the source was unchanged -- and the archive's
 	# initramfs forensics could not be reproduced from the source.
-	#
-	# `gzip -n` omits the name and timestamp; the entry mtimes are pinned to
-	# SOURCE_DATE_EPOCH (GNU cpio's --reproducible handles device numbers and
-	# inode renumbering, NOT the mtimes); and the file order is sorted so it
-	# does not depend on the filesystem's directory order.
-	(cd $(BUILD_DIR)/guest-initramfs && find . -exec touch -h -d "@$(SOURCE_DATE_EPOCH)" {} + && find . -print0 | LC_ALL=C sort -z | cpio --null --create --format=newc --reproducible --quiet 2>/dev/null) | gzip -n -9 > $(abspath $(GUEST_INITRD))
-	@ls -lh $(GUEST_INITRD)
+	(cd $(BUILD_DIR)/guest-initramfs && find . -exec touch -h -d "@$(SOURCE_DATE_EPOCH)" {} + && find . -print0 | LC_ALL=C sort -z | cpio --null --create --format=newc --reproducible --quiet 2>/dev/null) | gzip -n -9 > $(abspath $(GUEST_INITRD_BUILD))
+	@ls -lh $(GUEST_INITRD_BUILD)
+
+# THE DELIBERATE REFRESH OF THE SHIPPED ARTEFACT.
+#
+# Refreshing a tracked binary is an ACT, not a side effect of a build, so
+# it has its own target and its own name.  Everything that BUILDS writes to
+# the build directory; only this target writes to the tracked path.
+guest-initrd-ship: guest-initrd
+	@cp -f $(GUEST_INITRD_BUILD) $(GUEST_INITRD)
+	@echo "[GUEST-INITRD] shipped $(GUEST_INITRD) from $(GUEST_INITRD_BUILD)"
+	@echo "[GUEST-INITRD] the archived on-target session names the guest binary"
+	@echo "[GUEST-INITRD] by digest, so a refreshed guest means the archive is"
+	@echo "[GUEST-INITRD] STALE: re-run 'make -C qnx evidence-on-target'."
 
 # Separate freestanding /init image. The default LATCH guest initrd remains v1.
 guest-governor-initrd:
@@ -929,15 +970,29 @@ check-guest-image:
 # AArch64 cross compiler -- the dependency is the Makefile's own words,
 # not a list somebody maintained by hand.
 #
-# `guest-initrd` writes the TRACKED `../guest/linux-guest.initrd`, and
-# the build is REPRODUCIBLE (the entry mtimes are pinned to
-# SOURCE_DATE_EPOCH, gzip omits its timestamp, and cpio's file order is
-# sorted), so rebuilding it leaves the tree byte-identical.
+# `check-guest-initrd` builds the guest into the BUILD DIRECTORY and then
+# asks the shipped artefact's freshness question, toolchain-aware:
+#
+#   * the rebuild is byte-identical to the shipped file -> the shipped
+#     file IS what this toolchain builds, so it is fresh;
+#   * the rebuild differs AND the compiler identifies itself
+#     differently -> the TOOLCHAIN differs, so the bytes cannot be
+#     compared, and the check says so instead of pretending;
+#   * the rebuild differs AND the compiler identifies itself the SAME
+#     way -> the shipped file is STALE, and the check fails.
+#
+# The third case is the one that matters: it is what catches a guest
+# source change that was never shipped, and it is what makes the
+# archived session's provenance ("the guest binary this session ran")
+# mean something.
 check-guest-initrd: guest-initrd
-	@if [ -z "$(GUEST_INITRD)" ] || [ ! -f "$(GUEST_INITRD)" ]; then \
-		echo "ERROR: GUEST_INITRD is missing ('$(GUEST_INITRD)'). Run 'make guest-initrd' first."; \
+	@if [ ! -f "$(GUEST_INITRD)" ]; then \
+		echo "ERROR: the SHIPPED guest initramfs is missing ('$(GUEST_INITRD)')."; \
+		echo "       It is a tracked artefact; restore it from git, or rebuild it"; \
+		echo "       with 'make guest-initrd-ship'."; \
 		exit 1; \
 	fi
+	python3 ../tools/verify_guest_initrd_freshness.py $(GUEST_INITRD) $(GUEST_INITRD_BUILD)
 
 check-governor-initrd: guest-governor-initrd
 	@if [ ! -f "$(GOVERNOR_GUEST_INITRD)" ]; then \

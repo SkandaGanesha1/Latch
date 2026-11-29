@@ -101,15 +101,38 @@ jobs:
           # `check-*-initrd` DEPENDS on the producer, so this step cannot
           # pass on an artefact that happens to be lying around: each
           # command below COMPILES the guest for AArch64 and then checks
-          # the initramfs it just built.  (The plain profile rebuilds the
-          # TRACKED `guest/linux-guest.initrd`; the build is reproducible,
-          # so the checkout stays byte-identical.)
+          # the initramfs it just built.
+          #
+          # THE PLAIN PROFILE'S BUILD OUTPUT IS NOT THE SHIPPED ARTEFACT.
+          # `guest/linux-guest.initrd` is a TRACKED binary: the repository
+          # ships it, the build files package it into the IFS, and the
+          # archived on-target session's provenance names it by digest.
+          # The build used to write that tracked path DIRECTLY, and on
+          # this runner that was a defect with two faces: the checkout
+          # was left holding a DIFFERENT binary than the repository
+          # ships, and the on-target archive's provenance then looked
+          # STALE when it was not -- the hosted runner's GCC is not the
+          # author's GCC, and a cross-compiled binary identifies its
+          # compiler in the ELF's .comment section, so the bytes differ
+          # even from identical sources.
+          #
+          # So the build writes to the build directory, the shipped
+          # artefact is refreshed only by the explicit `guest-initrd-ship`
+          # target, and `check-guest-initrd` COMPARES the two: same
+          # compiler + different bytes = the shipped artefact is stale =
+          # FAIL; different compiler = a toolchain difference, which is
+          # reported and not failed.
           make -C qnx check-guest-initrd
           make -C qnx check-governor-initrd
           make -C qnx check-latency-initrd
           # The guest's binary must really be a freestanding static
           # AArch64 ELF -- the verifier says so, and the file says so.
           file qnx/build/guest-governor-initramfs/init
+          # And the TRACKED artefact must be exactly what the repository
+          # ships: a CI job must not leave the checkout holding a
+          # different binary than the one it is testing.
+          git diff --quiet -- guest/linux-guest.initrd \
+            || { echo "::error::the build modified the tracked guest initramfs"; exit 1; }
 
       - name: Measure The Supervisor's Static Stack Frames
         run: |

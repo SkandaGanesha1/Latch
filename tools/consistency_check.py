@@ -10313,6 +10313,212 @@ def verify_documentation_claims():
                % QUARANTINE_BANNER_MARKER)
 
 
+def _targets_writing_the_shipped_artefact(recipes):
+    """The Makefile targets that WRITE to the shipped guest initramfs.
+
+    A "write" is a redirection into the path, or a copy whose
+    DESTINATION is the path.  The IFS recipes pass the path to `mkifs`
+    as an environment variable -- that is a READ, and it must not be
+    mistaken for a write.
+
+    ONE derivation, TWO gates.  The shipped-artefact gate says exactly
+    one target may write the tracked path, and the CI blind-spot gate
+    says CI must not run any of them: a CI job that refreshed the
+    tracked artefact would leave the checkout holding a DIFFERENT
+    binary than the one it is testing.  Two gates that read the same
+    fact must read it from the same place, or they will disagree about
+    it eventually.
+    """
+    def _writes_shipped(recipe_lines):
+        out = []
+        for line in recipe_lines:
+            body = line.strip()
+            if body.startswith("#"):
+                continue
+            # Make's recipe prefixes: `@` (silent), `-` (ignore errors),
+            # and `+` (always run).  They are not part of the command.
+            body = re.sub(r"^[@+-]+", "", body)
+            m = re.search(r"(?<![0-9&])>\s*(.+)$", body)
+            if m and "$(GUEST_INITRD)" in m.group(1):
+                out.append(body)
+                continue
+            m = re.match(r"^(?:cp|install|mv)\b(.*)$", body)
+            if m:
+                words = m.group(1).split()
+                if words and words[-1] == "$(GUEST_INITRD)":
+                    out.append(body)
+        return out
+
+    return sorted(t for t in recipes if _writes_shipped(recipes[t]))
+
+
+def verify_a_build_never_overwrites_a_shipped_artefact():
+    """A build must not write to a TRACKED artefact.
+
+    WHY THIS RULE EXISTS
+    --------------------
+    The plain guest initramfs (`guest/linux-guest.initrd`) is a TRACKED
+    binary: the repository SHIPS it, the build files package it into the
+    IFS, and the archived on-target session's provenance names it by
+    digest.  It is also a CROSS-COMPILED binary, so its bytes are a
+    function of the COMPILER as well as of the source -- the compiler
+    identifies itself in the ELF's `.comment` section:
+
+        $ readelf -p .comment init
+          [     0]  GCC: (GNU) 16.2.1 20260819 (Red Hat Cross 16.2.1-1)
+
+    The build used to write the tracked path DIRECTLY, and that had two
+    faces:
+
+      * a CI job that compiled the guest left the checkout holding a
+        DIFFERENT binary than the one the repository ships, so every
+        later check verified a tree that was not the tree being shipped;
+      * the on-target capture's provenance (the guest binary's SHA-256)
+        was compared with the tree's initramfs, so the hosted runner's
+        rebuild made the gate report that the ARCHIVE was stale when the
+        archive was not.  The gate was right and the build was wrong.
+
+    So the rule is:
+      * the BUILD writes to the build directory;
+      * the TRACKED path is written by ONE named target, and that target
+        exists because refreshing a shipped artefact is an ACT, not a
+        side effect of a build;
+      * the check COMPARE[S] the shipped artefact with a fresh build,
+        TOOLCHAIN-AWARE, so a stale artefact is still caught.
+
+    The toolchain-aware part is the point.  "Same compiler, different
+    bytes" means the SOURCE changed and the shipped artefact was never
+    refreshed -- a real defect, and it fails.  "Different compiler,
+    different bytes" means the TOOLCHAIN changed, which says nothing
+    about the source -- that is reported, not failed.
+    """
+    makefile_path = os.path.join(REPO_ROOT, "qnx", "Makefile")
+    if not os.path.isfile(makefile_path):
+        fail("Required artifact missing: %s" % makefile_path)
+    with io.open(makefile_path, encoding="utf-8", errors="replace") as f:
+        makefile_text = f.read()
+    rules, recipes, variables = parse_makefile(makefile_text)
+
+    shipped_var = variables.get("GUEST_INITRD", "")
+    build_var = variables.get("GUEST_INITRD_BUILD", "")
+    if not shipped_var:
+        fail("qnx/Makefile does not define GUEST_INITRD, so the gate cannot "
+             "tell which initramfs the tree SHIPS from which one it BUILDS.")
+    if not build_var:
+        fail("qnx/Makefile does not define GUEST_INITRD_BUILD. The build "
+             "output and the SHIPPED artefact must be two different files: a "
+             "build that writes the tracked path overwrites the artefact the "
+             "repository ships -- which is how the hosted runner's rebuild "
+             "made the on-target archive look stale when it was not.")
+
+    def _resolve(value, depth=0):
+        """Expand `$(NAME)` references, so a variable that points at
+        another variable is compared with the FILE it names."""
+        if depth > 8:
+            return value
+        def sub(m):
+            name = m.group(1)
+            return variables.get(name, m.group(0))
+        out = re.sub(r"\$\(([A-Za-z0-9_]+)\)", sub, value)
+        return out if out == value else _resolve(out, depth + 1)
+
+    shipped_path = _resolve(shipped_var)
+    build_path = _resolve(build_var)
+    if shipped_path == build_path:
+        fail("qnx/Makefile's GUEST_INITRD and GUEST_INITRD_BUILD name the "
+             "SAME file (%r). A build must not write to a tracked artefact: "
+             "the shipped initramfs is what the archive's provenance names, "
+             "so overwriting it makes every later check verify a tree that "
+             "is not the tree being shipped." % shipped_path)
+
+    # --- R1: THE BUILD MUST NOT WRITE TO THE SHIPPED PATH -----------------
+    #
+    # `$(GUEST_INITRD)` and `$(GUEST_INITRD_BUILD)` are different variable
+    # NAMES, so the exact reference `$(GUEST_INITRD)` (closing parenthesis
+    # included) never matches the build output's name.  That is what makes
+    # the check a check and not a substring search.
+    build_recipe = "\n".join(recipes.get("guest-initrd", []))
+    if "$(GUEST_INITRD)" in build_recipe:
+        fail("qnx/Makefile's `guest-initrd` recipe references the SHIPPED "
+             "path $(GUEST_INITRD). The build must write to "
+             "$(GUEST_INITRD_BUILD) and leave the tracked artefact alone: a "
+             "cross-compiled binary is toolchain-dependent (the compiler "
+             "identifies itself in the ELF's .comment section), so a build "
+             "that overwrites the shipped artefact replaces the repository's "
+             "binary with the builder's -- and the on-target archive's "
+             "provenance, which names the shipped binary by digest, then "
+             "looks stale when it is not.")
+
+    # --- R2: EXACTLY ONE TARGET MAY WRITE TO THE SHIPPED PATH -------------
+    #
+    # The derivation is shared with the CI blind-spot gate, which asserts
+    # that CI must not RUN any of these targets.  See
+    # `_targets_writing_the_shipped_artefact()`.
+    writers = _targets_writing_the_shipped_artefact(recipes)
+    if writers != ["guest-initrd-ship"]:
+        fail("qnx/Makefile's targets that write to the SHIPPED guest "
+             "initramfs are %s; exactly one may: `guest-initrd-ship`. "
+             "Refreshing a tracked artefact is an ACT, so it has its own "
+             "target and its own name -- and a build that does it as a side "
+             "effect overwrites the artefact the repository ships."
+             % (", ".join(writers) if writers else "none"))
+
+    # --- R3: THE CHECK MUST COMPARE, TOOLCHAIN-AWARE ---------------------
+    check_recipe = "\n".join(recipes.get("check-guest-initrd", []))
+    if "verify_guest_initrd_freshness.py" not in check_recipe:
+        fail("qnx/Makefile's `check-guest-initrd` does not run "
+             "tools/verify_guest_initrd_freshness.py. Without that "
+             "comparison the shipped initramfs can drift away from the "
+             "sources and NOTHING notices: the build no longer overwrites "
+             "it, so nothing else would either.")
+    if "$(GUEST_INITRD)" not in check_recipe or "$(GUEST_INITRD_BUILD)" not in check_recipe:
+        fail("qnx/Makefile's `check-guest-initrd` does not compare the "
+             "SHIPPED initramfs with the BUILD OUTPUT (it must pass both "
+             "$(GUEST_INITRD) and $(GUEST_INITRD_BUILD) to the freshness "
+             "checker). A check that verifies one of the two and not the "
+             "other cannot answer the question it exists to answer.")
+
+    # --- R4: THE FRESHNESS CHECKER MUST BE ABLE TO TELL THE TWO CASES ----
+    #
+    # A checker that only compared the bytes would fail every CI run on a
+    # different compiler -- and the obvious "fix" would be to delete the
+    # check.  So the checker must read the compiler's OWN identification
+    # out of the ELF, and it must distinguish "different compiler" from
+    # "same compiler, different bytes".
+    checker_path = os.path.join(REPO_ROOT, "tools",
+                                "verify_guest_initrd_freshness.py")
+    if not os.path.isfile(checker_path):
+        fail("Required artifact missing: %s -- the shipped initramfs's "
+             "freshness checker." % checker_path)
+    with io.open(checker_path, encoding="utf-8", errors="replace") as f:
+        checker = f.read()
+    for needle, what in (
+            ('b".comment"', "read the compiler's identification out of the "
+                            "ELF's .comment section BY NAME (from the section "
+                            "table, not by searching the bytes)"),
+            ("The shipped guest initramfs is STALE:",
+             "say that a shipped artefact which differs from the rebuild "
+             "under the SAME compiler is STALE"),
+            ("is a DIFFERENT TOOLCHAIN, not a stale artefact",
+             "say that a difference under a DIFFERENT compiler is a "
+             "toolchain difference and not staleness")):
+        if needle not in checker:
+            fail("tools/verify_guest_initrd_freshness.py does not %s (it "
+                 "must contain %r). A checker that cannot tell a stale "
+                 "artefact from a different compiler will either fail every "
+                 "run on a different toolchain -- and be deleted -- or "
+                 "excuse a stale artefact."
+                 % (what, needle))
+
+    pass_check("a build never overwrites a SHIPPED artefact: the guest "
+               "initramfs is built into %s and only `guest-initrd-ship` "
+               "writes the tracked path (%s), and `check-guest-initrd` "
+               "compares the two TOOLCHAIN-AWARE (same compiler + different "
+               "bytes = stale = FAIL; different compiler = reported, not "
+               "failed)"
+               % (build_var, shipped_var))
+
+
 def main():
     print("=== LATCH Architectural Consistency & Invariant Verification ===")
 
@@ -13939,6 +14145,16 @@ def main():
     # prunes the archived family.  See verify_on_target_capture_is_honest().
     verify_on_target_capture_is_honest()
 
+    # 8c. A build must never overwrite a SHIPPED artefact.
+    #
+    # The guest initramfs is a tracked binary, and a cross-compiled
+    # binary is toolchain-dependent: the compiler identifies itself in
+    # the ELF's .comment section.  A build that wrote the tracked path
+    # made the hosted runner's checkout hold a DIFFERENT binary than the
+    # repository ships -- and made the on-target archive look stale when
+    # it was not.  See verify_a_build_never_overwrites_a_shipped_artefact().
+    verify_a_build_never_overwrites_a_shipped_artefact()
+
     # 9. Verify the DOCUMENTS say what the CODE says.
     #
     # A document is a claim about the code.  When the code moves and the
@@ -14886,6 +15102,42 @@ def verify_ci_reaches_every_check_it_can_run():
         # a build, and CI must not be credited with builds it never makes.
         reached = _closure(direct, include_hints=False)
 
+        # --- 5b. CI MUST NOT RUN A TARGET THAT REWRITES A TRACKED ARTEFACT --
+        #
+        # The blind-spot gate is about checks the runner does not run.  This
+        # is the other direction, and it is just as dangerous: a CI job that
+        # REWRITES a tracked artefact leaves the checkout holding something
+        # OTHER than the repository ships, so every later check verifies a
+        # tree that is not the tree being shipped.
+        #
+        # The concrete case is the shipped guest initramfs.  It is a
+        # CROSS-COMPILED binary, so its bytes are a function of the
+        # compiler as well as of the source -- and the hosted runner's
+        # compiler is not the author's.  A CI job that ran
+        # `guest-initrd-ship` would therefore leave the checkout holding a
+        # DIFFERENT binary than the repository ships, and the on-target
+        # archive's provenance, which names the shipped binary by digest,
+        # would then look STALE when it is not.
+        #
+        # The derivation is shared with the shipped-artefact gate, which
+        # says that exactly ONE target may write the tracked path and that
+        # it exists because refreshing a shipped artefact is an ACT.  See
+        # `_targets_writing_the_shipped_artefact()`.
+        artefact_writers = _targets_writing_the_shipped_artefact(recipes)
+        ci_writers = sorted(set(artefact_writers) & set(reached))
+        if ci_writers:
+            fail("CI REACHES %s, which REWRITES a tracked artefact. A CI job "
+                 "must leave the checkout holding the artefact the repository "
+                 "ships: the guest initramfs is cross-compiled, so its bytes "
+                 "are a function of the compiler as well as of the source, and "
+                 "the hosted runner's compiler is not the author's -- so "
+                 "refreshing it in CI replaces the repository's binary with "
+                 "the runner's, and the on-target archive's provenance, which "
+                 "names the shipped binary by digest, then looks STALE when "
+                 "it is not. Refreshing a shipped artefact is a deliberate "
+                 "ACT, not a CI step."
+                 % ", ".join(ci_writers))
+
         # --- 6. THE OBLIGATION SET --------------------------------------------
         #
         # (a) the CHECK-SHAPED targets, by the tree's own naming convention;
@@ -15263,6 +15515,14 @@ def verify_ci_reaches_every_check_it_can_run():
                       len(rows) - len(exempt_targets), len(exempt_targets),
                       ", ".join(sorted(available)) or "none of the external ones",
                       "\n".join(lines)))
+
+        pass_check("CI does not REACH a target that rewrites a tracked "
+                   "artefact: the only such target is %s, and the pipeline "
+                   "never runs it -- a CI job must leave the checkout holding "
+                   "the artefact the repository ships, because a "
+                   "cross-compiled binary's bytes are a function of the "
+                   "compiler as well as of the source"
+                   % (", ".join(artefact_writers) or "none"))
 
 
 def verify_sanitizers_cover_the_host_pipeline():

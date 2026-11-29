@@ -116,7 +116,7 @@ exit status: 0
 [CONSISTENCY PASS] The evidence README embeds the run index as it stands (27 line(s))
 [CONSISTENCY PASS] The derived on-target numbers agree with the raw capture they were derived from (20261129-231342-status.txt)
 [CONSISTENCY PASS] README.md and docs/LATCH-implementation.md quote the archived on-target decision latency, each figure bound to its label (last 161 cyc / 2576 ns, max 82119 cyc / 1313904 ns)
-[CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/host-sim/ instead of quoting its load-dependent latency (2074 ns across 1 archived capture(s))
+[CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/host-sim/ instead of quoting its load-dependent latency (2335 ns across 1 archived capture(s))
 [CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/governor/LATENCY.md instead of quoting its figures (the U-4 measurement is regenerated, so a copied number would rot silently)
 [CONSISTENCY PASS] README.md's reproducibility card names every QSC package id + version the SBOM declares (8 package(s))
 [CONSISTENCY PASS] Every QSC package id + version the SBOM declares is installed on this workstation (checked against /home/skanda/qnx800/.packages/metadata)
@@ -130,13 +130,14 @@ exit status: 0
 [CONSISTENCY PASS] The evidence capture declares the build it needs: `make -C qnx evidence` depends on `check` (which depends on `host-sim`), and the Makefile can produce every host-sim artefact the capture uses (build/host-sim/gov_homeostat_test, build/host-sim/latch-ingest, build/host-sim/latch_feedback_test, build/host-sim/latch_manifest_test, build/host-sim/latchctl, build/host-sim/latchd, build/host-sim/suite_tape.csv)
 [CONSISTENCY PASS] the archived on-target session (20261129-231342) records the guest binary it ran (1db472e7978eadd9), and it is the tree's current guest
 [CONSISTENCY PASS] the on-target capture boots the typed-launcher image, hands the exclusive writer over under observation, triggers the verifier as latch_verify_t, and checks the session's derived signature BEFORE it prunes the archived family
+[CONSISTENCY PASS] a build never overwrites a SHIPPED artefact: the guest initramfs is built into $(BUILD_DIR)/guest-linux-guest.initrd and only `guest-initrd-ship` writes the tracked path (../guest/linux-guest.initrd), and `check-guest-initrd` compares the two TOOLCHAIN-AWARE (same compiler + different bytes = stale = FAIL; different compiler = reported, not failed)
 [CONSISTENCY PASS] Every document states the LFBK verdict frame's size as the 28 bytes the header defines
 [CONSISTENCY PASS] HOMEOSTAT is visible in the README, the Devpost submission and the video script, and each says it is off unless the signed contract enables it
 [CONSISTENCY PASS] There is exactly ONE canonical video storyboard (DEMO_VIDEO_SCRIPT.md); every other video document is a SUPERSEDED banner naming it
 [CONSISTENCY PASS] Every `latchctl` verb a document names is a verb the CLI actually has (11 verb(s) derived from qnx/latchctl.c)
 [CONSISTENCY PASS] Every quarantined artefact carries the inline 'WITHDRAWN -- NOT EVIDENCE' banner in its own first lines, and the archival tool writes it
-[CONSISTENCY PASS] NEW-DOC-6: no shipped file names ONE person's home directory (197 files scanned; `docs/evidence/` excluded because it is the RECORD of where the measurement happened), and the three build inputs -- llama.cpp, the language model and the guest kernel Image -- DERIVE their defaults from the user's own home directory so the environment can override them
-[CONSISTENCY PASS] CI reaches every check and every documented measurement this tree ships that the runner can run -- 64 obligation(s) derived from qnx/Makefile and the documentation, 39 reached by .github/workflows/ci.yml, 25 exempt with a stated reason; the external tool classes the CI runner provides are CROSS. The derived table:
+[CONSISTENCY PASS] NEW-DOC-6: no shipped file names ONE person's home directory (198 files scanned; `docs/evidence/` excluded because it is the RECORD of where the measurement happened), and the three build inputs -- llama.cpp, the language model and the guest kernel Image -- DERIVE their defaults from the user's own home directory so the environment can override them
+[CONSISTENCY PASS] CI reaches every check and every documented measurement this tree ships that the runner can run -- 65 obligation(s) derived from qnx/Makefile and the documentation, 39 reached by .github/workflows/ci.yml, 26 exempt with a stated reason; the external tool classes the CI runner provides are CROSS. The derived table:
     check                            reached          needs nothing
     check-asan                       reached          needs nothing
     check-governor                   reached          needs nothing
@@ -144,7 +145,7 @@ exit status: 0
     check-guest-disk                 EXEMPT (MODEL)   needs IMAGE, MODEL
     check-guest-disk-attack          EXEMPT (MODEL)   needs IMAGE, MODEL
     check-guest-image                EXEMPT (IMAGE)   needs IMAGE
-    check-guest-initrd               reached          needs CROSS
+    check-guest-initrd               reached          needs CROSS, IMAGE, RECORD, SDP
     check-latency-initrd             reached          needs CROSS
     demo-syringe                     reached          needs nothing
     evidence                         EXEMPT (RECORD)  needs RECORD
@@ -166,9 +167,10 @@ exit status: 0
     governor-wire-check              reached          needs nothing
     guest-disk-image                 EXEMPT (MODEL)   needs IMAGE, MODEL
     guest-initrd                     reached          needs CROSS
+    guest-initrd-ship                EXEMPT (RECORD)  needs CROSS, IMAGE, RECORD, SDP
     homeostat-e2e-check              reached          needs nothing
     host-sim                         reached          needs nothing
-    ifs-qemu-aarch64                 EXEMPT (SDP)     needs CROSS, IMAGE, SDP
+    ifs-qemu-aarch64                 EXEMPT (SDP)     needs CROSS, IMAGE, RECORD, SDP
     ifs-qemu-governor                EXEMPT (SDP)     needs CROSS, IMAGE, SDP
     ifs-qemu-infer                   EXEMPT (SDP)     needs CROSS, IMAGE, MODEL, SDP
     ifs-qemu-writer-test             EXEMPT (SDP)     needs CROSS, IMAGE, SDP
@@ -201,6 +203,7 @@ exit status: 0
     verify-infer-qemu-attack         EXEMPT (SDP)     needs CROSS, IMAGE, MODEL, QEMU, SDP
     verify-latency-qemu              EXEMPT (SDP)     needs CROSS, IMAGE, QEMU, SDP
     verify-qemu                      EXEMPT (QEMU)    needs IMAGE, QEMU
+[CONSISTENCY PASS] CI does not REACH a target that rewrites a tracked artefact: the only such target is guest-initrd-ship, and the pipeline never runs it -- a CI job must leave the checkout holding the artefact the repository ships, because a cross-compiled binary's bytes are a function of the compiler as well as of the source
 [CONSISTENCY PASS] the sanitizer chain covers the WHOLE host-sim pipeline -- 3 pipeline binary/binaries derived from the `check` recipe (latch-ingest, latchctl, latchd), made of 11 source file(s), ALL of which the `check-asan` recipe compiles with the sanitizer compiler IN THE BINARY THAT RUNS THE PIPELINE; the chain RUNS the pipeline with the instrumented binaries in the same mode the canonical pipeline uses (--csv, --manifest, --pipe-in, --raw-stdout), runs it AGAIN with the plain binaries and COMPARES the two tapes on every behaviour column, and depends on host-sim so the plain tape cannot be a stale one. The pipeline's sources:
     latch-ingest     governor_wire.c, latch_ingest.c, latch_manifest.c
     latchctl         latch_manifest.c, latchctl.c

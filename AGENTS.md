@@ -115,6 +115,8 @@ cd latch/qnx
 make check                         # host-sim: self-tests + 200-tick fault suite
 make demo-syringe                  # the second plant, zero recompiles
 make guest-initrd                  # build the freestanding AArch64 /init
+                                  # (into qnx/build/; the SHIPPED initramfs
+                                  #  is refreshed by `make guest-initrd-ship`)
 make ifs-qemu-aarch64 GUEST_IMAGE=/abs/path/to/linux-6.12/arch/arm64/boot/Image
 ./run_qemu.sh --arch aarch64 --kernel build/nto-aarch64-le/latch_qemu.ifs
 ```
@@ -2597,10 +2599,19 @@ between "nothing right now", "something went wrong" and "stop".
   happens to be lying around — which is exactly how the guest's
   initramfs survived years of its source never being compiled. The
   three guest-initramfs checks now depend on their producers, and
-  their build is **reproducible**: the tracked
+  their build is **reproducible for a given toolchain**: the tracked
   `guest/linux-guest.initrd` rebuilds **byte-identical**
   (`1db472e7978eadd9e0a0b5d4043bfd760d0f56c86ca52d987b96249575039dc8`,
-  3446 bytes), so CI can rebuild it without dirtying the checkout.
+  3446 bytes) under the compiler that produced it.
+
+  **CI DOES NOT REBUILD THE TRACKED ARTEFACT.** The build writes to
+  `qnx/build/`, and the check **compares** the rebuild with the
+  shipped file, toolchain-aware. See §4u for the measured reason: a
+  cross-compiled binary identifies its compiler in the ELF's
+  `.comment` section, so the hosted runner's rebuild differs from the
+  author's **even from identical sources**, and a build that wrote the
+  tracked path would replace the repository's binary with the
+  runner's.
 
   Artefacts that are **not** build outputs are exempt from this rule:
   the language model, the Linux guest kernel `Image` and the committed
@@ -3094,6 +3105,94 @@ between "nothing right now", "something went wrong" and "stop".
   host that can support the measurement**, and the capture says so
   when it cannot.
 
+### 4u. Facts about the SHIPPED guest initramfs (the shipped-artefact rule)
+
+- **A CROSS-COMPILED BINARY IS TOOLCHAIN-DEPENDENT, AND THE TOOLCHAIN IS
+  IN THE BINARY.** The plain guest's `/init` carries the compiler's own
+  identification in the ELF's `.comment` section:
+
+      $ readelf -p .comment init
+        String dump of section '.comment':
+          [     0]  GCC: (GNU) 16.2.1 20260819 (Red Hat Cross 16.2.1-1)
+
+  So the tracked `guest/linux-guest.initrd` is a function of the SOURCE
+  **and** of the COMPILER. The hosted runner's GCC is not the author's
+  GCC, so the two builds differ **even from identical sources**. The
+  old Makefile comment — "the build is REPRODUCIBLE ... so rebuilding it
+  leaves the tree byte-identical" — was true for a given toolchain and
+  false across toolchains, and it was false in a way that MATTERED.
+
+- **THE BUILD USED TO OVERWRITE THE TRACKED ARTEFACT, AND THAT WAS A
+  DEFECT WITH TWO FACES.** `guest-initrd` wrote `$(GUEST_INITRD)` — the
+  tracked path — directly:
+  1. a CI job that compiled the guest left the checkout holding a
+     **different binary than the repository ships**, so every later check
+     verified a tree that was not the tree being shipped;
+  2. the on-target capture's provenance (the guest binary's SHA-256) is
+     compared with the tree's initramfs, so the hosted runner's rebuild
+     made the consistency gate report **"the archive is STALE"** when the
+     archive was not. **The gate was right and the build was wrong.**
+     That is the whole lesson: a gate that says "this evidence is not
+     the current code's own evidence" must be believed even when it
+     names the gate's own tree.
+
+- **THE SHIPPED ARTEFACT AND THE BUILD OUTPUT ARE NOW TWO FILES.**
+  `$(GUEST_INITRD_BUILD)` is where the compiler's output goes;
+  `$(GUEST_INITRD)` is the tracked artefact the repository ships, the
+  build files package into the IFS, and the archive's provenance names
+  by digest. **Exactly one target may write the tracked path** —
+  `guest-initrd-ship` — because refreshing a shipped artefact is an
+  **ACT**, not a side effect of a build. The gate
+  `verify_a_build_never_overwrites_a_shipped_artefact()` derives that
+  from the Makefile's own recipes.
+
+- **THE FRESHNESS COMPARISON IS TOOLCHAIN-AWARE, ON PURPOSE.** "Same
+  compiler, different bytes" means the SOURCE changed and the shipped
+  artefact was never refreshed — a real defect, and it **fails**. "Different
+  compiler, different bytes" means the TOOLCHAIN changed, which says
+  nothing about the source — that is **reported, not failed**. A checker
+  that only compared the bytes would fail every CI run on a different
+  compiler, and the obvious "fix" would be to delete the check; a checker
+  that excused every difference would never catch a stale artefact. The
+  compiler's identification is read out of the ELF's **section table**,
+  by section name, not by searching the bytes for a familiar string.
+
+- **WHAT CI NOW ASSERTS ABOUT IT.** The hosted runner compiles the guest
+  (the source still builds), compares the rebuild with the shipped
+  artefact, and then asserts that the **tracked file is unchanged** —
+  because a CI job must not leave the checkout holding a different
+  binary than the one it is testing. The limit of the check is stated
+  rather than hidden: on a DIFFERENT compiler the bytes cannot be
+  compared, so the shipped artefact's freshness is decided **on the
+  toolchain that produced it**. The chain that the on-target archive's
+  provenance rests on is therefore: the archive names the shipped
+  binary by digest, and `check-guest-initrd` proves that the shipped
+  binary is what this toolchain builds.
+
+- **THE BLIND-SPOT GATE ALSO FORBIDS CI FROM RUNNING THE REFRESH — AND
+  THAT IS WHY THE EXEMPTION IS NOT DECORATIVE.** The CI blind-spot gate
+  derives its obligations from the Makefile **and from the
+  documentation**, so the moment `AGENTS.md` tells a reader to run
+  `make guest-initrd-ship`, that target becomes an obligation: "a check
+  this tree ships, that CI never reaches". The honest answer is **not**
+  to wire it into CI — a CI job that refreshed the tracked artefact
+  would leave the checkout holding the runner's binary instead of the
+  repository's — but to put it on the record:
+
+      guest-initrd-ship <TAB> RECORD <TAB> <the reason>
+
+  The class is **RECORD** because refreshing the shipped initramfs
+  invalidates the archived on-target session, whose provenance names
+  that binary **by digest**; the re-capture needs the QNX SDP to build
+  the IFS and the Linux guest `Image`, and the archive is the RECORD of
+  one canonical run that CI **verifies** rather than rewrites. The
+  blind-spot gate has a second rule for this now: **CI must not REACH
+  a target that rewrites a tracked artefact** — the other direction of
+  the same danger, and the one that would actually dirty the checkout.
+  Both rules read the writer set from **one** derivation
+  (`_targets_writing_the_shipped_artefact()`), so two gates cannot
+  disagree about which targets those are.
+
 ---
 
 ## 5. What this project must never claim
@@ -3130,7 +3229,10 @@ between "nothing right now", "something went wrong" and "stop".
 - `TARGET.md` is gitignored and must contain **no passwords or private
   keys**. If you need target connection details, ask the user; never guess,
   and never proceed to touch a target before the connection is verified.
-- `latch/qnx/build/` and `latch/guest/linux-guest.initrd` are build
-  outputs. The initrd is the one tracked binary (CI cannot cross-compile the
-  AArch64 guest); keep it regenerated and in sync with
-  `guest/latch_guest_init.c`.
+- `latch/qnx/build/` is a build output and is gitignored.
+  `latch/guest/linux-guest.initrd` is the one TRACKED binary: the build
+  writes to `qnx/build/`, and **only** `make guest-initrd-ship` refreshes
+  the tracked path — refreshing a shipped artefact is an ACT, not a side
+  effect of a build (see §4u). Keep it in sync with
+  `guest/latch_guest_init.c`, and re-capture the on-target evidence when
+  it changes: the archived session names the guest binary by digest.

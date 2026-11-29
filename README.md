@@ -347,7 +347,7 @@ latch/
       run_attacks.py             # Unified adversarial attack rig runner
   guest/
     latch_guest_init.c           # THE in-guest policy: freestanding static AArch64 /init
-    linux-guest.initrd           # The tracked, pre-built initramfs (CI cannot cross-compile it)
+    linux-guest.initrd           # The tracked, pre-built initramfs (the build writes to qnx/build/; only `make guest-initrd-ship` refreshes it)
     latch_infer.cpp              # EXPERIMENTAL: the in-guest llama.cpp inference program
     latch_action.h, .c           # Freestanding action-schema validator + wire-v2 packer
     aarch64-toolchain.cmake      # The cross toolchain file for the static AArch64 build
