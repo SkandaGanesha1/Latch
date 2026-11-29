@@ -12798,6 +12798,16 @@ def main():
     # See `verify_no_baked_home_paths()`.
     verify_no_baked_home_paths()
 
+    # 11. CI must REACH every check this tree ships that its runner can run.
+    #
+    # A green CI run is evidence that the checks that RAN passed, and says
+    # nothing about the checks that did not run.  The v13 audit found seven
+    # structural blind spots of exactly that shape.  This gate DERIVES the
+    # answer from `qnx/Makefile` and `.github/workflows/ci.yml` rather than
+    # carrying a hand-written list, so a NEW check that is not wired into CI
+    # fails the build.  See `verify_ci_reaches_every_check_it_can_run()`.
+    verify_ci_reaches_every_check_it_can_run()
+
     print("\n[SUCCESS] All architectural consistency checks PASSED with 0 errors.")
 
 
@@ -12972,6 +12982,535 @@ def verify_no_baked_home_paths():
                "language model and the guest kernel Image -- DERIVE their "
                "defaults from the user's own home directory so the "
                "environment can override them" % scanned)
+
+
+def verify_ci_reaches_every_check_it_can_run():
+        # ------------------------------------------------------------------
+        # THE CI BLIND-SPOT GATE  (CI-EXPANSION)
+        # ------------------------------------------------------------------
+        #
+        # The v13 audit found SEVEN structural blind spots in the CI pipeline.
+        # The dangerous shape of a blind spot is that it is INVISIBLE: CI is
+        # green, every step passes, and a whole class of code is never
+        # compiled, never checked and never measured.  A green CI run is
+        # evidence that the checks that RAN passed -- and says nothing about
+        # the checks that did not run.
+        #
+        # So this gate does not ask "did CI pass?"  It asks the question the
+        # audit's blind spots are actually about:
+        #
+        #     IS THERE A CHECK IN THIS TREE THAT CI COULD RUN AND DOES NOT?
+        #
+        # THE DERIVATION
+        # -------------
+        # Nothing here is a hand-written list of "the targets CI should run".
+        # The gate reads the tree and derives the answer:
+        #
+        #   1. `qnx/Makefile` -- the RULES, the RECIPES, and the transitive
+        #      closure of each target's dependencies.  A target's dependencies
+        #      come from TWO places, and the difference between them matters:
+        #
+        #        * the rule's own PREREQUISITE list, and a `$(MAKE) ... <t>`
+        #          sub-make inside a recipe.  Both are REAL: make builds them
+        #          before the target's recipe runs.  These alone decide
+        #          whether CI REACHES a target.
+        #
+        #        * a PROSE hint -- "Run 'make guest-initrd' first" -- in a
+        #          recipe or an error message.  A hint is NOT a dependency:
+        #          it is a sentence telling a human what to type.  Hints are
+        #          followed for CLASSIFICATION only, so that a check which
+        #          merely tests for an artefact learns which tools produced
+        #          it.  If a hint counted as a dependency, CI would be
+        #          credited with building things it never builds.
+        #
+        #   2. `.github/workflows/ci.yml` -- every `make` invocation, with the
+        #      COMMENTS stripped, plus the direct `python3 tools/mutation_check.py`
+        #      invocation (the battery IS the `mutation-check` target).
+        #
+        #   3. THE DOCUMENTATION -- every `make -C qnx <target>` and every
+        #      `make <target>` a reader is told to run.  A target the
+        #      documentation tells a reader to run is a target the reader
+        #      WILL try to run, and if it fails on their machine the
+        #      documentation is a lie.  This is what puts `stack-usage` (the
+        #      v13 audit's blind spot 6) into the set: it is a measurement
+        #      the architecture notes tell a reader to run, and nothing ran
+        #      it.
+        #
+        # THE CLASSIFICATION
+        # ------------------
+        # A target is classified by the TOOLS its closure uses, and the tools
+        # are found by matching WORD tokens against the recipes and against
+        # the text of the tools those recipes invoke.  The classes are
+        # deliberately coarse; what matters is the QUESTION, not the taxonomy.
+        #
+        # THE RULE
+        # --------
+        #   * A target that uses NO tool the CI runner lacks MUST be reached
+        #     by CI.  If it is not, this gate FAILS: a check the runner
+        #     could have run is a blind spot, and the fix is to wire it into
+        #     `ci.yml`.
+        #
+        #   * A target that needs a tool the runner CANNOT have must be
+        #     EXEMPT, and the exemption must name the blocking class and say
+        #     why -- in prose, because "it needs the SDP" is not a reason and
+        #     "it needs a QNX SDP licence, which CI cannot acquire" is.  The
+        #     exemptions live in a DATA file (`tools/ci_exemptions.tsv`),
+        #     not in this function: a policy list is data, and data can be
+        #     reviewed -- and mutated -- on its own.
+        #
+        #   * An exemption whose blocking class CI HAS since acquired is
+        #     STALE, and a stale exemption is a hole in the proof: the gate
+        #     fails and the target has to be wired into CI.
+        #
+        #   * A check that verifies a BUILD OUTPUT must BUILD it.  When a
+        #     check's own recipe names the producer ("Run 'make X' first"),
+        #     and X is reproducible from this tree's tracked sources, then X
+        #     must be a REAL dependency of the check.  Otherwise the check
+        #     inspects whatever happens to be lying around -- which is how
+        #     the guest's initramfs survived years of never being compiled.
+        #     Artefacts that are NOT build outputs (the language model, the
+        #     Linux guest kernel Image, and the committed evidence RECORD)
+        #     are exempt from this rule: a check verifies a DELIVERED
+        #     artefact, it does not rebuild it.
+        #
+        # That last rule is the one that matters over time.  When this commit
+        # adds `gcc-aarch64-linux-gnu` to the CI image, the CROSS class
+        # becomes AVAILABLE -- and the three guest-initramfs checks, which
+        # were exempt a moment earlier, are no longer exempt: they are now
+        # checks the runner can run, so CI has to run them, and the gate says
+        # so.
+
+        # The tool classes, and the tokens that prove a target needs one.
+        #
+        # The tokens are matched with WORD boundaries, so `MODEL` does not
+        # match `model` and `qcc` does not match `qccache`.
+        #
+        # `RECORD` is not a tool: it is the blocker that applies to a target
+        # which REWRITES the committed evidence archive.  The archive is the
+        # RECORD of one canonical run, so regenerating it is a deliberate
+        # act by a person who is capturing, not a check.  CI VERIFIES the
+        # archive; it does not rewrite the record.
+        _CI_TOOL_CLASSES = (
+            ("SDP",    ("qcc", "mkifs", "secpolcompile", "SECPOLC")),
+            ("QEMU",   ("qemu-system-aarch64",)),
+            ("CROSS",  ("aarch64-linux-gnu-gcc",)),
+            ("MODEL",  ("MODEL", "INFER_BIN")),
+            ("IMAGE",  ("GUEST_IMAGE",)),
+            ("RECORD", ("EVIDENCE_OUT", "EVIDENCE_TOOL")),
+        )
+
+        # The classes whose ARTEFACT IS NOT A BUILD OUTPUT of this tree's
+        # tracked sources.  A check verifies these; it must not rebuild them.
+        _CI_DELIVERED_CLASSES = ("MODEL", "IMAGE", "RECORD")
+
+        qnx_dir = os.path.join(REPO_ROOT, "qnx")
+        makefile_path = os.path.join(qnx_dir, "Makefile")
+        workflow_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
+        exemptions_path = os.path.join(REPO_ROOT, "tools", "ci_exemptions.tsv")
+
+        for p in (makefile_path, workflow_path, exemptions_path):
+            if not os.path.isfile(p):
+                fail("Required artifact missing: %s" % p)
+
+        with io.open(makefile_path, encoding="utf-8", errors="replace") as f:
+            makefile_text = f.read()
+        with io.open(workflow_path, encoding="utf-8", errors="replace") as f:
+            workflow_raw = f.read()
+
+        # --- 1. THE EXEMPTION REGISTER (DATA, NOT CODE) ----------------------
+        #
+        # The register is a TSV: pattern, blocking class, reason.  A pattern
+        # ending in `*` is a PREFIX.  A comment line starts with `#`.  The
+        # register is read from a file so that a judge can read the whole
+        # policy in one place, and so that the mutation battery can take the
+        # policy apart without taking the CHECKER apart.
+        _CI_EXEMPTIONS = []
+        with io.open(exemptions_path, encoding="utf-8") as f:
+            for lineno, raw in enumerate(f, 1):
+                line = raw.rstrip("\n")
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                fields = line.split("\t")
+                if len(fields) != 3:
+                    fail("tools/ci_exemptions.tsv:%d is malformed: expected three "
+                         "TAB-separated fields (pattern, blocking class, reason), "
+                         "got %d. A policy that cannot be parsed is a policy "
+                         "that cannot be checked." % (lineno, len(fields)))
+                pattern, cls, reason = (x.strip() for x in fields)
+                if not pattern or not cls or not reason:
+                    fail("tools/ci_exemptions.tsv:%d has an empty field. Every "
+                         "exemption needs a pattern, a blocking class AND a "
+                         "reason: a class name is a classification, a reason is "
+                         "an excuse, and the difference between a recorded "
+                         "limitation and a gap is exactly the reason."
+                         % lineno)
+                if cls not in [c for c, _ in _CI_TOOL_CLASSES]:
+                    fail("tools/ci_exemptions.tsv:%d names the blocking class %r, "
+                         "which is not one of the classes this gate knows (%s)."
+                         % (lineno, cls,
+                            ", ".join(c for c, _ in _CI_TOOL_CLASSES)))
+                _CI_EXEMPTIONS.append((pattern, cls, reason))
+
+        if not _CI_EXEMPTIONS:
+            fail("tools/ci_exemptions.tsv is empty. Every check the CI runner "
+                 "cannot run must be EXEMPT with a REASON, so that the blind "
+                 "spot is on the record instead of in a gap.")
+
+        # --- 2. THE MAKEFILE, SPLIT INTO RULES AND RECIPES --------------------
+        rules = {}
+        recipes = {}
+        cur = None
+        for line in makefile_text.splitlines():
+            if line.startswith("\t"):
+                if cur is not None:
+                    recipes.setdefault(cur, []).append(line)
+                continue
+            m = re.match(r"^([A-Za-z0-9_.$(){}/%\- ]+?):(?!=)(.*)$", line)
+            if m:
+                cur = m.group(1).strip()
+                rules.setdefault(cur, []).append(m.group(2))
+            elif line.strip() and not line.strip().startswith("#"):
+                # A variable assignment or a conditional: it ends the rule.
+                cur = None
+
+        top_targets = set(r for r in rules if r != ".PHONY")
+
+        def _recipe_text(target):
+            return "\n".join(recipes.get(target, []))
+
+        def _real_deps_of(target):
+            """The targets this one REALLY builds before its recipe runs.
+
+            Two sources, both of them make's own semantics: the rule's
+            prerequisite list, and a `$(MAKE) ... <target>` sub-make.
+            """
+            out = set()
+            for line in rules.get(target, []):
+                for tok in line.split("#")[0].split():
+                    if tok in top_targets:
+                        out.add(tok)
+            body = _recipe_text(target)
+            for mm in re.finditer(r"\$\(MAKE\)(?:\s+--[\w-]+)*\s+([^\n;|&]*)", body):
+                for tok in mm.group(1).split():
+                    if tok in top_targets:
+                        out.add(tok)
+            return out
+
+        def _hint_producers_of(target):
+            """The producers this target NAMES IN PROSE.
+
+            "Run 'make guest-initrd' first" is a sentence to a human, not a
+            dependency: make does not build it.  Hints are followed for
+            CLASSIFICATION only -- a hint tells the gate which artefact a
+            check is really about, and therefore which tools produced it.
+            """
+            out = set()
+            body = _recipe_text(target)
+            for mm in re.finditer(r"\bmake\s+(?:-C\s+\S+\s+)?([A-Za-z0-9_.-]+)",
+                                  body):
+                tok = mm.group(1)
+                if tok in top_targets and tok != target:
+                    out.add(tok)
+            return out
+
+        def _closure(seed, include_hints=True):
+            seen = set()
+            stack = list(seed)
+            while stack:
+                t = stack.pop()
+                if t in seen:
+                    continue
+                seen.add(t)
+                deps = _real_deps_of(t)
+                if include_hints:
+                    deps = deps | _hint_producers_of(t)
+                for d in deps:
+                    if d not in seen:
+                        stack.append(d)
+            return seen
+
+        # --- 3. THE TOOL CLASSES A TARGET NEEDS -------------------------------
+        #
+        # A recipe may call a TOOL SCRIPT rather than a tool directly, and a
+        # script may be what actually launches QEMU.  So the referenced
+        # scripts are read too -- but only the ones the recipe NAMES.
+        def _script_refs(target):
+            out = set()
+            for line in recipes.get(target, []):
+                for mm in re.finditer(
+                        r"((?:\.\./)?(?:tools|guest)/[\w./-]+\.(?:py|sh))", line):
+                    out.add(mm.group(1))
+            return out
+
+        def _tools_of(target):
+            """The tool classes this target (and its closure) needs."""
+            found = set()
+            for t in _closure({target}, include_hints=True):
+                body = _recipe_text(t)
+                for name, tokens in _CI_TOOL_CLASSES:
+                    for tok in tokens:
+                        if re.search(r"\b%s\b" % re.escape(tok), body):
+                            found.add(name)
+                            break
+                for rel in _script_refs(t):
+                    path = os.path.normpath(os.path.join(qnx_dir, rel))
+                    if not os.path.isfile(path):
+                        continue
+                    try:
+                        with io.open(path, encoding="utf-8", errors="replace") as f:
+                            text = f.read()
+                    except OSError:
+                        continue
+                    for name, tokens in _CI_TOOL_CLASSES:
+                        for tok in tokens:
+                            if re.search(r"\b%s\b" % re.escape(tok), text):
+                                found.add(name)
+                                break
+            return found
+
+        # --- 4. WHAT CI PROVIDES ----------------------------------------------
+        #
+        # The workflow's COMMENTS are stripped first.  A comment that says
+        # "it needs qemu-system-aarch64" is a statement ABOUT a tool, not a
+        # provision OF it, and treating the two the same would make the gate
+        # believe CI has QEMU.
+        wf_lines = []
+        for line in workflow_raw.splitlines():
+            if line.strip().startswith("#"):
+                continue
+            wf_lines.append(line)
+        workflow_code = "\n".join(wf_lines)
+
+        def _ci_provides(token):
+            """Does the CI workflow PROVIDE this tool?"""
+            if re.search(r"\b%s\b" % re.escape(token), workflow_code):
+                return True
+            # A Debian cross package is named `gcc-<triple>` and installs
+            # `<triple>-gcc`, so the two spellings are one tool.
+            m = re.match(r"^(.+)-gcc$", token)
+            if m and re.search(r"\bgcc-%s\b" % re.escape(m.group(1)), workflow_code):
+                return True
+            return False
+
+        available = set()
+        for name, tokens in _CI_TOOL_CLASSES:
+            for tok in tokens:
+                if _ci_provides(tok):
+                    available.add(name)
+                    break
+
+        # --- 5. WHAT CI REACHES -----------------------------------------------
+        #
+        # A make INVOCATION is a COMMAND LINE: optional environment
+        # assignments, then `make`.  A `make ...` that appears inside a
+        # string -- an error message that says "Re-run `make -C qnx
+        # evidence-on-target` and commit the result" -- is PROSE, and CI
+        # does not run it.  Crediting CI with a build it only talks
+        # about is the same mistake in the opposite direction: it hides
+        # a blind spot behind a sentence.
+        direct = set()
+        for raw in workflow_code.splitlines():
+            line = raw.strip()
+            mm = re.match(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*make\s+"
+                          r"((?:[A-Za-z0-9_.-]+)(?:\s+[A-Za-z0-9_.-]+)*)",
+                          line)
+            if not mm:
+                continue
+            for tok in mm.group(1).split():
+                if tok in top_targets:
+                    direct.add(tok)
+        # The battery IS the `mutation-check` target, and CI runs it
+        # directly.
+        if "tools/mutation_check.py" in workflow_code:
+            direct.add("mutation-check")
+        # REACHABILITY follows REAL dependencies only.  A prose hint is not
+        # a build, and CI must not be credited with builds it never makes.
+        reached = _closure(direct, include_hints=False)
+
+        # --- 6. THE OBLIGATION SET --------------------------------------------
+        #
+        # (a) the CHECK-SHAPED targets, by the tree's own naming convention;
+        # (b) the targets the DOCUMENTATION tells a reader to run.
+        def _is_check(name):
+            return (name.startswith("check") or name.endswith("-check")
+                    or name.startswith("verify-"))
+
+        obligations = set(t for t in top_targets if _is_check(t))
+
+        documented = set()
+        doc_dirs_excluded = (os.path.join("docs", "evidence"),)
+        for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
+            rel_dir = os.path.relpath(dirpath, REPO_ROOT)
+            if rel_dir == ".":
+                rel_dir = ""
+            dirnames[:] = [d for d in dirnames
+                           if d not in (".git", "__pycache__", "build")]
+            for fn in filenames:
+                if not fn.endswith(".md"):
+                    continue
+                rel = os.path.join(rel_dir, fn) if rel_dir else fn
+                if any(rel == p or rel.startswith(p + os.sep)
+                       for p in doc_dirs_excluded):
+                    continue
+                try:
+                    with io.open(os.path.join(REPO_ROOT, rel), encoding="utf-8",
+                                 errors="replace") as f:
+                        text = f.read()
+                except OSError:
+                    continue
+                for mm in re.finditer(
+                        r"\bmake\s+(?:-C\s+\S+\s+)?([A-Za-z0-9_.-]+)", text):
+                    tok = mm.group(1)
+                    if tok in top_targets:
+                        documented.add(tok)
+        obligations |= documented
+
+        if not obligations:
+            fail("no obligation could be derived from qnx/Makefile and the "
+                 "documentation, so the CI blind-spot gate would pass "
+                 "vacuously.")
+
+        # --- 7. THE EXEMPTIONS -----------------------------------------------
+        def _exemption_for(target):
+            for pattern, cls, reason in _CI_EXEMPTIONS:
+                if pattern.endswith("*"):
+                    if target.startswith(pattern[:-1]):
+                        return cls, reason
+                elif target == pattern:
+                    return cls, reason
+            return None
+
+        # --- 8. THE RULE ------------------------------------------------------
+        problems = []
+        rows = []
+        exempt_targets = set()
+        for t in sorted(obligations):
+            needed = _tools_of(t)
+            blocking = sorted(needed - available)
+            is_reached = t in reached
+            ex = _exemption_for(t)
+            if is_reached:
+                state = "reached"
+            elif ex is not None:
+                exempt_targets.add(t)
+                state = "EXEMPT (%s)" % ex[0]
+            else:
+                state = "NOT REACHED"
+            rows.append((t, state, needed, blocking))
+
+            if is_reached:
+                continue
+            if not blocking:
+                problems.append(
+                    "%s is a check this tree ships, CI's runner has every tool "
+                    "it needs (%s), and CI NEVER REACHES it. That is a blind "
+                    "spot of exactly the shape the v13 audit found: CI is "
+                    "green and the check never runs. Wire it into "
+                    ".github/workflows/ci.yml."
+                    % (t, ", ".join(sorted(needed)) or "no external tool"))
+                continue
+            if ex is None:
+                problems.append(
+                    "%s cannot run on the CI runner (it needs %s), and it is "
+                    "not in tools/ci_exemptions.tsv. Every check that the "
+                    "runner cannot run must be EXEMPT with a REASON, so that "
+                    "the blind spot is on the record instead of in a gap."
+                    % (t, ", ".join(blocking)))
+                continue
+            cls, reason = ex
+            if cls not in blocking:
+                problems.append(
+                    "%s is exempt on the grounds of %s, but the tools it "
+                    "actually needs are %s, and the blocking ones are %s. The "
+                    "exemption names a class the target does not need, so it "
+                    "would survive a change that removed the real blocker."
+                    % (t, cls, ", ".join(sorted(needed)) or "none",
+                       ", ".join(blocking)))
+            if not reason or not reason.strip():
+                problems.append(
+                    "%s is exempt, but it carries no REASON. A class name is a "
+                    "classification; a reason is an excuse, and the difference "
+                    "is the difference between a recorded limitation and a gap."
+                    % t)
+
+        # A stale exemption: it names a class the runner HAS, so the target
+        # has to be wired into CI instead.
+        for pattern, cls, reason in _CI_EXEMPTIONS:
+            matched = [t for t in obligations
+                       if (t.startswith(pattern[:-1]) if pattern.endswith("*")
+                           else t == pattern)]
+            if not matched:
+                problems.append(
+                    "%s is in tools/ci_exemptions.tsv, but it matches no "
+                    "target in qnx/Makefile or the documentation any more. A "
+                    "stale exemption is a hole in the proof: it keeps a name "
+                    "that no longer means anything." % pattern)
+                continue
+            if cls in available:
+                problems.append(
+                    "%s is exempt on the grounds of %s, but the CI runner NOW "
+                    "PROVIDES %s. The exemption is stale: the check can run in "
+                    "CI, so CI must run it (%s)."
+                    % (pattern, cls, cls, ", ".join(sorted(matched))))
+
+        # --- 9. A CHECK MUST BUILD WHAT IT CHECKS ------------------------------
+        #
+        # When a check's own recipe names the producer of the artefact it
+        # verifies ("Run 'make X' first"), and X is reproducible from this
+        # tree's tracked sources, then X must be a REAL dependency of the
+        # check.  A check that only NAMES its producer inspects whatever
+        # happens to be lying around -- and that is exactly how the guest's
+        # initramfs went years without its source ever being compiled.
+        for t in sorted(obligations):
+            if not _is_check(t):
+                continue
+            real = _closure({t}, include_hints=False)
+            for producer in sorted(_hint_producers_of(t)):
+                producer_tools = _tools_of(producer)
+                delivered = sorted(set(producer_tools)
+                                    & set(_CI_DELIVERED_CLASSES))
+                if delivered:
+                    # A DELIVERED artefact (the model, the kernel Image, the
+                    # committed evidence RECORD) is verified, not rebuilt.
+                    continue
+                if producer not in real:
+                    problems.append(
+                        "%s verifies the artefact that %s produces, but %s is "
+                        "not a real dependency of %s -- it is only named in "
+                        "prose. A check that does not BUILD what it checks "
+                        "inspects whatever happens to be lying around, so the "
+                        "check can pass on a stale artefact while the source "
+                        "does not even compile. Make %s a prerequisite of %s."
+                        % (t, producer, producer, t, producer, t))
+
+        if problems:
+            fail("CI has %d blind spot(s) this tree can see:\n%s\n"
+                 "A green CI run is evidence that the checks that RAN passed. "
+                 "It says nothing about the checks that did not run -- and a "
+                 "check the runner has every tool for, and does not run, is "
+                 "the blind spot the v13 audit found."
+                 % (len(problems),
+                    "\n".join("    - " + p for p in problems)))
+
+        # --- 10. THE DERIVED TABLE, IN THE LOG --------------------------------
+        #
+        # The blind-spot list is not hidden in this function: it is printed,
+        # so a reader of the CI transcript can see exactly which targets the
+        # pipeline reaches, which it exempts, and why.
+        lines = []
+        for t, state, needed, blocking in rows:
+            lines.append("    %-32s %-16s needs %s"
+                         % (t, state, ", ".join(sorted(needed)) or "nothing"))
+        pass_check("CI reaches every check and every documented measurement "
+                   "this tree ships that the runner can run -- %d obligation(s) "
+                   "derived from qnx/Makefile and the documentation, %d "
+                   "reached by .github/workflows/ci.yml, %d exempt with a "
+                   "stated reason; the external tool classes the CI runner "
+                   "provides are %s. The derived table:\n%s"
+                   % (len(rows),
+                      len(rows) - len(exempt_targets), len(exempt_targets),
+                      ", ".join(sorted(available)) or "none of the external ones",
+                      "\n".join(lines)))
 
 
 if __name__ == "__main__":

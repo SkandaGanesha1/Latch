@@ -58,6 +58,78 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install The AArch64 Cross Toolchain
+        run: |
+          # The freestanding guest policy (guest/latch_guest_init.c and
+          # guest/latch_action.c) is compiled for AArch64 with a CROSS
+          # compiler: no QNX SDP, no QEMU, no licence.  Until this step
+          # existed, the guest's own code was NEVER compiled in CI -- the
+          # v13 audit's blind spot 5 -- and the guest's initramfs was
+          # never checked.
+          #
+          # It is gcc and NOT clang on purpose.  `clang
+          # --target=aarch64-linux-gnu` REJECTS guest/latch_guest_init.c
+          # with six -Wunused-function errors (the syscall wrappers are
+          # `static inline` and clang still warns about the unused ones),
+          # so the cross compiler is the only route that compiles the
+          # guest here.  This is also the SAME compiler route the local
+          # tree uses, so the instruction-level proofs are comparable.
+          # The installation is ALLOWED TO FAIL, and the ASSERTION is the
+          # version check below: what this step actually requires is that
+          # the cross compiler is PRESENT.  A machine that already has it
+          # -- the local CI mirror, and the author's workstation -- has
+          # nothing to install, and `sudo` there may want a password,
+          # which is not a defect in the tree and must not fail a step
+          # whose real requirement is already satisfied.  On the hosted
+          # runner the install DOES run, and if it fails the version
+          # check fails with it.
+          sudo -n apt-get update || true
+          sudo -n apt-get install -y gcc-aarch64-linux-gnu || true
+          aarch64-linux-gnu-gcc --version
+
+      - name: Compile The Freestanding Guest & Check Its Initramfs
+        run: |
+          # The guest's /init is a freestanding static AArch64 ELF with no
+          # libc, no shell and no Python inside it.  Compiling it here
+          # proves that the UNTRUSTED side of the trust boundary still
+          # builds -- in three profiles: the plain one (the tracked
+          # initramfs), the scripted GOVERNOR one, and the latency-soak
+          # one.  The third profile's initramfs also carries
+          # guest/latch_action.c, so the in-guest action schema validator
+          # is compiled for AArch64 too.
+          #
+          # `check-*-initrd` DEPENDS on the producer, so this step cannot
+          # pass on an artefact that happens to be lying around: each
+          # command below COMPILES the guest for AArch64 and then checks
+          # the initramfs it just built.  (The plain profile rebuilds the
+          # TRACKED `guest/linux-guest.initrd`; the build is reproducible,
+          # so the checkout stays byte-identical.)
+          make -C qnx check-guest-initrd
+          make -C qnx check-governor-initrd
+          make -C qnx check-latency-initrd
+          # The guest's binary must really be a freestanding static
+          # AArch64 ELF -- the verifier says so, and the file says so.
+          file qnx/build/guest-governor-initramfs/init
+
+      - name: Measure The Supervisor's Static Stack Frames
+        run: |
+          # `docs/architecture/QNX_SCHEDULING_AND_STACK_USAGE.md` tells a
+          # reader to run `make -C qnx stack-usage`, and until now NOTHING
+          # ran it -- the v13 audit's blind spot 6.  A measurement a
+          # document asks for and nobody performs is a number that drifts
+          # away from the code.
+          #
+          # What this asserts is deliberately narrow: the target RUNS, it
+          # produces a report, and the report is non-empty.  The frame
+          # NUMBERS are compiler- and architecture-specific (the document
+          # quotes the host-sim x86_64 figures), so asserting them here
+          # would make the step fail on a different toolchain for a
+          # reason that is not a defect.
+          make -C qnx stack-usage
+          test -s qnx/build/stack-usage/host-static-stack-usage.txt
+          grep -q "latch_simplex_tick" qnx/build/stack-usage/host-static-stack-usage.txt
+          echo "[STACK-USAGE] the supervisor's static frame report was produced in CI"
+
       - name: Run Architectural Consistency Check
         run: |
           bash tools/ci_step.sh "Run Architectural Consistency Check" <<'LATCH_CI_STEP_EOF'

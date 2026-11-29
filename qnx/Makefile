@@ -891,13 +891,26 @@ check-guest-image:
 		exit 1; \
 	fi
 
-check-guest-initrd:
+# THE INITRAMFS CHECKS BUILD WHAT THEY CHECK.
+#
+# A check that verifies an artefact MUST build that artefact: a check
+# that passes on whatever happens to be lying around is a check of the
+# filesystem, not of the source.  Making the producer a prerequisite is
+# also what lets the CI blind-spot gate DERIVE that these checks need the
+# AArch64 cross compiler -- the dependency is the Makefile's own words,
+# not a list somebody maintained by hand.
+#
+# `guest-initrd` writes the TRACKED `../guest/linux-guest.initrd`, and
+# the build is REPRODUCIBLE (the entry mtimes are pinned to
+# SOURCE_DATE_EPOCH, gzip omits its timestamp, and cpio's file order is
+# sorted), so rebuilding it leaves the tree byte-identical.
+check-guest-initrd: guest-initrd
 	@if [ -z "$(GUEST_INITRD)" ] || [ ! -f "$(GUEST_INITRD)" ]; then \
 		echo "ERROR: GUEST_INITRD is missing ('$(GUEST_INITRD)'). Run 'make guest-initrd' first."; \
 		exit 1; \
 	fi
 
-check-governor-initrd:
+check-governor-initrd: guest-governor-initrd
 	@if [ ! -f "$(GOVERNOR_GUEST_INITRD)" ]; then \
 		echo "ERROR: GOVERNOR_GUEST_INITRD is missing ('$(GOVERNOR_GUEST_INITRD)'). Run 'make guest-governor-initrd' first."; \
 		exit 1; \
@@ -960,7 +973,7 @@ guest-governor-latency-soak-initrd:
 	(cd $(BUILD_DIR)/guest-governor-latency-initramfs && find . -exec touch -h -d "@$(SOURCE_DATE_EPOCH)" {} + && find . -print0 | LC_ALL=C sort -z | cpio --null --create --format=newc --reproducible --quiet 2>/dev/null) | gzip -n -9 > $(abspath $(LATENCY_INITRD))
 	@ls -lh $(LATENCY_INITRD)
 
-check-latency-initrd:
+check-latency-initrd: guest-governor-latency-soak-initrd
 	@if [ ! -f "$(LATENCY_INITRD)" ]; then \
 		echo "ERROR: LATENCY_INITRD is missing ('$(LATENCY_INITRD)'). Run 'make guest-governor-latency-soak-initrd' first."; \
 		exit 1; \

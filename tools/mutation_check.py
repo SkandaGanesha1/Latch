@@ -2996,6 +2996,117 @@ MUTATIONS = [
      [("The model is `~/models/SmolLM2-135M-Instruct-Q8_0.gguf`",
        "The model is `" + _BAD_HOME +
        "/models/SmolLM2-135M-Instruct-Q8_0.gguf`")]),
+    # ===================== CI-EXPANSION: THE BLIND SPOTS ==================
+    #
+    # The v13 audit found SEVEN structural blind spots in the CI pipeline.
+    # The dangerous shape of a blind spot is that it is INVISIBLE: CI is
+    # green, every step passes, and a whole class of code is never
+    # compiled, never checked and never measured.
+    #
+    # The gate `verify_ci_reaches_every_check_it_can_run()` asks the
+    # question the blind spots are actually about: IS THERE A CHECK IN
+    # THIS TREE THAT CI COULD RUN AND DOES NOT?  It DERIVES the answer
+    # from `qnx/Makefile`, `.github/workflows/ci.yml` and the
+    # documentation -- there is no hand-written list of "the targets CI
+    # should run" -- so a NEW check that is not wired into CI fails the
+    # build.
+    #
+    # These mutations take the gate apart, one RULE at a time:
+    #
+    #   1. a check the runner CAN run must be REACHED by CI;
+    #   2. a check the runner CANNOT run must be EXEMPT, with a REASON;
+    #   3. an exemption must name a class the target REALLY needs;
+    #   4. an exemption must not be STALE (a target that no longer
+    #      exists, or a class the runner has since acquired);
+    #   5. a check that verifies a BUILD OUTPUT must BUILD it.
+    #
+    # The exemption register is a DATA file (`tools/ci_exemptions.tsv`),
+    # not part of the checker, so the policy can be taken apart without
+    # taking the gate apart.
+
+    ("CI-EXPANSION: the CI image loses the AArch64 cross toolchain AND "
+     "the guest-initramfs check is only MENTIONED in a comment, so the "
+     "blind spot has no record at all",
+     ".github/workflows/ci.yml",
+     [("          sudo -n apt-get update || true\n"
+       "          sudo -n apt-get install -y gcc-aarch64-linux-gnu || true\n"
+       "          aarch64-linux-gnu-gcc --version\n",
+       "          sudo -n apt-get update || true\n"),
+      ("          make -C qnx check-guest-initrd\n",
+       "          # make -C qnx check-guest-initrd\n")]),
+
+    ("CI-EXPANSION: an exemption is DELETED instead of the check being "
+     "wired into CI, so the blind spot is no longer even on the record",
+     "tools/ci_exemptions.tsv",
+     [("check-guest-image\tIMAGE\tthe Linux guest kernel Image is a 30 MiB "
+       "binary delivered out of band; the CI runner has no way to obtain "
+       "it, and the check exists so that an image is never silently "
+       "substituted for another one\n",
+       "")]),
+
+    ("CI-EXPANSION: CI no longer checks the guest's plain initramfs, even "
+     "though the runner has the cross compiler it needs",
+     ".github/workflows/ci.yml",
+     [("          make -C qnx check-guest-initrd\n", "")]),
+
+    ("CI-EXPANSION: CI no longer measures the supervisor's static stack "
+     "frames, even though the architecture notes tell a reader to run "
+     "that measurement and the runner has every tool it needs",
+     ".github/workflows/ci.yml",
+     [("          make -C qnx stack-usage\n", "")]),
+
+    ("CI-EXPANSION: an exemption carries NO REASON (a class name is a "
+     "classification; a reason is an excuse, and the difference between "
+     "a recorded limitation and a gap is exactly the reason)",
+     "tools/ci_exemptions.tsv",
+     [("check-guest-image\tIMAGE\tthe Linux guest kernel Image is a 30 MiB "
+       "binary delivered out of band; the CI runner has no way to obtain "
+       "it, and the check exists so that an image is never silently "
+       "substituted for another one",
+       "check-guest-image\tIMAGE\t")]),
+
+    ("CI-EXPANSION: an exemption names a target that no longer exists (a "
+     "stale exemption is a hole in the proof: it keeps a name that no "
+     "longer means anything)",
+     "tools/ci_exemptions.tsv",
+     [("check-guest-image\tIMAGE\t",
+       "check-guest-image-v2\tIMAGE\t")]),
+
+    ("CI-EXPANSION: an exemption names a blocking class the target does "
+     "NOT need, so it would survive a change that removed the real "
+     "blocker",
+     "tools/ci_exemptions.tsv",
+     [("check-guest-image\tIMAGE\t",
+       "check-guest-image\tQEMU\t")]),
+
+    ("CI-EXPANSION: the register exempts a check the CI runner CAN now "
+     "run (the exemption is stale: the check must be wired into CI "
+     "instead)",
+     "tools/ci_exemptions.tsv",
+     [("evidence\tRECORD\tthe full capture REWRITES the committed archive",
+       "evidence\tRECORD\tthe full capture REWRITES the committed archive\n"
+       "check-guest-initrd\tCROSS\tthe cross compiler was assumed "
+       "unavailable when this register was written")]),
+
+    ("CI-EXPANSION: the tree gains a host-safe check target that the "
+     "pipeline does not reach -- the blind spot comes straight back",
+     "qnx/Makefile",
+     [("\t@echo \"[STACK-USAGE] compiler-reported static frame estimate "
+       "-- NOT a runtime high-water mark\"\n",
+       "\t@echo \"[STACK-USAGE] compiler-reported static frame estimate "
+       "-- NOT a runtime high-water mark\"\n"
+       "\n"
+       "# A NEW CHECK that the pipeline does not run.\n"
+       "check-latch-stack-frame-check: stack-usage\n"
+       "\t@grep -q \"latch_simplex_tick\" "
+       "$(BUILD_DIR)/stack-usage/host-static-stack-usage.txt\n")]),
+
+    ("CI-EXPANSION: the guest-initramfs check stops BUILDING the "
+     "artefact it checks, so it inspects whatever happens to be lying "
+     "around instead of the source",
+     "qnx/Makefile",
+     [("check-guest-initrd: guest-initrd",
+       "check-guest-initrd:")]),
 ]
 
 

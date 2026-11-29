@@ -1,0 +1,57 @@
+# THE CI EXEMPTION REGISTER
+#
+# Every check this tree ships that the CI runner CANNOT run must be
+# listed here, with the class of the tool that blocks it and a PROSE
+# REASON.  The gate `verify_ci_reaches_every_check_it_can_run()` in
+# `tools/consistency_check.py` reads this file and fails if:
+#
+#   * a check that the runner COULD run is missing from the pipeline;
+#   * a check that the runner CANNOT run is missing from this register;
+#   * an entry names a blocking class the target does not actually need;
+#   * an entry carries no reason (a class name is a classification, a
+#     reason is an excuse, and the difference between a recorded
+#     limitation and a gap is exactly the reason);
+#   * an entry names a class the CI runner HAS since acquired -- a stale
+#     exemption, which is a hole in the proof; or
+#   * an entry matches no target in `qnx/Makefile` or the documentation
+#     any more -- also a hole in the proof.
+#
+# FORMAT: pattern <TAB> blocking class <TAB> reason
+#
+# A pattern ending in `*` is a PREFIX.  A line whose first non-blank
+# character is `#` is a comment.  The register is DATA: it is kept out
+# of the checker so that a judge can read the whole policy in one place,
+# and so that the mutation battery can take the policy apart without
+# taking the checker apart.
+#
+# WHAT THE BLOCKING CLASSES MEAN
+#   SDP     the QNX Software Development Platform: `qcc`, `mkifs`,
+#           `secpolcompile`.  A licensed product the hosted runner
+#           cannot acquire.
+#   QEMU    `qemu-system-aarch64`, which is not in the hosted runner's
+#           image.
+#   CROSS   the AArch64 cross compiler.  AVAILABLE in CI since this
+#           register was written -- anything exempt on this ground is
+#           stale and the gate will say so.
+#   MODEL   the language model and the AArch64 inference binary, which
+#           are not tracked in this repository.
+#   IMAGE   the Linux guest kernel Image, delivered out of band.
+#   RECORD  the committed evidence archive.  A capture REWRITES it, and
+#           the archive is the RECORD of one canonical run: CI VERIFIES
+#           it (`evidence-check`), it does not rewrite the record.
+
+check-guest-image	IMAGE	the Linux guest kernel Image is a 30 MiB binary delivered out of band; the CI runner has no way to obtain it, and the check exists so that an image is never silently substituted for another one
+check-guest-disk	MODEL	the asset disk is built from the 138 MiB language model AND the AArch64 inference binary, neither of which is tracked in this repository; the disk is delivered to the guest out of band
+check-guest-disk-attack	MODEL	the ATTACK asset disk is built from the same untracked model and the same untracked inference binary as the nominal disk
+guest-disk-image	MODEL	the asset disk is built from the 138 MiB language model AND the AArch64 inference binary, neither of which is tracked in this repository
+verify-qemu	QEMU	it boots the built IFS under qemu-system-aarch64, which needs both QEMU and a QNX SDP build of that IFS; the hosted runner has neither
+verify-governor-qemu-prebuilt	QEMU	it boots a PREBUILT IFS under qemu-system-aarch64; the IFS itself is a QNX SDP artefact and QEMU is not in the hosted runner image
+verify-fb-qemu	SDP	it needs the QNX SDP to build the IFS (mkifs), the Linux guest kernel Image, and the cross compiler
+verify-fbverdict-qemu	SDP	it needs the QNX SDP to build the IFS (mkifs) and the Linux guest kernel Image
+verify-governor-qemu	SDP	it needs the QNX SDP to build the IFS (mkifs) and the Linux guest kernel Image
+verify-infer-qemu	SDP	it needs the QNX SDP to build the IFS (mkifs), the Linux guest kernel Image, AND the untracked language model
+verify-infer-qemu-attack	SDP	the ATTACK variant of the inference run: it needs the QNX SDP, the Linux guest kernel Image and the untracked language model
+verify-latency-qemu	SDP	it needs the QNX SDP to build the IFS (mkifs) and the Linux guest kernel Image
+ifs-qemu-*	SDP	building an IFS needs the QNX SDP's mkifs, and the SDP is a licensed product that the hosted CI runner cannot acquire
+evidence	RECORD	the full capture REWRITES the committed archive under docs/evidence/; the archive is the RECORD of one canonical run, so regenerating it is a deliberate act, not a check. CI VERIFIES the archive (evidence-check); it does not rewrite the record
+evidence-*	RECORD	the evidence captures REWRITE the committed archive under docs/evidence/; the archive is the RECORD of one canonical run, so regenerating it is a deliberate act, not a check. CI VERIFIES the archive (evidence-check); it does not rewrite the record

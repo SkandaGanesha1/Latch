@@ -2551,6 +2551,107 @@ between "nothing right now", "something went wrong" and "stop".
 
 ---
 
+### 4p. Facts about WHAT CI REACHES (CI-EXPANSION)
+
+- **A GREEN CI RUN IS EVIDENCE THAT THE CHECKS THAT RAN PASSED, AND
+  SAYS NOTHING ABOUT THE CHECKS THAT DID NOT RUN.** That is the shape
+  of every blind spot the v13 audit found: CI is green, every step
+  passes, and a whole class of code is never compiled, never checked
+  and never measured. So the gate asks the question the blind spots are
+  actually about — **IS THERE A CHECK IN THIS TREE THAT CI COULD RUN
+  AND DOES NOT?** — and not "did CI pass?".
+
+- **THE GATE DERIVES THE OBLIGATION SET; THERE IS NO HAND-WRITTEN
+  LIST.** It reads three things and computes the answer:
+
+  1. `qnx/Makefile` — the rules, the recipes, and the transitive
+     closure of each target's dependencies;
+  2. `.github/workflows/ci.yml` — every make invocation;
+  3. **the documentation** — every `make -C qnx <target>` a reader is
+     told to run, because a target the documentation tells a reader to
+     run is a target the reader WILL try to run.
+
+  The obligation set is therefore the **check-shaped** targets
+  (`check*`, `*-check`, `verify-*`) **unioned with** the documented
+  ones. `stack-usage` is in the set for the second reason alone: it is
+  not check-shaped, but
+  `docs/architecture/QNX_SCHEDULING_AND_STACK_USAGE.md` tells a reader
+  to run it, and until now **nothing** ran it.
+
+- **A PROSE HINT IS NOT A DEPENDENCY, AND THE GATE KNOWS THE
+  DIFFERENCE.** A check's recipe may say "Run 'make guest-initrd'
+  first" — that is a sentence to a human, and make does not build it.
+  The gate follows those hints for **classification** only (so a check
+  that merely tests for an artefact learns which tools produced it) and
+  follows **real** dependencies (the prerequisite list and the
+  `$(MAKE) ...` sub-makes) for **reachability**. Crediting CI with a
+  build it only talks about hides a blind spot behind a sentence — and
+  the same rule applies inside the workflow, where an error message
+  that says "Re-run `make -C qnx evidence-on-target`" is prose, not an
+  invocation.
+
+- **A CHECK THAT VERIFIES A BUILD OUTPUT MUST BUILD IT.** When a
+  check's own recipe names the producer ("Run 'make X' first") and X
+  is reproducible from this tree's tracked sources, X must be a **real
+  prerequisite** of the check. Otherwise the check inspects whatever
+  happens to be lying around — which is exactly how the guest's
+  initramfs survived years of its source never being compiled. The
+  three guest-initramfs checks now depend on their producers, and
+  their build is **reproducible**: the tracked
+  `guest/linux-guest.initrd` rebuilds **byte-identical**
+  (`c6584daee587dced5e6fb1357ad61c332fb8d0787c6178c648dfd78ced614423`,
+  3431 bytes), so CI can rebuild it without dirtying the checkout.
+
+  Artefacts that are **not** build outputs are exempt from this rule:
+  the language model, the Linux guest kernel `Image` and the committed
+  evidence archive are **delivered**, and a check verifies a delivered
+  artefact rather than rebuilding it.
+
+- **THE EXEMPTION REGISTER IS DATA, IN ITS OWN FILE.**
+  `tools/ci_exemptions.tsv` lists every check the hosted runner
+  **cannot** run, with the blocking class and a **prose reason**. A
+  class name is a *classification*; a reason is an *excuse*; and the
+  difference between a recorded limitation and a gap is exactly the
+  reason. The register is a file rather than a list inside the checker
+  so that a judge can read the whole policy in one place, and so the
+  mutation battery can take the policy apart without taking the gate
+  apart. The gate fails if an entry carries no reason, names a class
+  the target does not need, names a target that no longer exists, or
+  names a class the runner **has** since acquired — a stale exemption
+  is a hole in the proof.
+
+- **THE CROSS COMPILER IS GCC AND NOT CLANG, AND THAT IS MEASURED.**
+  `guest/latch_guest_init.c` compiles cleanly under
+  `aarch64-linux-gnu-gcc` 16.2.1 and **fails** under
+  `clang --target=aarch64-linux-gnu` with six `-Wunused-function`
+  errors: the syscall wrappers are `static inline` and clang still
+  warns about the unused ones. So the CI image installs
+  `gcc-aarch64-linux-gnu`, and the gate's cross-compiler fallback to
+  clang (fine for the `latch_fb_publish.h` probe, which has no unused
+  functions) would **not** be fine for the guest init.
+
+- **THE INSTALLATION IS ALLOWED TO FAIL; THE ASSERTION IS NOT.** The
+  CI step runs `sudo -n apt-get install -y gcc-aarch64-linux-gnu || true`
+  and then asserts `aarch64-linux-gnu-gcc --version`. What the step
+  requires is that the compiler is **present**: on the hosted runner
+  the install does run, and if it fails the version check fails with
+  it; on a machine that already has the compiler (the local CI mirror,
+  the author's workstation) there is nothing to install, and a failing
+  `apt-get` must not fail a step whose real requirement is already
+  satisfied.
+
+- **THE MUTATIONS ARE TEN, ONE PER RULE.** They take the gate apart:
+  the toolchain disappears from the image; a check is only *mentioned*
+  in a comment; a check invocation is deleted; a documented
+  measurement is deleted; an exemption is deleted; an exemption loses
+  its reason; an exemption names a target that no longer exists; an
+  exemption names a class the target does not need; an exemption is
+  stale because the runner acquired the class; the tree gains a new
+  host-safe check that CI does not reach; and a check stops building
+  the artefact it checks.
+
+---
+
 ## 5. What this project must never claim
 
 - No ASIL / SIL / ISO 26262 / IEC 61508 / IEC 62304 certification claim.
