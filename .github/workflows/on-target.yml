@@ -1,0 +1,129 @@
+name: LATCH On-Target Verification (Self-Hosted)
+
+# THE ON-TARGET PIPELINE.
+#
+# The hosted runner (`ci.yml`) has NO QNX SDP, NO QEMU and NO Linux guest
+# kernel Image, so every check that needs one of them is a blind spot on
+# the hosted runner -- and the v13 audit found exactly that.  This
+# workflow is the OTHER runner: a self-hosted machine that has the QNX
+# SDP 8.0, QEMU and the guest Image.
+#
+# WHY IT IS NOT TRIGGERED BY A PUSH
+# ---------------------------------
+# A self-hosted runner is a licensed workstation with the QNX SDP on it.
+# Running it on every push of every branch means running whatever the
+# branch contains, on a machine that holds a licence.  So this workflow
+# runs only when a human asks for it (`workflow_dispatch`) or on the
+# nightly schedule.  The gate `verify_ci_reaches_every_check_it_can_run()`
+# enforces that: a self-hosted workflow triggered by `push` or
+# `pull_request` fails the build.
+#
+# WHAT IT DOES NOT DO
+# -------------------
+# It does not regenerate the committed evidence archive: the archive is
+# the RECORD of one canonical run, and a runner rewrites it only when a
+# human has decided to.  Every capture target is declared in
+# `tools/ci_on_target_exemptions.tsv` with that reason.
+
+on:
+  workflow_dispatch:
+    inputs:
+      guest_image:
+        description: "Path to the Linux guest kernel Image on the runner"
+        required: false
+        default: ""
+  schedule:
+    - cron: "17 4 * * *"
+
+jobs:
+  on-target-verification:
+    name: On-Target QNX AArch64 Verification (Self-Hosted)
+    runs-on: [self-hosted, linux, qnx-sdp]
+    timeout-minutes: 360
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Record The On-Target Environment
+        run: |
+          {
+            echo "## The on-target environment"
+            echo
+            echo '```'
+            echo "date       : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "runner     : ${RUNNER_OS:-?} ${RUNNER_ARCH:-?} ${ImageOS:-?}"
+            echo "kernel     : $(uname -a)"
+            echo "cpu        : $(nproc) core(s)"
+            free -h 2>/dev/null | sed 's/^/  /'
+            echo "qemu       : $(qemu-system-aarch64 --version 2>/dev/null | head -1 || echo 'NOT FOUND')"
+            echo "qcc        : $(qcc --version 2>/dev/null | head -1 || echo 'NOT FOUND')"
+            echo "mkifs      : $(command -v mkifs || echo 'NOT FOUND')"
+            echo "cross      : $(aarch64-linux-gnu-gcc --version 2>/dev/null | head -1 || echo 'NOT FOUND')"
+            echo "python3    : $(python3 --version 2>&1)"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Assert The QNX SDP Is Present
+        run: |
+          for candidate in \
+              "${QNX_SDP_ROOT:-}/qnxsdp-env.sh" \
+              "${HOME}/qnx800/qnxsdp-env.sh" \
+              "/opt/qnx800/qnxsdp-env.sh" ; do
+            if [ -n "${candidate}" ] && [ -f "${candidate}" ]; then
+              echo "[ON-TARGET] the QNX SDP environment is ${candidate}"
+              . "${candidate}"
+              break
+            fi
+          done
+          if ! command -v qcc >/dev/null 2>&1; then
+            echo "[ON-TARGET][FAIL] this runner has no QNX SDP on its PATH."
+            exit 1
+          fi
+          qcc --version | head -2
+          command -v mkifs
+
+      - name: Assert QEMU Is Present
+        run: |
+          command -v qemu-system-aarch64
+          qemu-system-aarch64 --version | head -1
+
+      - name: Assert The AArch64 Cross Compiler Is Present
+        run: |
+          command -v aarch64-linux-gnu-gcc
+          aarch64-linux-gnu-gcc --version | head -1
+
+      - name: Assert The Linux Guest Image Is Present
+        run: |
+          IMAGE="${GUEST_IMAGE:-${INPUT_GUEST_IMAGE:-${HOME}/Downloads/linux-6.12/arch/arm64/boot/Image}}"
+          if [ ! -f "${IMAGE}" ]; then
+            echo "[ON-TARGET][FAIL] the Linux guest kernel Image is not at ${IMAGE}."
+            echo "[ON-TARGET] pass one with the 'guest_image' input, or set GUEST_IMAGE."
+            exit 1
+          fi
+          echo "GUEST_IMAGE=${IMAGE}" >> "${GITHUB_ENV}"
+          echo "[ON-TARGET] the Linux guest kernel Image is ${IMAGE}"
+
+      - name: Build The On-Target Images
+        run: |
+          make -C qnx ifs-qemu-aarch64 GUEST_IMAGE="${GUEST_IMAGE}"
+          make -C qnx ifs-qemu-legacy-verify GUEST_IMAGE="${GUEST_IMAGE}"
+          make -C qnx ifs-qemu-governor GUEST_IMAGE="${GUEST_IMAGE}"
+          make -C qnx ifs-qemu-fbprobe GUEST_IMAGE="${GUEST_IMAGE}"
+          make -C qnx ifs-qemu-fbverdict GUEST_IMAGE="${GUEST_IMAGE}"
+          make -C qnx ifs-qemu-latency GUEST_IMAGE="${GUEST_IMAGE}"
+          make -C qnx ifs-qemu-writer-test GUEST_IMAGE="${GUEST_IMAGE}"
+
+      - name: Run The On-Target Verifications
+        run: |
+          make -C qnx verify-qemu
+          make -C qnx verify-governor-qemu
+          GOVERNOR_QEMU_IFS="${PWD}/qnx/build/nto-aarch64-le/latch_qemu_governor.ifs" make -C qnx verify-governor-qemu-prebuilt
+          make -C qnx verify-fb-qemu
+          make -C qnx verify-fbverdict-qemu
+          make -C qnx verify-latency-qemu

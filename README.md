@@ -250,7 +250,8 @@ latch/
   README.md                      # Flagship architecture, build, and verification guide
   CHANGELOG.md                   # Complete engineering release notes
   AGENTS.md                      # Agent + platform-fact notes (QNX 8.0 facts proven on this tree)
-  .github/workflows/ci.yml       # GitHub Actions CI workflow
+  .github/workflows/ci.yml       # GitHub Actions CI workflow (hosted runner)
+  .github/workflows/on-target.yml # On-target QNX/QEMU verification (SELF-HOSTED runner)
   codelab/dead-mans-handle.md    # 45-minute hands-on QNX 8.0 tutorial
   qnx/
     Makefile                     # Multi-target build system (host-sim, rpi4, aarch64, check, evidence)
@@ -299,9 +300,13 @@ latch/
     run_qemu.sh                  # QEMU launcher script
   tools/
     consistency_check.py         # Cross-file architecture & metadata invariant checker
+    mutation_check.py            # The mutation battery: every consistency gate, DEFEATED in turn
     capture_evidence.py          # Evidence generation & archival engine (all scenarios)
     update_api_index.py          # Re-derives the "Evidence of QNX use" file:line anchors
     run_ci_locally.py            # Runs every CI workflow step locally, with the CI shell
+    workflow_jobs.py             # The SHARED workflow parser (which runner, which trigger, which command)
+    ci_exemptions.tsv           # The hosted runner's exemption register (what it CANNOT run, and why)
+    ci_on_target_exemptions.tsv # The self-hosted runner's exemption register (its sibling)
     generate_governor_tape.py    # Merged adversarial tape generator (the full A1..A8 suite)
     governor_metrics.py          # Adversarial evaluation scorecard generator
     governor_client.py           # Python SDK for wire v2 encoding, CRC32, kinds, Q8, unit conversions
@@ -391,6 +396,49 @@ latch/
       resolution/                # Rejected experiments and what they cost
       tape/                      # Committed evidence tapes
 ```
+
+### 2a. The TWO runners, and what each one proves
+
+A green CI badge is evidence that **the checks that ran** passed. It says
+nothing about the checks that did not run — and the v13 audit found that
+the hosted runner had **no QNX SDP, no QEMU and no Linux guest kernel
+`Image`**, so every on-target check was a blind spot *on that runner*.
+No amount of hosted CI can close that gap: the tools are not there.
+
+So the repository has **two runners**, and the two are never credited to
+each other:
+
+| | `.github/workflows/ci.yml` | `.github/workflows/on-target.yml` |
+|---|---|---|
+| **runner** | GitHub-hosted (`ubuntu-24.04`) | **self-hosted** (`self-hosted, linux, qnx-sdp`) |
+| **has** | the AArch64 cross compiler | the SDP 8.0, QEMU, the cross compiler, the guest `Image` |
+| **triggered by** | every push and pull request | `workflow_dispatch` and a nightly schedule — **never** by a push |
+| **proves** | the source compiles, the invariants hold, the mutation battery still has teeth | the AArch64 IFS boots under QEMU and the governor's on-target behaviour is verified |
+
+`tools/consistency_check.py` **derives** the split rather than trusting a
+hand-written list: the runners come from the workflows' own `runs-on:`
+labels, the triggers from their `on:` blocks, the commands from their
+`run:` blocks, and the obligations from `qnx/Makefile` and the
+documentation. Two rules then hold the split honest:
+
+* **every check the hosted runner CAN run must be REACHED by `ci.yml`**
+  (or exempted with a prose reason in `tools/ci_exemptions.tsv`);
+* **every check the hosted runner CANNOT run but the self-hosted runner
+  CAN must be REACHED by `on-target.yml`** (or exempted with a prose
+  reason in its sibling register, `tools/ci_on_target_exemptions.tsv`).
+
+A self-hosted runner holds a QNX licence, so the on-target workflow is
+**never** triggered by a push: running whatever a branch contains on a
+licensed workstation is not a thing to do by accident. And the local
+mirror (`tools/run_ci_locally.py`) **skips** the self-hosted job and says
+so — a skip is a third outcome, not a pass, and a mirror that pretended
+to run it would report a pipeline green that it never ran.
+
+A green CI badge is also evidence that **the gates have teeth**: the
+mutation battery (`tools/mutation_check.py`) mutates every property the
+consistency checker checks and requires it to fail on every one. Its
+size is **derived**, never written down — `python3
+tools/mutation_check.py --list` prints the current list.
 
 ---
 

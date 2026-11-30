@@ -3855,6 +3855,146 @@ MUTATIONS = [
      "tracked artefact is no longer even on the record",
      "tools/ci_exemptions.tsv",
      [("guest-initrd-ship\tRECORD\t", "guest-initrd-refresh\tRECORD\t")]),
+
+    # ===================== CI-EXPANSION-D: THE ON-TARGET RUNNER ==========
+    #
+    # The hosted runner has no QNX SDP, no QEMU and no guest Image, so every
+    # check that needs one of them is a blind spot ON THAT RUNNER -- the
+    # v13 audit's blind spot 1, which no amount of hosted CI can close.
+    # The remedy is a SECOND runner, and a second runner creates six new
+    # ways to be wrong.  Each rule has its own mutation here.
+    #
+    #   1. the on-target workflow asks for a HOSTED runner;
+    #   2. a HOSTED job hides in the on-target workflow (or in any other
+    #      workflow but ci.yml);
+    #   3. the HOSTED pipeline claims the self-hosted runner;
+    #   4. the self-hosted workflow is triggered by a PUSH;
+    #   5. the on-target workflow stops reaching a check the HOSTED
+    #      pipeline does not reach either -- the two runners are never
+    #      credited to each other, so the on-target workflow has to reach
+    #      it itself;
+    #   6. the on-target EXEMPTION REGISTER loses a row, or names a class
+    #      the target does not need, or carries no reason;
+    #   7. the local CI mirror STOPS skipping the self-hosted job, so it
+    #      would report a pipeline green that it never ran;
+    #   8. the workflow parser cannot see the `runs-on` label, so the gate
+    #      would not know which runner the job asks for.
+
+    ("CI-EXPANSION-D: the on-target workflow asks for a HOSTED runner, so "
+     "the checks that need the QNX SDP, QEMU and the guest Image have no "
+     "runner at all -- the blind spot the second runner was meant to close",
+     ".github/workflows/on-target.yml",
+     [("    runs-on: [self-hosted, linux, qnx-sdp]\n",
+       "    runs-on: [ubuntu-24.04]\n")]),
+
+    ("CI-EXPANSION-D: a HOSTED job hides in the on-target workflow, where "
+     "the blind-spot gate -- which reads ci.yml -- cannot see a check the "
+     "hosted runner never reaches",
+     ".github/workflows/on-target.yml",
+     [("jobs:\n  on-target-verification:\n",
+       "jobs:\n  hosted-sneak:\n"
+       "    name: A Hosted Job In The On-Target Workflow\n"
+       "    runs-on: ubuntu-24.04\n"
+       "    steps:\n"
+       "      - name: Nothing\n"
+       "        run: echo \"this job runs on the hosted runner\"\n"
+       "  on-target-verification:\n")]),
+
+    ("CI-EXPANSION-D: the HOSTED pipeline claims the self-hosted runner, so "
+     "a green hosted CI would be a claim about a machine that holds a QNX "
+     "licence",
+     ".github/workflows/ci.yml",
+     [("    runs-on: ubuntu-24.04\n",
+       "    runs-on: [self-hosted, linux, qnx-sdp]\n")]),
+
+    ("CI-EXPANSION-D: the self-hosted workflow is triggered by a push, so "
+     "every push of every branch runs on a licensed workstation",
+     ".github/workflows/on-target.yml",
+     [("on:\n  workflow_dispatch:\n",
+       "on:\n  push:\n    branches: [ \"**\" ]\n  workflow_dispatch:\n")]),
+
+    ("CI-EXPANSION-D: the on-target workflow stops reaching a check that "
+     "the HOSTED pipeline does not reach either -- the two runners are "
+     "never credited to each other, so the on-target workflow has to reach "
+     "it itself",
+     ".github/workflows/on-target.yml",
+     [("          make -C qnx verify-qemu\n", "")]),
+
+    ("CI-EXPANSION-D: the on-target EXEMPTION REGISTER loses a row instead "
+     "of the check being reached, so the blind spot is no longer even on "
+     "the record",
+     "tools/ci_on_target_exemptions.tsv",
+     [("check-guest-disk\tMODEL\tthe asset disk is built from the 138 MiB "
+       "language model AND the AArch64 inference binary, neither of which "
+       "is tracked in this repository; the disk is delivered to the guest "
+       "out of band, so even a runner with the QNX SDP, QEMU and the guest "
+       "Image cannot build it\n", "")]),
+
+    ("CI-EXPANSION-D: an on-target exemption names a class the target does "
+     "not need, so it would survive a change that removed the real blocker",
+     "tools/ci_on_target_exemptions.tsv",
+     [("guest-initrd-ship\tRECORD\t", "guest-initrd-ship\tQEMU\t")]),
+
+    ("CI-EXPANSION-D: an on-target exemption carries NO REASON, so the "
+     "limitation is recorded but not explained",
+     "tools/ci_on_target_exemptions.tsv",
+     [("guest-initrd-ship\tRECORD\tthis target REWRITES the tracked guest "
+       "initramfs, which the archived on-target session's provenance names "
+       "BY DIGEST; refreshing it invalidates that session, so it must be "
+       "followed by a re-capture of the evidence and a commit. A runner "
+       "must leave the checkout holding the artefact it is testing\n",
+       "guest-initrd-ship\tRECORD\t\n")]),
+
+    ("CI-EXPANSION-D: the local CI mirror STOPS skipping the self-hosted "
+     "job, so it would report a pipeline green that it never ran",
+     "tools/run_ci_locally.py",
+     [("            skipped = \"self-hosted\" in job[\"runs_on\"]\n",
+       "            skipped = False\n")]),
+
+    ("CI-EXPANSION-D: the workflow parser cannot see the `runs-on` label, "
+     "so the gate would not know which runner a job asks for -- and a "
+     "self-hosted pipeline would look like a hosted one",
+     "tools/workflow_jobs.py",
+     [("                elif key == \"runs-on\":\n",
+       "                elif key == \"runs-on-typo\":\n")]),
+
+    # ===================== THE MUTATION COUNT IS DERIVED ==================
+    #
+    # The battery's size is a fact about the code, and a document that
+    # copies it is out of date the moment the next mutation lands -- in
+    # the worst way, because a stale number is not a failing build, it
+    # is a confident sentence that is wrong.  These mutations take the
+    # rule apart, one half at a time:
+    #
+    #   1. a live document writes the count down;
+    #   2. the CHANGELOG's historical exemption is removed;
+    #   3. the pointer to the listing command is removed.
+
+    ("MUTATION-COUNT: a live document writes down the mutation battery's "
+     "TOTAL count, so the sentence is out of date the moment the next "
+     "mutation lands -- and a stale number is not a failing build, it is "
+     "a confident sentence that is wrong",
+     "AGENTS.md",
+     [("**real measured defect** — and requires the checker to fail on "
+       "every\none. The battery's **size is derived, not written down "
+       "here**: run",
+       "**real measured defect** — 363 mutations — and requires the "
+       "checker to fail\non every one. The battery's **size is derived, "
+       "not written down here**: run")]),
+
+    ("MUTATION-COUNT: the CHANGELOG's exemption is removed, so a HISTORICAL "
+     "record -- which says what was true at that release -- is judged by "
+     "the live rule, and rewriting the history becomes the price of "
+     "passing",
+     "tools/consistency_check.py",
+     [("    historical = {\"CHANGELOG.md\"}",
+       "    historical = set()")]),
+
+    ("MUTATION-COUNT: the document that describes the battery stops saying "
+     "HOW to see it, so 'do not copy the number' forbids the answer "
+     "without offering the question",
+     "README.md",
+     [("tools/mutation_check.py --list", "tools/mutation_check.py")]),
 ]
 
 

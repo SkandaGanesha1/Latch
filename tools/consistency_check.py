@@ -26,6 +26,18 @@ import tempfile
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
+# The workflow parser is SHARED with the local CI mirror
+# (`tools/run_ci_locally.py`): two parsers would be two opinions nobody
+# cross-checked, and the second one would be the wrong one the day the
+# workflows change.  It is imported the way the other sibling tools are --
+# by putting the tools directory on the path -- so the checker still runs
+# from any working directory.
+sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+from workflow_jobs import (  # noqa: E402
+    parse_workflow_jobs,
+    workflow_code as workflow_code_of,
+)
+
 # The checks that resolve their payloads against the SDP sysroot, and so
 # CANNOT RUN without it.  Each one is declared in
 # `tools/consistency_skips.tsv` with the reason it cannot run here, and
@@ -10352,6 +10364,122 @@ def _targets_writing_the_shipped_artefact(recipes):
     return sorted(t for t in recipes if _writes_shipped(recipes[t]))
 
 
+# The mutation battery's own vocabulary.  A sentence that names the
+# battery is a sentence about the battery's SIZE.
+_BATTERY_WORDS = ("mutation battery", "mutation-check", "mutation_check",
+                  "consistency checker", "consistency_check", "the battery")
+# The command that DERIVES the battery's size.
+_BATTERY_LISTING = "mutation_check.py --list"
+
+
+def _sentences(text):
+    """Split prose into sentences, without splitting at a filename's dot.
+
+    A period inside `qnx/latch_protocol.h` is not a sentence end, and a
+    naive split on `\\.` would cut a sentence in half and -- worse --
+    would hide a claim that sits in the second half.  A sentence ends at
+    `.`, `!` or `?` followed by whitespace and then the start of a new
+    sentence: a capital, a Markdown emphasis marker, or a backtick.
+    """
+    return [s for s in re.split(r"(?<=[.!?])\s+(?=(?:\*\*|`|[A-Z]))", text)
+            if s.strip()]
+
+
+def verify_no_document_quotes_a_mutation_count():
+    """No LIVE document may write down the mutation battery's TOTAL count.
+
+    WHY THIS RULE EXISTS
+    --------------------
+    The battery's size is a fact about the CODE: the list of mutations
+    lives in `tools/mutation_check.py`'s own source, so the number of
+    them changes every time a gate is added.  A document that copies the
+    number is therefore wrong the moment the next mutation lands -- and
+    it is wrong in the worst possible way, because a stale number is not
+    a failing build, it is a confident sentence that is out of date.
+
+    This is the same shape as the U-4 rule ("point at the archive; do
+    not copy its numbers"), applied to the battery itself.
+
+    WHAT COUNTS AS A COPY
+    ---------------------
+    A number immediately followed by the word "mutations", in a sentence
+    that also NAMES the battery.  Both halves are needed:
+
+      * the battery words make it a claim about the battery's size --
+        "ported ... + 5 mutations" is a statement about ONE porting
+        action, and is left alone;
+      * the WHITESPACE matters: the hyphenated "the 67-mutation battery"
+        describes a PAST measurement (the battery's size when that
+        measurement was taken) and is not a count of the battery as it
+        stands.
+
+    THE CHANGELOG IS EXEMPT, BY NAME AND BY REASON
+    ----------------------------------------------
+    A changelog entry records what was true AT THAT RELEASE -- "41
+    mutations" was the count when the battery was written -- and
+    rewriting it would falsify the history.  Every other hand-written
+    document is a LIVE claim about the tree as it stands, and a live
+    claim must point at the command that derives the number.
+
+    THE SECOND HALF: THE POINTER MUST BE THERE
+    --------------------------------------------
+    "Do not copy the number" is only useful if the reader is told where
+    to get it.  So a live document that DESCRIBES THE BATTERY must also
+    name the command that lists it.  Without that, the rule would only
+    forbid the answer and not offer the question.
+
+    The trigger is the PHRASE "mutation battery", not the tool's file
+    name: a register row that says "gated by `mutation_check.py`" is
+    naming a tool, not describing the battery's size, and it has no
+    reason to explain how to list the mutations.  A document that
+    QUOTES a count is caught by the first half whatever it says.
+    """
+    # The one document that may quote a historical count, and why.
+    historical = {"CHANGELOG.md"}
+
+    count_re = re.compile(r"\b(\d+)\s+mutations?\b")
+    copied = []
+    missing_pointer = []
+    for path in _hand_written_docs():
+        rel = os.path.relpath(path, REPO_ROOT).replace(os.sep, "/")
+        if rel in historical:
+            continue
+        text = _read(path)
+        for sentence in _sentences(text):
+            m = count_re.search(sentence)
+            if not m:
+                continue
+            if not any(w in sentence.lower() for w in _BATTERY_WORDS):
+                continue
+            copied.append((rel, m.group(0),
+                           " ".join(sentence.split())[:120]))
+        if "mutation battery" in text.lower() and _BATTERY_LISTING not in text:
+            missing_pointer.append(rel)
+
+    if copied:
+        fail("these documents write down the mutation battery's TOTAL "
+             "count: %s. The count is DERIVED from the battery's own "
+             "source -- every new mutation makes a copied number wrong, "
+             "and a stale number is not a failing build, it is a "
+             "confident sentence that is out of date. Do not copy it: "
+             "point at `python3 tools/mutation_check.py --list`, which "
+             "prints the current list."
+             % ", ".join("%s (%s: %s)" % c for c in copied))
+    if missing_pointer:
+        fail("these documents name the mutation battery but never say how "
+             "to see it: %s. A document that describes the battery must "
+             "point at `python3 tools/mutation_check.py --list` -- the "
+             "count is derived, not written down."
+             % ", ".join(sorted(missing_pointer)))
+
+    pass_check("no live document quotes the mutation battery's TOTAL "
+               "count, and every document that describes the battery points "
+               "at `python3 tools/mutation_check.py --list` instead (%d "
+               "hand-written document(s) scanned; CHANGELOG.md is exempt "
+               "because a changelog records what was true at that release)"
+               % len(_hand_written_docs()))
+
+
 def verify_a_build_never_overwrites_a_shipped_artefact():
     """A build must not write to a TRACKED artefact.
 
@@ -14213,6 +14341,15 @@ def main():
     # See `verify_codelab_claims()`.
     verify_codelab_claims()
 
+    # 15. No LIVE document may write down the mutation battery's count.
+    #
+    # The battery's size is a fact about the code, and a document that
+    # copies it is out of date the moment the next mutation lands -- in
+    # the worst way, because a stale number is not a failing build, it
+    # is a confident sentence that is wrong.  See
+    # `verify_no_document_quotes_a_mutation_count()`.
+    verify_no_document_quotes_a_mutation_count()
+
     print("\n[SUCCESS] All architectural consistency checks PASSED with 0 "
           "errors.")
 
@@ -15049,30 +15186,39 @@ def verify_ci_reaches_every_check_it_can_run():
         # "it needs qemu-system-aarch64" is a statement ABOUT a tool, not a
         # provision OF it, and treating the two the same would make the gate
         # believe CI has QEMU.
-        wf_lines = []
-        for line in workflow_raw.splitlines():
-            if line.strip().startswith("#"):
-                continue
-            wf_lines.append(line)
-        workflow_code = "\n".join(wf_lines)
+        #
+        # The two derivations below are SHARED with the on-target half of
+        # this gate, because the two runners are COMPARED against each
+        # other: a rule that read the hosted workflow one way and the
+        # on-target workflow another way would not be a comparison.
+        hosted_code = workflow_code_of(workflow_raw)
 
-        def _ci_provides(token):
-            """Does the CI workflow PROVIDE this tool?"""
-            if re.search(r"\b%s\b" % re.escape(token), workflow_code):
-                return True
-            # A Debian cross package is named `gcc-<triple>` and installs
-            # `<triple>-gcc`, so the two spellings are one tool.
-            m = re.match(r"^(.+)-gcc$", token)
-            if m and re.search(r"\bgcc-%s\b" % re.escape(m.group(1)), workflow_code):
-                return True
-            return False
+        def _available_classes(code):
+            """The external tool classes a workflow's CODE provides.
 
-        available = set()
-        for name, tokens in _CI_TOOL_CLASSES:
-            for tok in tokens:
-                if _ci_provides(tok):
-                    available.add(name)
-                    break
+            A tool named only in a COMMENT is a statement ABOUT a tool, not
+            a provision OF it, so the comments are stripped before the
+            tokens are matched.
+            """
+            def _provides(token):
+                if re.search(r"\b%s\b" % re.escape(token), code):
+                    return True
+                # A Debian cross package is named `gcc-<triple>` and installs
+                # `<triple>-gcc`, so the two spellings are one tool.
+                m = re.match(r"^(.+)-gcc$", token)
+                if m and re.search(r"\bgcc-%s\b" % re.escape(m.group(1)), code):
+                    return True
+                return False
+
+            out = set()
+            for name, tokens in _CI_TOOL_CLASSES:
+                for tok in tokens:
+                    if _provides(tok):
+                        out.add(name)
+                        break
+            return out
+
+        available = _available_classes(hosted_code)
 
         # --- 5. WHAT CI REACHES -----------------------------------------------
         #
@@ -15083,20 +15229,25 @@ def verify_ci_reaches_every_check_it_can_run():
         # does not run it.  Crediting CI with a build it only talks
         # about is the same mistake in the opposite direction: it hides
         # a blind spot behind a sentence.
-        direct = set()
-        for raw in workflow_code.splitlines():
-            line = raw.strip()
-            mm = re.match(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*make\s+"
-                          r"((?:[A-Za-z0-9_.-]+)(?:\s+[A-Za-z0-9_.-]+)*)",
-                          line)
-            if not mm:
-                continue
-            for tok in mm.group(1).split():
-                if tok in top_targets:
-                    direct.add(tok)
+        def _direct_invocations(code):
+            """The Makefile targets a workflow invokes on a COMMAND LINE."""
+            direct = set()
+            for raw in code.splitlines():
+                line = raw.strip()
+                mm = re.match(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*make\s+"
+                              r"((?:[A-Za-z0-9_.-]+)(?:\s+[A-Za-z0-9_.-]+)*)",
+                              line)
+                if not mm:
+                    continue
+                for tok in mm.group(1).split():
+                    if tok in top_targets:
+                        direct.add(tok)
+            return direct
+
+        direct = _direct_invocations(hosted_code)
         # The battery IS the `mutation-check` target, and CI runs it
         # directly.
-        if "tools/mutation_check.py" in workflow_code:
+        if "tools/mutation_check.py" in hosted_code:
             direct.add("mutation-check")
         # REACHABILITY follows REAL dependencies only.  A prose hint is not
         # a build, and CI must not be credited with builds it never makes.
@@ -15487,6 +15638,308 @@ def verify_ci_reaches_every_check_it_can_run():
                     % (t, ", ".join(sorted(shared)), producer, producer, t,
                        producer, t))
 
+        # ------------------------------------------------------------------
+        # 10. THE ON-TARGET (SELF-HOSTED) PIPELINE  (CI-EXPANSION-D)
+        # ------------------------------------------------------------------
+        #
+        # The hosted runner has NO QNX SDP, NO QEMU and NO Linux guest kernel
+        # Image, so every check that needs one of them is a blind spot ON
+        # THAT RUNNER -- and that is the v13 audit's blind spot 1, which no
+        # amount of hosted CI can close.  The remedy is a SECOND runner: a
+        # self-hosted machine that has the SDP, QEMU and the Image.
+        #
+        # A second runner creates five new ways to be wrong, and this section
+        # closes each one:
+        #
+        #   * the hosted pipeline could CLAIM the self-hosted runner, and a
+        #     "green hosted CI" would then be a claim about a machine that
+        #     holds a QNX licence;
+        #   * a hosted job could HIDE in another workflow, where this gate
+        #     -- which reads ci.yml -- cannot see it;
+        #   * a self-hosted workflow could be TRIGGERED BY A PUSH, so that
+        #     every push of every branch ran on a licensed workstation;
+        #   * a check the self-hosted runner CAN run could be left out of its
+        #     workflow -- the SAME blind spot, on the other runner;
+        #   * the two runners could be CREDITED TO EACH OTHER: a check
+        #     "reached" by ci.yml counted as reached by the on-target
+        #     workflow, or the other way round.
+        #
+        # EVERYTHING HERE IS DERIVED.  The runners come from the workflows'
+        # own `runs-on:` labels, the triggers from the workflows' own `on:`
+        # blocks, the commands from the workflows' own `run:` blocks, and
+        # the obligations from qnx/Makefile and the documentation -- the
+        # SAME derivation the hosted half of this gate uses.  Two gates that
+        # read the same fact must read it from the same place.
+
+        # --- 10a. THE WORKFLOWS, PARSED ------------------------------------
+        workflows_dir = os.path.join(REPO_ROOT, ".github", "workflows")
+        on_target_path = os.path.join(workflows_dir, "on-target.yml")
+        on_target_exemptions_path = os.path.join(REPO_ROOT, "tools",
+                                                 "ci_on_target_exemptions.tsv")
+        for p in (on_target_path, on_target_exemptions_path):
+            if not os.path.isfile(p):
+                fail("Required artifact missing: %s -- the self-hosted runner's "
+                     "workflow, or the register that says what it cannot run. "
+                     "The hosted runner has no QNX SDP, no QEMU and no guest "
+                     "Image, so every check that needs one of them is a blind "
+                     "spot ON THAT RUNNER unless a second runner carries them."
+                     % p)
+
+        with io.open(on_target_path, encoding="utf-8", errors="replace") as f:
+            on_target_raw = f.read()
+        hosted_jobs = parse_workflow_jobs(workflow_raw)
+        on_target_jobs = parse_workflow_jobs(on_target_raw)
+
+        # The on-target REGISTER: the same shape as the hosted one, and a
+        # separate file on purpose -- it describes a DIFFERENT runner, and a
+        # limitation of one runner is not a limitation of the other.
+        _ON_TARGET_EXEMPTIONS = []
+        with io.open(on_target_exemptions_path, encoding="utf-8") as f:
+            for lineno, raw in enumerate(f, 1):
+                line = raw.rstrip("\n")
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                fields = line.split("\t")
+                if len(fields) != 3:
+                    fail("tools/ci_on_target_exemptions.tsv:%d is malformed: "
+                         "expected three TAB-separated fields (pattern, "
+                         "blocking class, reason), got %d. A policy that "
+                         "cannot be parsed is a policy that cannot be checked."
+                         % (lineno, len(fields)))
+                pattern, cls, reason = (x.strip() for x in fields)
+                if not pattern or not cls or not reason:
+                    fail("tools/ci_on_target_exemptions.tsv:%d has an empty "
+                         "field. Every exemption needs a pattern, a blocking "
+                         "class AND a reason: a class name is a "
+                         "classification, a reason is an excuse, and the "
+                         "difference between a recorded limitation and a gap "
+                         "is exactly the reason." % lineno)
+                if cls not in [c for c, _ in _CI_TOOL_CLASSES]:
+                    fail("tools/ci_on_target_exemptions.tsv:%d names the "
+                         "blocking class %r, which is not one of the classes "
+                         "this gate knows (%s)."
+                         % (lineno, cls,
+                            ", ".join(c for c, _ in _CI_TOOL_CLASSES)))
+                _ON_TARGET_EXEMPTIONS.append((pattern, cls, reason))
+
+        if not _ON_TARGET_EXEMPTIONS:
+            fail("tools/ci_on_target_exemptions.tsv is empty. Every check the "
+                 "self-hosted runner cannot run must be EXEMPT with a REASON, "
+                 "so that the blind spot is on the record instead of in a gap.")
+
+        def _on_target_exemption_for(target):
+            for pattern, cls, reason in _ON_TARGET_EXEMPTIONS:
+                if pattern.endswith("*"):
+                    if target.startswith(pattern[:-1]):
+                        return cls, reason
+                elif target == pattern:
+                    return cls, reason
+            return None
+
+        # --- 10b. RULE 1: THERE IS A SELF-HOSTED JOB ------------------------
+        self_hosted_jobs = [j for j in on_target_jobs
+                            if "self-hosted" in j["runs_on"]]
+        if not self_hosted_jobs:
+            fail(".github/workflows/on-target.yml declares NO job that runs on "
+                 "the SELF-HOSTED runner (a job whose `runs-on:` names the "
+                 "`self-hosted` label). The hosted runner has no QNX SDP, no "
+                 "QEMU and no guest Image; without a second runner every "
+                 "check that needs one of them stays a blind spot.")
+
+        # --- 10c. RULE 2: EVERY WORKFLOW BUT ci.yml IS SELF-HOSTED ONLY ----
+        #
+        # The blind-spot gate reads ci.yml.  A hosted job in ANOTHER
+        # workflow would be a check the runner can run and the gate cannot
+        # see -- the same blind spot, one directory deeper.  So all HOSTED
+        # work lives in ci.yml, where it is visible, and every OTHER
+        # workflow is a self-hosted pipeline.
+        for name in sorted(os.listdir(workflows_dir)):
+            if not (name.endswith(".yml") or name.endswith(".yaml")):
+                continue
+            if name == "ci.yml":
+                continue
+            path = os.path.join(workflows_dir, name)
+            try:
+                with io.open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            hosted_here = [j["id"] for j in parse_workflow_jobs(text)
+                           if "self-hosted" not in j["runs_on"]]
+            if hosted_here:
+                fail("the workflow %s declares the job(s) %s on a HOSTED "
+                     "runner. The blind-spot gate reads "
+                     ".github/workflows/ci.yml, so a hosted job in another "
+                     "workflow is a check the runner can run and the gate "
+                     "cannot see. All HOSTED work belongs in ci.yml, where "
+                     "the gate reads it; every OTHER workflow is a "
+                     "self-hosted pipeline." % (name, ", ".join(hosted_here)))
+
+        # --- 10d. RULE 3: THE HOSTED PIPELINE NEVER CLAIMS THE OTHER RUNNER
+        hosted_claims_self = [j["id"] for j in hosted_jobs
+                              if "self-hosted" in j["runs_on"]]
+        if hosted_claims_self:
+            fail("the HOSTED pipeline (.github/workflows/ci.yml) declares the "
+                 "job(s) %s on a `self-hosted` runner. The two runners are "
+                 "never credited to each other: a green HOSTED CI must be a "
+                 "claim about the hosted runner alone, and a self-hosted job "
+                 "in ci.yml would make the on-target checks look like hosted "
+                 "checks -- on a machine that holds a QNX licence."
+                 % ", ".join(hosted_claims_self))
+
+        # --- 10e. RULE 4: A SELF-HOSTED WORKFLOW IS NOT TRIGGERED BY A PUSH -
+        #
+        # A self-hosted runner is a licensed workstation with the QNX SDP on
+        # it.  Triggering it on every push of every branch means running
+        # whatever the branch contains, on that machine.  So the on-target
+        # workflow runs only when a human asks for it, or on the nightly
+        # schedule.
+        push_triggers = ("push", "pull_request", "pull_request_target")
+        on_target_triggers = sorted(set(on_target_jobs[0]["triggers"]))
+        if not on_target_triggers:
+            fail("the on-target workflow declares NO trigger, so it can never "
+                 "run: a workflow that cannot run is not a runner.")
+        bad_triggers = [t for t in on_target_triggers if t in push_triggers]
+        if bad_triggers:
+            fail("the self-hosted workflow on-target.yml is triggered by %s. "
+                 "A self-hosted runner holds the QNX SDP licence and the "
+                 "guest Image; running it on every push of every branch "
+                 "means running whatever the branch contains on a licensed "
+                 "workstation. The on-target workflow runs on "
+                 "`workflow_dispatch` (a human asks) and on the nightly "
+                 "schedule." % ", ".join(bad_triggers))
+
+        # --- 10f. RULE 5: THE ON-TARGET RUNNER REACHES WHAT IT CAN RUN -----
+        #
+        # THE TWO RUNNERS ARE NEVER CREDITED TO EACH OTHER.  The on-target
+        # reachability is computed from the ON-TARGET workflow's own
+        # invocations, and the hosted reachability from ci.yml's: a check
+        # reached by one is not reached by the other.
+        on_target_code = workflow_code_of(on_target_raw)
+        self_available = _available_classes(on_target_code)
+        self_direct = _direct_invocations(on_target_code)
+        self_reached = _closure(self_direct, include_hints=False)
+
+        for t in sorted(obligations):
+            needed = _tools_of(t)
+            hosted_blocking = sorted(needed - available)
+            self_blocking = sorted(needed - self_available)
+            if t in reached:
+                # The HOSTED pipeline reaches it, so the hosted rule above
+                # already holds it to account.  A check the hosted pipeline
+                # RUNS is not an obligation on the second runner, however
+                # its tools were classified.
+                continue
+            if t in self_reached:
+                continue
+            if not self_blocking:
+                problems.append(
+                    "%s cannot run on the HOSTED runner (it needs %s), the "
+                    "self-hosted runner has every tool it needs, and the "
+                    "on-target workflow NEVER REACHES it. That is the same "
+                    "blind spot on the other runner: the two runners are "
+                    "never credited to each other, so a check that only one "
+                    "of them can run has to be run BY that one. Wire it into "
+                    ".github/workflows/on-target.yml."
+                    % (t, ", ".join(hosted_blocking)))
+                continue
+            ex = _on_target_exemption_for(t)
+            if ex is None:
+                problems.append(
+                    "%s cannot run on the SELF-HOSTED runner either (it needs "
+                    "%s), and it is not in tools/ci_on_target_exemptions.tsv. "
+                    "Every check the self-hosted runner cannot run must be "
+                    "EXEMPT with a REASON, so that the blind spot is on the "
+                    "record instead of in a gap."
+                    % (t, ", ".join(self_blocking)))
+                continue
+            cls, reason = ex
+            if cls not in self_blocking:
+                problems.append(
+                    "%s is exempt from the self-hosted runner on the grounds "
+                    "of %s, but the tools it actually needs are %s, and the "
+                    "blocking ones are %s. The exemption names a class the "
+                    "target does not need, so it would survive a change that "
+                    "removed the real blocker."
+                    % (t, cls, ", ".join(sorted(needed)) or "none",
+                       ", ".join(self_blocking)))
+            if not reason or not reason.strip():
+                problems.append(
+                    "%s is exempt from the self-hosted runner, but it carries "
+                    "no REASON. A class name is a classification; a reason is "
+                    "an excuse, and the difference between a recorded "
+                    "limitation and a gap is exactly the reason." % t)
+
+        # A stale exemption: it names a target this tree no longer has.
+        for pattern, cls, reason in _ON_TARGET_EXEMPTIONS:
+            matched = [t for t in obligations
+                       if (t.startswith(pattern[:-1]) if pattern.endswith("*")
+                           else t == pattern)]
+            if not matched:
+                problems.append(
+                    "%s is in tools/ci_on_target_exemptions.tsv, but it "
+                    "matches no target in qnx/Makefile or the documentation "
+                    "any more. A stale exemption is a hole in the proof: it "
+                    "keeps a name that no longer means anything." % pattern)
+                continue
+            if cls in self_available:
+                problems.append(
+                    "%s is exempt from the self-hosted runner on the grounds "
+                    "of %s, but that runner NOW PROVIDES %s. The exemption is "
+                    "stale: the check can run there, so it must run there "
+                    "(%s)." % (pattern, cls, cls, ", ".join(sorted(matched))))
+
+        # --- 10g. RULE 6: THE LOCAL MIRROR SKIPS THE SELF-HOSTED JOB -------
+        #
+        # `tools/run_ci_locally.py` is the mirror of the pipeline.  A mirror
+        # that PRETENDED to run the self-hosted job would report a pipeline
+        # green that it never ran -- the same invisible-blind-spot shape,
+        # one level down.  So the mirror must SKIP the self-hosted job, SAY
+        # SO, and count the skip separately.
+        #
+        # This is a BEHAVIOURAL check, not a text search: the gate asks the
+        # mirror what it would do, and checks the answer.
+        try:
+            sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+            import run_ci_locally as _mirror
+            mirror_plan = _mirror.plan_jobs()
+        except Exception as exc:
+            fail("tools/run_ci_locally.py could not be asked what it would "
+                 "run (%s), so the local mirror's handling of the "
+                 "self-hosted job cannot be checked. The mirror must SKIP "
+                 "the self-hosted job and SAY SO: a mirror that pretended to "
+                 "run it would report a pipeline green that it never ran."
+                 % exc)
+            return
+        skipped = [e for e in mirror_plan if e.get("skipped")]
+        if not skipped:
+            fail("tools/run_ci_locally.py does not SKIP any job, but the "
+                 "on-target job runs on a SELF-HOSTED runner that this "
+                 "workstation is not. The local mirror must skip it and say "
+                 "so: a mirror that pretended to run it would report a "
+                 "pipeline green that it never ran.")
+        for entry in skipped:
+            if not (entry.get("reason") or "").strip():
+                fail("tools/run_ci_locally.py skips the job %r without saying "
+                     "WHY. A skip is a THIRD outcome -- not a pass, and not a "
+                     "failure -- and a skip with no reason is a gap."
+                     % entry.get("name"))
+        on_target_mirror = [e for e in mirror_plan
+                            if e.get("workflow") == "on-target.yml"]
+        if not on_target_mirror:
+            fail("tools/run_ci_locally.py does not know about the on-target "
+                 "workflow at all. The mirror must discover EVERY workflow "
+                 "in .github/workflows/, so that a new pipeline cannot be "
+                 "left out of the local mirror without anybody noticing.")
+        hosted_mirror = [e for e in mirror_plan
+                         if e.get("workflow") == "ci.yml" and e.get("skipped")]
+        if hosted_mirror:
+            fail("tools/run_ci_locally.py SKIPS the hosted job(s) %s. The "
+                 "hosted pipeline runs everywhere; skipping it would make "
+                 "the mirror stop testing the pipeline that actually gates "
+                 "every commit."
+                 % ", ".join(e.get("job", "?") for e in hosted_mirror))
+
         if problems:
             fail("CI has %d blind spot(s) this tree can see:\n%s\n"
                  "A green CI run is evidence that the checks that RAN passed. "
@@ -15523,6 +15976,47 @@ def verify_ci_reaches_every_check_it_can_run():
                    "cross-compiled binary's bytes are a function of the "
                    "compiler as well as of the source"
                    % (", ".join(artefact_writers) or "none"))
+
+        # The SAME KEY as the rule above: the hosted pipeline's ACTUAL
+        # REACH, not its classification.  A check the hosted pipeline RUNS
+        # is not an obligation on the second runner, however its tools
+        # were classified -- `mutation-check` mentions the model and the
+        # archive in its own text, so its classification says MODEL and
+        # RECORD, and the hosted pipeline runs it perfectly well.
+        on_target_rows = []
+        for t in sorted(obligations):
+            if t in reached:
+                continue
+            needed = _tools_of(t)
+            if t in self_reached:
+                state = "reached"
+            elif _on_target_exemption_for(t) is not None:
+                state = "EXEMPT"
+            else:
+                state = "NOT REACHED"
+            on_target_rows.append((t, state, needed,
+                                   sorted(needed - self_available)))
+        on_target_lines = []
+        for t, state, needed, self_blocking in on_target_rows:
+            on_target_lines.append("    %-32s %-16s needs %s"
+                                   % (t, state,
+                                      ", ".join(sorted(needed)) or "nothing"))
+        pass_check("the ON-TARGET pipeline (a self-hosted runner with the QNX "
+                   "SDP, QEMU and the Linux guest Image) reaches every check "
+                   "the HOSTED pipeline does not reach and the self-hosted "
+                   "runner can -- %d obligation(s) the hosted pipeline does "
+                   "not reach, "
+                   "%d reached by .github/workflows/on-target.yml, %d exempt "
+                   "with a stated reason; the external tool classes the "
+                   "self-hosted runner provides are %s. It is triggered by %s "
+                   "(never by a push), and the local CI mirror SKIPS it and "
+                   "says so. The derived table:\n%s"
+                   % (len(on_target_rows),
+                      len([r for r in on_target_rows if r[1] == "reached"]),
+                      len([r for r in on_target_rows if r[1] == "EXEMPT"]),
+                      ", ".join(sorted(self_available)) or "none of the external ones",
+                      ", ".join(on_target_triggers),
+                      "\n".join(on_target_lines)))
 
 
 def verify_sanitizers_cover_the_host_pipeline():

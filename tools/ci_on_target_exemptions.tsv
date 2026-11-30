@@ -1,0 +1,55 @@
+# THE ON-TARGET EXEMPTION REGISTER
+#
+# Every check this tree ships that the SELF-HOSTED runner CANNOT run must
+# be listed here, with the class of the tool that blocks it and a PROSE
+# REASON.  The gate `verify_ci_reaches_every_check_it_can_run()` in
+# `tools/consistency_check.py` reads this file and fails if:
+#
+#   * a check that the self-hosted runner COULD run is missing from the
+#     on-target workflow;
+#   * a check that the self-hosted runner CANNOT run is missing from this
+#     register;
+#   * an entry names a blocking class the target does not actually need;
+#   * an entry carries no reason (a class name is a classification, a
+#     reason is an excuse, and the difference between a recorded
+#     limitation and a gap is exactly the reason); or
+#   * an entry matches no target in `qnx/Makefile` or the documentation
+#     any more -- also a hole in the proof.
+#
+# THIS REGISTER IS THE SELF-HOSTED SIBLING OF `tools/ci_exemptions.tsv`.
+# The two registers are kept apart on purpose: they describe DIFFERENT
+# runners, and a limitation of one runner is not a limitation of the
+# other.  The hosted runner has no QNX SDP, no QEMU and no guest Image;
+# the self-hosted runner has all three and lacks only the untracked
+# language model and the right to rewrite the committed record.
+#
+# FORMAT: pattern <TAB> blocking class <TAB> reason
+#
+# A pattern ending in `*` is a PREFIX.  A line whose first non-blank
+# character is `#` is a comment.  The register is DATA: it is kept out
+# of the checker so that a judge can read the whole policy in one place,
+# and so that the mutation battery can take the policy apart without
+# taking the checker apart.
+#
+# WHAT THE BLOCKING CLASSES MEAN
+#   SDP     the QNX Software Development Platform: `qcc`, `mkifs`,
+#           `secpolcompile`.
+#   QEMU    `qemu-system-aarch64`.
+#   CROSS   the AArch64 cross compiler.
+#   MODEL   the language model and the AArch64 inference binary, which
+#           are not tracked in this repository and are delivered out of
+#           band.
+#   IMAGE   the Linux guest kernel Image, delivered out of band.
+#   RECORD  the committed evidence archive.  A capture REWRITES it, and
+#           the archive is the RECORD of one canonical run: CI VERIFIES
+#           it (`evidence-check`), it does not rewrite the record.
+
+check-guest-disk	MODEL	the asset disk is built from the 138 MiB language model AND the AArch64 inference binary, neither of which is tracked in this repository; the disk is delivered to the guest out of band, so even a runner with the QNX SDP, QEMU and the guest Image cannot build it
+check-guest-disk-attack	MODEL	the ATTACK asset disk is built from the same untracked model and the same untracked inference binary as the nominal disk
+guest-disk-image	MODEL	the asset disk is built from the 138 MiB language model AND the AArch64 inference binary, neither of which is tracked in this repository
+ifs-qemu-infer	MODEL	the inference image needs the untracked language model and the untracked AArch64 inference binary to build the asset disk it ships to the guest
+verify-infer-qemu	MODEL	the inference run needs the untracked language model and the untracked AArch64 inference binary; the experimental inference path is therefore NOT covered on any runner
+verify-infer-qemu-attack	MODEL	the ATTACK variant of the inference run needs the same untracked language model and inference binary as the nominal one
+evidence	RECORD	the full capture REWRITES the committed archive under docs/evidence/; the archive is the RECORD of one canonical run, so regenerating it is a deliberate act, not a check. CI VERIFIES the archive (evidence-check); it does not rewrite the record
+evidence-*	RECORD	the evidence captures REWRITE the committed archive under docs/evidence/; the archive is the RECORD of one canonical run, so regenerating it is a deliberate act, not a check. CI VERIFIES the archive (evidence-check); it does not rewrite the record
+guest-initrd-ship	RECORD	this target REWRITES the tracked guest initramfs, which the archived on-target session's provenance names BY DIGEST; refreshing it invalidates that session, so it must be followed by a re-capture of the evidence and a commit. A runner must leave the checkout holding the artefact it is testing

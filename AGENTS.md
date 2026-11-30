@@ -128,13 +128,11 @@ the ring, and the secpol grammar). It is the cheapest way to catch drift.
 
 **And there is a gate on THAT gate.** A gate that cannot fail is a gate
 that proves nothing, so `tools/mutation_check.py` mutates every property
-the consistency checker checks — 79 mutations, each written against a
-**real measured defect** — and requires the checker to fail on every one:
-
-```bash
-make -C qnx mutation-check        # no QNX licence, no QEMU
-python3 tools/mutation_check.py --list   # list the mutations, run none
-```
+the consistency checker checks — each mutation written against a
+**real measured defect** — and requires the checker to fail on every
+one. The battery's **size is derived, not written down here**: run
+`python3 tools/mutation_check.py --list` to see the current list, and
+`make -C qnx mutation-check` to run it (no QNX licence, no QEMU).
 
 It runs against a scratch **copy** of the repository, so the tree it checks
 is never written to, and it proves that at the end by comparing digests. A
@@ -3192,6 +3190,103 @@ between "nothing right now", "something went wrong" and "stop".
   Both rules read the writer set from **one** derivation
   (`_targets_writing_the_shipped_artefact()`), so two gates cannot
   disagree about which targets those are.
+
+### 4v. Facts about the TWO runners (CI-EXPANSION-D)
+
+- **A GREEN HOSTED CI IS A CLAIM ABOUT THE HOSTED RUNNER ALONE.** The
+  hosted runner has no QNX SDP, no QEMU and no Linux guest kernel
+  `Image`, so every check that needs one of them is a blind spot **on
+  that runner** — and that is the v13 audit's blind spot 1, which no
+  amount of hosted CI can close, because the tools are simply not there.
+  A badge that said "everything passed" would be saying something false
+  about the on-target half of the system. The remedy is a **second
+  runner**, and the second runner is
+  `.github/workflows/on-target.yml`: a **self-hosted** machine with the
+  SDP 8.0, QEMU, the cross compiler and the guest `Image`.
+
+- **THE TWO RUNNERS ARE NEVER CREDITED TO EACH OTHER.** This is the
+  rule that makes the pair honest rather than decorative. A check is
+  "reached by the hosted runner" only if `.github/workflows/ci.yml`
+  reaches it, and "reached by the on-target runner" only if
+  `.github/workflows/on-target.yml` reaches it. The hosted pipeline's
+  reach is the **hosted** pipeline's own reach — not a check the
+  on-target workflow happens to run, and not a check the hosted pipeline
+  merely *mentions* in a comment.
+
+  **THE KEY IS WHAT THE HOSTED PIPELINE ACTUALLY REACHES, NOT HOW IT
+  WAS CLASSIFIED.** `mutation-check` mentions the language model and the
+  evidence archive in its own text, so its *classification* says MODEL
+  and RECORD; the hosted runner runs it perfectly well all the same. A
+  rule keyed off the classification would therefore demand that the
+  self-hosted runner run the mutation battery — and the on-target
+  register would have to carry a row saying "the on-target runner does
+  not run the battery", which is true but for the wrong reason and says
+  nothing about the on-target checks. Keyed off the actual reach, the
+  rule asks the right question: *what does the hosted pipeline NOT run
+  that the self-hosted runner could?*
+
+- **THE DERIVATION IS DERIVED, EVERY PART OF IT.** The runners come
+  from the workflows' own `runs-on:` labels, the triggers from the
+  workflows' own `on:` blocks, the commands from the workflows' own
+  `run:` blocks, and the obligations from `qnx/Makefile` **and the
+  documentation** — the same derivation §4p uses for the hosted half.
+  The parser is **one** file, `tools/workflow_jobs.py`, shared with the
+  local CI mirror: two parsers would be two opinions nobody
+  cross-checked, and the second one would be the wrong one the day the
+  workflows change. It is hand-rolled on purpose — PyYAML is not in the
+  hosted image, and a *policy statement* that only a library can explain
+  is a policy statement nobody audits. It is deliberately conservative:
+  anything it cannot read it reports as MISSING rather than guessing.
+
+- **A SELF-HOSTED WORKFLOW IS NEVER TRIGGERED BY A PUSH.** A
+  self-hosted runner is a licensed workstation with the QNX SDP on it.
+  Triggering it on every push of every branch means running whatever
+  the branch contains on a machine that holds a licence. The on-target
+  workflow runs on `workflow_dispatch` (a human asks) and on the
+  nightly schedule (`cron: "17 4 * * *"`). The gate fails if `push`,
+  `pull_request` or `pull_request_target` appears in its triggers.
+
+- **ALL HOSTED WORK LIVES IN `ci.yml`.** The blind-spot gate reads
+  `ci.yml`. A hosted job in ANOTHER workflow would be a check the
+  runner can run and the gate cannot see — the same blind spot, one
+  directory deeper. So every workflow other than `ci.yml` must consist
+  of self-hosted jobs only, and `ci.yml` must contain no self-hosted
+  job: a self-hosted job there would make the on-target checks look
+  like hosted checks, on a machine that holds a licence.
+
+- **THE TWO REGISTERS ARE SEPARATE FILES, ON PURPOSE.**
+  `tools/ci_exemptions.tsv` describes the HOSTED runner and
+  `tools/ci_on_target_exemptions.tsv` describes the SELF-HOSTED one. A
+  limitation of one runner is not a limitation of the other: the hosted
+  runner lacks SDP, QEMU and IMAGE; the self-hosted runner has all
+  three and lacks only the untracked language model (MODEL) and the
+  right to rewrite the committed record (RECORD). Merging them into one
+  file would make "the runner cannot do this" mean two different
+  things, and the gate could not tell which. Both have the same shape
+  — pattern, blocking class, prose reason — and both are DATA, so a
+  judge can read the whole policy in one place and the mutation battery
+  can take the policy apart without taking the gate apart.
+
+- **THE LOCAL MIRROR SKIPS THE SELF-HOSTED JOB, AND SAYS SO.**
+  `tools/run_ci_locally.py` is the mirror of the pipeline. A mirror
+  that PRETENDED to run the self-hosted job would report a pipeline
+  green that it never ran — the same invisible-blind-spot shape, one
+  level down. So the mirror must skip the job, print WHY it is
+  skipping it, and count the skip separately: **a skip is a THIRD
+  outcome, not a pass and not a failure.** The gate checks this
+  **behaviourally** — it asks the mirror what it would do, and checks
+  the answer — rather than by grepping for a string. It also checks the
+  opposite direction: the mirror must NOT skip the hosted job, because
+  the hosted pipeline is what gates every commit.
+
+- **WHAT IS STILL OPEN, STATED PLAINLY.** The self-hosted runner is
+  **not provisioned** in this repository: the workflow, its rules and
+  its register are here, but the machine that carries the SDP licence
+  is not. Until it is, the on-target checks are a *documented
+  pipeline*, not a green one — and the archive under `docs/evidence/`
+  is what the on-target claims rest on in the meantime. Do not let the
+  two be confused: the gate says the on-target pipeline is WIRED; only
+  a run of it can say it is GREEN.
 
 ---
 
