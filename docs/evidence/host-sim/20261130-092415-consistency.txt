@@ -116,7 +116,7 @@ exit status: 0
 [CONSISTENCY PASS] The evidence README embeds the run index as it stands (27 line(s))
 [CONSISTENCY PASS] The derived on-target numbers agree with the raw capture they were derived from (20261129-231342-status.txt)
 [CONSISTENCY PASS] README.md and docs/LATCH-implementation.md quote the archived on-target decision latency, each figure bound to its label (last 161 cyc / 2576 ns, max 82119 cyc / 1313904 ns)
-[CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/host-sim/ instead of quoting its load-dependent latency (2164 ns across 1 archived capture(s))
+[CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/host-sim/ instead of quoting its load-dependent latency (1734 ns across 1 archived capture(s))
 [CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/governor/LATENCY.md instead of quoting its figures (the U-4 measurement is regenerated, so a copied number would rot silently)
 [CONSISTENCY PASS] README.md's reproducibility card names every QSC package id + version the SBOM declares (8 package(s))
 [CONSISTENCY PASS] Every QSC package id + version the SBOM declares is installed on this workstation (checked against /home/skanda/qnx800/.packages/metadata)
@@ -136,8 +136,8 @@ exit status: 0
 [CONSISTENCY PASS] There is exactly ONE canonical video storyboard (DEMO_VIDEO_SCRIPT.md); every other video document is a SUPERSEDED banner naming it
 [CONSISTENCY PASS] Every `latchctl` verb a document names is a verb the CLI actually has (11 verb(s) derived from qnx/latchctl.c)
 [CONSISTENCY PASS] Every quarantined artefact carries the inline 'WITHDRAWN -- NOT EVIDENCE' banner in its own first lines, and the archival tool writes it
-[CONSISTENCY PASS] NEW-DOC-6: no shipped file names ONE person's home directory (201 files scanned; `docs/evidence/` excluded because it is the RECORD of where the measurement happened), and the three build inputs -- llama.cpp, the language model and the guest kernel Image -- DERIVE their defaults from the user's own home directory so the environment can override them
-[CONSISTENCY PASS] CI reaches every check and every documented measurement this tree ships that the runner can run -- 65 obligation(s) derived from qnx/Makefile and the documentation, 39 reached by .github/workflows/ci.yml, 26 exempt with a stated reason; the external tool classes the CI runner provides are CROSS. The derived table:
+[CONSISTENCY PASS] NEW-DOC-6: no shipped file names ONE person's home directory (203 files scanned; `docs/evidence/` excluded because it is the RECORD of where the measurement happened), and the three build inputs -- llama.cpp, the language model and the guest kernel Image -- DERIVE their defaults from the user's own home directory so the environment can override them
+[CONSISTENCY PASS] CI reaches every check and every documented measurement this tree ships that the runner can run -- 66 obligation(s) derived from qnx/Makefile and the documentation, 40 reached by .github/workflows/ci.yml, 26 exempt with a stated reason; the external tool classes the CI runner provides are CROSS. The derived table:
     check                            reached          needs nothing
     check-asan                       reached          needs nothing
     check-governor                   reached          needs nothing
@@ -193,6 +193,7 @@ exit status: 0
     latch-rm-notify-check            reached          needs nothing
     latch-rt-health-check            reached          needs nothing
     latch-soak-pace-check            reached          needs nothing
+    latch-wire-conformance-check     reached          needs nothing
     mutation-check                   reached          needs CROSS, MODEL, RECORD, SDP
     stack-usage                      reached          needs nothing
     verify-fb-qemu                   EXEMPT (SDP)     needs CROSS, IMAGE, QEMU, SDP
@@ -238,6 +239,7 @@ exit status: 0
 
 [CONSISTENCY SUMMARY] 0 check(s) skipped: every check that could run on this machine ran.
 [CONSISTENCY PASS] the codelab a judge follows quotes the system's REAL numbers -- 17 claim(s), every one of them DERIVED from the signed manifest, the governor contract, the shipped headers, the code or the evidence archive: the ingest's CPU, the supervisor's CPU, the envelope's lookahead horizon, the PCA9685's I2C address, the evidence tape's capacity, the recovery hysteresis, the hold-to-home delay, the watchdog's trip time, the dead-man lease, the coherence window, the flight recorder's ring, the flight recorder's page size, the wire frame's size, the GOVERNOR v2 frame's size, the v2 CRC's coverage, the coherence counter's modulus, the bring-up story's envelope-veto counts
+[CONSISTENCY PASS] the wire contract is defined ONCE, in shared/latch_wire.h, and both sides of the trust boundary use it: 30 wire constant(s) are defined there, 10 alias(es) elsewhere refer to them, 0 C/C++ literal copy/copies exist (none), 12 Python copy/copies carry the contract's value, and the guest's packed `latch_wire_v2_t` (32 bytes) agrees with the contract's field offsets -- the CRC's HEAD coverage ends where the CRC field begins, and its TAIL coverage ends where the frame ends
 [CONSISTENCY PASS] no live document quotes the mutation battery's TOTAL count, and every document that describes the battery points at `python3 tools/mutation_check.py --list` instead (29 hand-written document(s) scanned; CHANGELOG.md is exempt because a changelog records what was true at that release)
 
 [SUCCESS] All architectural consistency checks PASSED with 0 errors.

@@ -24,6 +24,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* THE WIRE CONTRACT IS DEFINED ONCE.  The frame crosses a trust boundary:
+ * the guest packs it (`guest/latch_action.c`) and this supervisor parses it
+ * (`qnx/governor_wire.c`), and each side carries its own implementation --
+ * deliberately, because the guest is untrusted and must not link against
+ * the host's code.  Two implementations of one format need ONE definition
+ * of that format, so the constants live in a header both sides can
+ * include, and this file REFERENCES them.  See shared/latch_wire.h. */
+#include "../shared/latch_wire.h"
+
 #ifdef __QNXNTO__
 #include <devctl.h>
 #else
@@ -84,18 +93,17 @@ extern "C" {
  * 20..31  metadata  uint8[12] v1 zero; v2 kind-specific fields, CRC covered
  * ========================================================================== */
 
-#define LATCH_WIRE_MAGIC         0x4C415448u  /* "LATH" little-endian u32    */
-#define LATCH_WIRE_VERSION       1u           /* Wire v1 (legacy)             */
-#define LATCH_WIRE_VERSION_V2    2u           /* Wire v2 (GOVERNOR)           */
-#define LATCH_WIRE_JOINT_DEFAULT 0u
-#define LATCH_NAN_MRAD           INT32_MIN    /* -2147483648 NaN sentinel    */
-#define LATCH_CRC32_POLY_REFL    0xEDB88320u  /* IEEE 802.3 reflected poly   */
-#define LATCH_CRC_COVERED_BYTES  16u          /* Bytes [0..16) covered       */
-
-/* Optional guest demo flags (never trusted to relax safety) */
-#define LATCH_WIRE_FLAG_NONE     0x00u
-#define LATCH_WIRE_FLAG_DEMO     0x01u
-#define LATCH_WIRE_FLAG_SILENCE  0x80u        /* Simulation harness idle tick */
+/* The wire constants -- the magic, the versions, the joint byte, the CRC's
+ * polynomial and coverage, the field offsets, the message kinds and the
+ * demo flags -- are defined ONCE, in shared/latch_wire.h, which this file
+ * includes above.  They are NOT written down here, because a second copy
+ * of a wire constant is a second chance for the two sides of the trust
+ * boundary to disagree about the bytes -- and a disagreement about a FIELD
+ * OFFSET is not a dropped frame, it is a wrong angle.
+ *
+ * The host's name for the joint byte survives as an ALIAS, so that every
+ * existing user of it keeps working unchanged. */
+#define LATCH_WIRE_JOINT_DEFAULT LATCH_WIRE_JOINT
 
 typedef struct __attribute__((packed)) latch_wire_frame {
     uint32_t magic;         /* [0..4)   0x4C415448 ('LATH')                  */
@@ -998,19 +1006,9 @@ _Static_assert(LATCH_LATENCY_MODES > (unsigned)LATCH_MODE_HOME,
  * 8. Self-Contained IEEE 802.3 CRC32 (Reflected Polynomial 0xEDB88320)
  * ========================================================================== */
 
-static inline uint32_t latch_crc32_ieee(const void *data, size_t len) {
-    const uint8_t *bytes = (const uint8_t *)data;
-    uint32_t crc = 0xFFFFFFFFu;
-
-    for (size_t i = 0; i < len; ++i) {
-        crc ^= (uint32_t)bytes[i];
-        for (unsigned int bit = 0; bit < 8u; ++bit) {
-            uint32_t mask = -(crc & 1u);
-            crc = (crc >> 1u) ^ (LATCH_CRC32_POLY_REFL & mask);
-        }
-    }
-    return ~crc;
-}
+/* The CRC-32 implementation itself is SHARED (shared/latch_wire.h), so
+ * that the host's parser and the guest's packer cannot compute different
+ * CRCs for the same bytes.  It comes in with the include above. */
 
 static inline int latch_wire_reserved_is_zero(const latch_wire_frame_t *frame) {
     uint8_t acc = 0u;

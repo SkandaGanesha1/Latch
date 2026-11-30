@@ -84,7 +84,7 @@ GUESTD_BIN    := $(OUT_DIR)/latch_guestd
 MANIFEST_OBJ  := $(OUT_DIR)/latch_manifest.o
 IPC_OBJ       := $(OUT_DIR)/latch_ipc.o
 
-.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check
+.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check latch-wire-conformance-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check
 
 ifeq ($(GUESTD_OK),1)
 all: $(LATCHD_BIN) $(INGEST_BIN) $(LATCHCTL_BIN) $(LATCHLOG_BIN) $(VERIFY_BIN) $(GUESTD_BIN)
@@ -211,6 +211,7 @@ check-governor: host-sim
 	$(MAKE) --no-print-directory homeostat-e2e-check
 	$(MAKE) --no-print-directory gov-replay-check
 	$(MAKE) --no-print-directory latch-action-check
+	$(MAKE) --no-print-directory latch-wire-conformance-check
 
 check: host-sim
 	$(MAKE) --no-print-directory check-governor
@@ -300,6 +301,8 @@ check-asan: host-sim
 	./$(BUILD_DIR)/asan/latch_feedback_pub_test && \
 	$$ASAN_CC $$ASAN_FLAGS ../tools/latch_action_test.c ../guest/latch_action.c -o $(BUILD_DIR)/asan/latch_action_test -lpthread -lrt -lm && \
 		./$(BUILD_DIR)/asan/latch_action_test && \
+	$$ASAN_CC $$ASAN_FLAGS latch_wire_conformance_test.c governor_wire.c ../guest/latch_action.c -o $(BUILD_DIR)/asan/latch_wire_conformance_test -lpthread -lrt -lm && \
+		./$(BUILD_DIR)/asan/latch_wire_conformance_test && \
 	$$ASAN_CC $$ASAN_FLAGS latch_guestctl_guard_test.c -o $(BUILD_DIR)/asan/latch_guestctl_guard_test -lpthread -lrt -lm && \
 	./$(BUILD_DIR)/asan/latch_guestctl_guard_test && \
 	$$ASAN_CC $$ASAN_FLAGS latch_ingest_start_test.c -o $(BUILD_DIR)/asan/latch_ingest_start_test -lpthread -lrt -lm && \
@@ -748,6 +751,20 @@ $(BUILD_DIR)/host-sim/latch_action_test: ../tools/latch_action_test.c ../guest/l
 
 latch-action-check: $(BUILD_DIR)/host-sim/latch_action_test
 	./$(BUILD_DIR)/host-sim/latch_action_test
+
+# THE WIRE CONFORMANCE TEST (the trust boundary, proved).
+#
+# The v2 wire frame is implemented TWICE: the GUEST packs it in
+# guest/latch_action.c and the HOST parses it in qnx/governor_wire.c.  This
+# target compiles BOTH into one program and asserts that they agree --
+# field by field, byte by byte -- so a drift in the magic, the version, the
+# joint, the CRC's coverage or the CRC's polynomial fails the build instead
+# of silently making the guest go quiet on the target.
+$(BUILD_DIR)/host-sim/latch_wire_conformance_test: latch_wire_conformance_test.c governor_wire.c governor_wire.h latch_protocol.h ../guest/latch_action.c ../guest/latch_action.h | dirs
+	$(CC) $(CFLAGS) latch_wire_conformance_test.c governor_wire.c ../guest/latch_action.c -o $@ $(LDFLAGS)
+
+latch-wire-conformance-check: $(BUILD_DIR)/host-sim/latch_wire_conformance_test
+	./$(BUILD_DIR)/host-sim/latch_wire_conformance_test
 
 # The EXPERIMENTAL inference profile's initramfs (W6).
 #

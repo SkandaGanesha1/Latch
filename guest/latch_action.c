@@ -12,17 +12,11 @@
 /* CRC-32 (IEEE 802.3, reflected)                                         */
 /* ---------------------------------------------------------------------- */
 
-uint32_t latch_crc32_ieee(const uint8_t *buf, size_t len) {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0u; i < len; ++i) {
-        crc ^= (uint32_t)buf[i];
-        for (int bit = 0; bit < 8; ++bit) {
-            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
-            crc = (crc >> 1) ^ (0xEDB88320u & mask);
-        }
-    }
-    return crc ^ 0xFFFFFFFFu;
-}
+/* The CRC-32 implementation is SHARED: it is the `static inline` in
+ * shared/latch_wire.h, which this file's header includes, and the host's
+ * parser uses the very same one.  There is no second copy here, so the
+ * two sides of the trust boundary cannot compute different CRCs for the
+ * same bytes. */
 
 /* ---------------------------------------------------------------------- */
 /* The parser                                                             */
@@ -376,29 +370,33 @@ void latch_wire_v2_pack(uint8_t *frame,
                         uint8_t  agent_state,
                         uint32_t unit_id) {
     uint8_t *p = frame;
-    uint8_t crc_input[28];
+    uint8_t crc_input[LATCH_CRC_V2_INPUT_BYTES];
 
     for (size_t i = 0u; i < LATCH_WIRE_V2_SIZE; ++i) {
         p[i] = 0u;
     }
-    store_le32(p + 0, LATCH_WIRE_V2_MAGIC);
-    store_le16(p + 4, (uint16_t)LATCH_WIRE_V2_VERSION);
-    p[6] = (uint8_t)LATCH_WIRE_V2_JOINT;
-    p[7] = kind;
-    store_le32(p + 8, seq);
-    store_le32(p + 12, (uint32_t)value);
-    store_le32(p + 20, confidence_q8);
-    p[24] = agent_state;
-    store_le24(p + 25, coherence & 0x00FFFFFFu);
-    store_le32(p + 28, unit_id);
+    /* Every field is written at the offset shared/latch_wire.h names -- the
+     * SAME offsets the host's parser reads them at.  A field offset that
+     * drifted would not drop the frame; it would apply the wrong angle. */
+    store_le32(p + LATCH_WIRE_OFF_MAGIC, LATCH_WIRE_V2_MAGIC);
+    store_le16(p + LATCH_WIRE_OFF_VERSION, (uint16_t)LATCH_WIRE_V2_VERSION);
+    p[LATCH_WIRE_OFF_JOINT] = (uint8_t)LATCH_WIRE_V2_JOINT;
+    p[LATCH_WIRE_OFF_KIND] = kind;
+    store_le32(p + LATCH_WIRE_OFF_SEQ, seq);
+    store_le32(p + LATCH_WIRE_OFF_VALUE, (uint32_t)value);
+    store_le32(p + LATCH_WIRE_OFF_CONFIDENCE_Q8, confidence_q8);
+    p[LATCH_WIRE_OFF_AGENT_STATE] = agent_state;
+    store_le24(p + LATCH_WIRE_OFF_COHERENCE, coherence & 0x00FFFFFFu);
+    store_le32(p + LATCH_WIRE_OFF_UNIT_ID, unit_id);
 
-    for (size_t i = 0u; i < 16u; ++i) {
+    for (size_t i = 0u; i < LATCH_CRC_COVERED_BYTES; ++i) {
         crc_input[i] = p[i];
     }
-    for (size_t i = 0u; i < 12u; ++i) {
-        crc_input[16u + i] = p[20u + i];
+    for (size_t i = 0u; i < LATCH_CRC_TAIL_BYTES; ++i) {
+        crc_input[LATCH_CRC_COVERED_BYTES + i] = p[LATCH_CRC_TAIL_OFFSET + i];
     }
-    store_le32(p + 16, latch_crc32_ieee(crc_input, sizeof(crc_input)));
+    store_le32(p + LATCH_WIRE_OFF_CRC32,
+               latch_crc32_ieee(crc_input, sizeof(crc_input)));
 }
 
 int latch_wire_v2_check(const uint8_t *frame, size_t len) {
@@ -418,16 +416,16 @@ int latch_wire_v2_check(const uint8_t *frame, size_t len) {
     if (version != (uint16_t)LATCH_WIRE_V2_VERSION) {
         return -3;
     }
-    if (frame[6] != LATCH_WIRE_V2_JOINT) {
+    if (frame[LATCH_WIRE_OFF_JOINT] != LATCH_WIRE_V2_JOINT) {
         return -4;
     }
 
-    uint8_t crc_input[28];
-    for (size_t i = 0u; i < 16u; ++i) {
+    uint8_t crc_input[LATCH_CRC_V2_INPUT_BYTES];
+    for (size_t i = 0u; i < LATCH_CRC_COVERED_BYTES; ++i) {
         crc_input[i] = frame[i];
     }
-    for (size_t i = 0u; i < 12u; ++i) {
-        crc_input[16u + i] = frame[20u + i];
+    for (size_t i = 0u; i < LATCH_CRC_TAIL_BYTES; ++i) {
+        crc_input[LATCH_CRC_COVERED_BYTES + i] = frame[LATCH_CRC_TAIL_OFFSET + i];
     }
     uint32_t want = (uint32_t)frame[16] | ((uint32_t)frame[17] << 8u) |
                     ((uint32_t)frame[18] << 16u) | ((uint32_t)frame[19] << 24u);
@@ -448,20 +446,21 @@ int latch_wire_v2_check(const uint8_t *frame, size_t len) {
  * would drop the frame as a CRC fault and the guest would go silent.
  */
 void latch_wire_v2_restamp(uint8_t *frame, uint32_t seq, uint32_t coherence) {
-    uint8_t crc_input[28];
+    uint8_t crc_input[LATCH_CRC_V2_INPUT_BYTES];
 
     if (frame == NULL) {
         return;
     }
 
-    store_le32(frame + 8, seq);
-    store_le24(frame + 25, coherence & 0x00FFFFFFu);
+    store_le32(frame + LATCH_WIRE_OFF_SEQ, seq);
+    store_le24(frame + LATCH_WIRE_OFF_COHERENCE, coherence & 0x00FFFFFFu);
 
-    for (size_t i = 0u; i < 16u; ++i) {
+    for (size_t i = 0u; i < LATCH_CRC_COVERED_BYTES; ++i) {
         crc_input[i] = frame[i];
     }
-    for (size_t i = 0u; i < 12u; ++i) {
-        crc_input[16u + i] = frame[20u + i];
+    for (size_t i = 0u; i < LATCH_CRC_TAIL_BYTES; ++i) {
+        crc_input[LATCH_CRC_COVERED_BYTES + i] = frame[LATCH_CRC_TAIL_OFFSET + i];
     }
-    store_le32(frame + 16, latch_crc32_ieee(crc_input, sizeof(crc_input)));
+    store_le32(frame + LATCH_WIRE_OFF_CRC32,
+               latch_crc32_ieee(crc_input, sizeof(crc_input)));
 }

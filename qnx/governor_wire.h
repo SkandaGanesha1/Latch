@@ -5,11 +5,14 @@
 
 #include "latch_protocol.h"
 
+/* The message kinds are the SHARED wire constants (shared/latch_wire.h,
+ * which latch_protocol.h includes): the byte at offset 7 means the same
+ * thing on both sides of the trust boundary, so it is defined once. */
 typedef enum governor_wire_kind {
-    GOVERNOR_WIRE_CMD = 0,
-    GOVERNOR_WIRE_HEARTBEAT = 1,
-    GOVERNOR_WIRE_CMD_V2 = 2,
-    GOVERNOR_WIRE_SHRINK_REQ = 3
+    GOVERNOR_WIRE_CMD = LATCH_WIRE_KIND_CMD,
+    GOVERNOR_WIRE_HEARTBEAT = LATCH_WIRE_KIND_HEARTBEAT,
+    GOVERNOR_WIRE_CMD_V2 = LATCH_WIRE_KIND_CMD_V2,
+    GOVERNOR_WIRE_SHRINK_REQ = LATCH_WIRE_KIND_SHRINK_REQ
 } governor_wire_kind_t;
 
 typedef struct governor_wire_message {

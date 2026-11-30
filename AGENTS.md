@@ -3288,6 +3288,122 @@ between "nothing right now", "something went wrong" and "stop".
   two be confused: the gate says the on-target pipeline is WIRED; only
   a run of it can say it is GREEN.
 
+### 4w. Facts about the WIRE CONTRACT (the trust boundary, in bytes)
+
+- **THE FRAME IS IMPLEMENTED TWICE, AND THAT IS CORRECT.** The guest
+  packs it (`guest/latch_action.c`, freestanding AArch64 C) and the
+  trusted supervisor parses it (`qnx/governor_wire.c`). The guest must
+  NOT link against the host's code — it is the untrusted side — so the
+  two implementations are separate by design. What must not be separate
+  is the **format**.
+
+- **THE FORMAT IS DEFINED ONCE: `shared/latch_wire.h`.** It is a
+  freestanding header (`<stdint.h>`, `<stddef.h>`, nothing else) that
+  BOTH sides include: `qnx/latch_protocol.h` (the host) and
+  `guest/latch_action.h` and `guest/latch_guest_init.c` (the guest). It
+  carries the magic, the two versions, the joint byte, the frame size,
+  the CRC's polynomial, the CRC's coverage, the v2 field offsets, the
+  message kinds, the legacy demo flags, the NaN sentinel — **and the
+  CRC-32 implementation itself**. Before this, the magic, the versions,
+  the joint byte, the size, the polynomial and the offsets were written
+  out again in each implementation: **seven places, fourteen constants,
+  and NOTHING that compared them.**
+
+- **THE FAILURES THAT DUPLICATION ALLOWS ARE NOT ALL LOUD.** This is
+  the reason the rule is worth enforcing:
+
+  | what drifts | what happens | what it looks like |
+  |---|---|---|
+  | the magic | the host drops **every** frame | "the guest went quiet" |
+  | the CRC's coverage | the host drops **every** frame | "the transport is noisy" |
+  | the CRC's polynomial | the host drops **every** frame | "the transport is noisy" |
+  | a **field offset** | **nothing is dropped at all** | **nothing at all** |
+
+  The last row is the dangerous one. A wrong offset is not a failure:
+  the supervisor reads the wrong number and applies the wrong angle, and
+  the plant does exactly what the frame asked, just with the wrong
+  bytes.
+
+- **THE CRC IMPLEMENTATION IS SHARED, AND THAT IS THE POINT.** There
+  used to be two copies of the CRC-32 — a `static inline` in
+  `qnx/latch_protocol.h` and an exported function in
+  `guest/latch_action.c` — with the polynomial written out twice. Two
+  copies of a CRC are two chances to compute different CRCs for the
+  same bytes. There is now ONE, `static inline` in the shared header:
+  each side still gets its own machine code, compiled by its own
+  compiler, inside its own binary. **A SHARED INTERFACE, NEVER A SHARED
+  OBJECT** — that is the pattern the trust boundary requires.
+
+- **THE GUEST'S HEADER AND THE HOST'S HEADER ALIAS THE SAME NAMES.**
+  `LATCH_WIRE_V2_SIZE`, `LATCH_WIRE_JOINT_DEFAULT`,
+  `LATCH_GOV_KIND_*`, `GOVERNOR_WIRE_FRAME_BYTES` and the rest survive
+  as **aliases** (`#define X Y`, never `#define X 32u`), so every
+  existing user of them keeps working unchanged and neither side can
+  drift. The gate enforces this: **no C or C++ file outside
+  `shared/latch_wire.h` may DEFINE a wire constant with a literal.**
+
+- **THE PYTHON COPIES ARE CHECKED INSTEAD OF SHARED.** A Python module
+  cannot include a C header, and `tools/governor_client.py` is an SDK a
+  user may copy out of the tree, so its constants stay as literals. The
+  gate therefore checks every Python copy's **value** against the
+  canonical header, mapping the Python name onto the canonical constant
+  by **suffix** (`_MAGIC`, `_VERSION_V1`, `_VERSION_V2`, `_JOINT`,
+  `_NAN_MRAD`, `_SIZE`/`_FRAME_BYTES`, `_FLAG_*`). The names that carry
+  a **fault bit** (`FAULT_MAGIC`, `MAGIC_FAULT`) are not wire constants
+  and are excluded by name.
+
+- **THE FIELD OFFSETS ARE DERIVED FROM THE GUEST'S OWN STRUCT.** The
+  gate parses the packed `latch_wire_v2_t` out of
+  `guest/latch_action.h`, computes each field's offset **from the
+  field's type**, and requires the canonical header's
+  `LATCH_WIRE_OFF_*` to agree. So the layout is not a list somebody
+  maintained: it is the layout the compiler will use. The struct must
+  also be **packed** — otherwise the compiler may insert padding and
+  the struct's offsets stop being the wire's offsets.
+
+- **THE CONFORMANCE TEST IS NOT "BOTH ACCEPT A GOOD FRAME".** It is:
+  *for every frame, the two implementations reach the SAME conclusion
+  about the bytes.* `qnx/latch_wire_conformance_test.c` compiles the
+  guest's packer, checker and restamp **and** the host's parser into
+  ONE program, and asks them about every byte of every frame: each
+  kind round-trips field by field; a corrupted magic, version, joint,
+  sequence number, confidence or CRC is rejected by BOTH; a short frame
+  is rejected by both; the guest's restamp still passes the host; and a
+  **universal sweep** — every byte × every mask, with the CRC
+  **re-sealed over the corrupted bytes** so that only the STRUCTURE can
+  reject — proves the two sides never disagree about a frame's
+  structure. Re-sealing is what makes the sweep meaningful: without it
+  the CRC would reject everything and the sweep would prove nothing.
+
+- **THE HOST IS ALLOWED TO BE STRICTER, AND THE GATE KNOWS IT.** The
+  host's parser also applies the **kind rules** (a command needs an
+  explicit unit id; a heartbeat carries no command; ...), and the
+  guest's structural checker deliberately does not: the host owns the
+  safety decision, the guest only owns the structure. So the host may
+  report `LATCH_FAULT_RESERVED` where the guest says "well formed".
+  What may NOT happen is the host reporting `LATCH_FAULT_MAGIC` or
+  `LATCH_FAULT_CRC` where the guest found the frame well formed — that
+  would be a disagreement about the BYTES, which is exactly the drift
+  this file exists to catch.
+
+- **THE GATE IS DERIVED, EVERY PART OF IT.** The canonical values come
+  from the canonical header; the field offsets come from the guest's
+  struct; the Python copies' expected values come from the canonical
+  header; the freestanding rule comes from the header's own includes;
+  and the "both sides use it" rule comes from scanning the tree for
+  the include. Nothing is hand-listed. The gate also checks the
+  arithmetic — the CRC's HEAD coverage ends where the CRC field begins,
+  and its TAIL coverage ends where the frame ends — so a coverage that
+  does not line up with the offsets is a build failure, not a silent
+  protocol change.
+
+- **WHAT IS STILL OPEN, STATED PLAINLY.** The v1 frame's layout is
+  carried by the guest's `lath_frame_t` struct and by `liar.py`'s
+  `struct` format strings; those are checked by the host's own
+  `_Static_assert`s and by the 200-tick suite, not by this gate's
+  struct derivation. The v2 frame — the one the GOVERNOR path uses — is
+  fully derived.
+
 ---
 
 ## 5. What this project must never claim

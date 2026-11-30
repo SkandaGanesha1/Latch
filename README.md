@@ -130,6 +130,53 @@ Packed binary frame (`_Static_assert(sizeof(gov_wire_frame_t) == 32)`), transmit
 | `[25..28)` | `uint8_t[3]` | `coherence_ctr` | Advancing 24-bit little-endian coherence counter |
 | `[28..32)` | `uint32_t` | `unit_id` | Rational unit ID (declared in manifest units dictionary) |
 
+#### The contract is defined ONCE — `shared/latch_wire.h`
+
+The frame above crosses a **trust boundary**: the guest packs it
+(`guest/latch_action.c`, freestanding AArch64 C) and the trusted QNX
+supervisor parses it (`qnx/governor_wire.c`). The guest must not link
+against the host's code, so the two *implementations* are separate **by
+design** — but the *format* must not be.
+
+So the format lives in one freestanding header, `shared/latch_wire.h`,
+which **both sides include**: the magic, the versions, the joint byte,
+the frame size, the CRC's polynomial, the CRC's coverage, every field
+offset, the message kinds, the NaN sentinel — **and the CRC-32
+implementation itself**. Nothing else may write a wire constant down:
+the sides' own names (`LATCH_WIRE_V2_SIZE`, `LATCH_WIRE_JOINT_DEFAULT`,
+`LATCH_GOV_KIND_*`, …) survive as **aliases**.
+
+Why this matters is not obvious, because the failures are not all loud:
+
+| what drifts | what happens | what it looks like |
+|:---|:---|:---|
+| the magic | the host drops **every** frame | "the guest went quiet" |
+| the CRC's coverage | the host drops **every** frame | "the transport is noisy" |
+| a **field offset** | **nothing is dropped at all** | **nothing at all** |
+
+The last row is the dangerous one: a wrong offset is not a failure, it
+is the supervisor applying the **wrong angle**.
+
+Two gates hold this down, and both are derived rather than listed:
+
+* **`verify_the_wire_contract_is_defined_once()`** computes the field
+  offsets **from the guest's own packed struct** and requires the
+  canonical header to agree; it rejects any C/C++ file outside the
+  canonical header that *defines* a wire constant with a literal; it
+  checks every Python copy's **value** against the canonical header;
+  and it checks the canonical header's arithmetic (the CRC's HEAD
+  coverage ends where the CRC field begins, its TAIL coverage ends
+  where the frame ends).
+* **`qnx/latch_wire_conformance_test.c`** compiles the guest's
+  packer/checker/restamp **and** the host's parser into **one** program
+  and asks them about every byte of every frame: each kind round-trips
+  field by field, a corrupted magic/version/joint/sequence/confidence/
+  CRC is rejected by **both**, a short frame is rejected by both, and a
+  **universal sweep** — every byte × every mask, with the CRC
+  **re-sealed over the corrupted bytes** so only the *structure* can
+  reject — proves the two sides never disagree about a frame's
+  structure.
+
 ### LPR2 Internal IPC Proposal (56 Bytes)
 Transferred from `latch-ingest` to `latchd` via `/dev/latch/proposal` (`_Static_assert(sizeof(latch_ipc_proposal_v2_t) == 56)`):
 
@@ -253,6 +300,8 @@ latch/
   .github/workflows/ci.yml       # GitHub Actions CI workflow (hosted runner)
   .github/workflows/on-target.yml # On-target QNX/QEMU verification (SELF-HOSTED runner)
   codelab/dead-mans-handle.md    # 45-minute hands-on QNX 8.0 tutorial
+  shared/
+    latch_wire.h                 # THE WIRE CONTRACT, defined once (both sides include it)
   qnx/
     Makefile                     # Multi-target build system (host-sim, rpi4, aarch64, check, evidence)
     latch.manifest               # Zero-hardcoding servo plant & safety envelope JSON configuration
@@ -275,6 +324,7 @@ latch/
     latch_ipc_test.c             # Unit test: LPRP/LPR2 IPC decoding and structural rejection
     governor_wire.h, .c          # Wire v2 32-byte codec, kind rules, and 28-byte CRC32 validator
     governor_wire_test.c         # Unit test: framing, CRC coverage, and fail-closed faults
+    latch_wire_conformance_test.c # CONFORMANCE: the guest's packer and the host's parser, one program
     governor_policy.h, .c        # 6-rung degradation ladder FSM, advancing lease, and hysteresis
     governor_policy_test.c       # Unit test: 6-rung ladder transition invariants
     gov_gate_precheck.h, .c      # Precheck: rational units, token bucket, Q8 shrink, DOSE fault

@@ -70,6 +70,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* THE WIRE CONTRACT IS DEFINED ONCE.  This freestanding /init packs the
+ * legacy v1 frame, and the trusted supervisor on the other side of the
+ * trust boundary parses it -- so both sides include the same header, and
+ * the constants are referenced rather than copied.  See
+ * shared/latch_wire.h. */
+#include "../shared/latch_wire.h"
+
 #if defined(LATCH_GOVERNOR_INFER) && !defined(LATCH_GOVERNOR_V2)
 #error "LATCH_GOVERNOR_INFER requires LATCH_GOVERNOR_V2 (the wire-v2 profile)"
 #endif
@@ -132,12 +139,11 @@
  * for the range, so the next read goes to the device. */
 #define POSIX_FADV_DONTNEED 4
 
-#define LATCH_WIRE_MAGIC        0x4C415448u   /* "LATH" */
-#define LATCH_WIRE_VERSION      1u
-#define LATCH_WIRE_JOINT        0u
-#define LATCH_NAN_MRAD          ((int32_t)0x80000000)
-#define LATCH_WIRE_FLAG_NONE    0x00u
-#define LATCH_WIRE_FLAG_SILENCE 0x80u
+/* The wire constants (the magic, the v1 version, the joint byte, the NaN
+ * sentinel and the demo flags) come from shared/latch_wire.h, which this
+ * file includes above.  They are NOT written down here: this is the
+ * guest's side of the trust boundary, and the host parses the frames this
+ * file packs. */
 
 typedef struct __attribute__((packed)) {
     uint32_t magic;

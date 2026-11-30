@@ -65,6 +65,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* THE WIRE CONTRACT IS DEFINED ONCE.  This guest is the UNTRUSTED side of
+ * the trust boundary, and the host's `qnx/latch_protocol.h` is the trusted
+ * side's copy of it -- but the BYTES are one contract, and the contract
+ * cannot have two definitions.  So both sides include the same
+ * freestanding header, and the numbers are referenced rather than copied.
+ *
+ * A disagreement about the magic or the CRC's coverage would drop every
+ * frame (the supervisor fails closed, so it looks like the guest went
+ * quiet).  A disagreement about a FIELD OFFSET would drop nothing at all:
+ * the supervisor would read the wrong number and apply the wrong angle.
+ * See shared/latch_wire.h. */
+#include "../shared/latch_wire.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -124,14 +137,18 @@ const char *latch_action_status_str(latch_action_status_t st);
 /* The wire-v2 frame                                                      */
 /* ---------------------------------------------------------------------- */
 
-#define LATCH_WIRE_V2_SIZE       32u
-#define LATCH_WIRE_V2_MAGIC      0x4C415448u   /* "LATH" */
-#define LATCH_WIRE_V2_VERSION    2u
-#define LATCH_WIRE_V2_JOINT      0u
+/* The wire-v2 frame's constants are the SHARED ones (see the include
+ * above).  The names below are ALIASES, kept so that every existing user
+ * of them keeps working unchanged -- and so that this side of the trust
+ * boundary cannot drift away from the host's. */
+#define LATCH_WIRE_V2_SIZE       LATCH_WIRE_FRAME_BYTES
+#define LATCH_WIRE_V2_MAGIC      LATCH_WIRE_MAGIC
+#define LATCH_WIRE_V2_VERSION    LATCH_WIRE_VERSION_V2
+#define LATCH_WIRE_V2_JOINT      LATCH_WIRE_JOINT
 
-#define LATCH_GOV_KIND_HEARTBEAT  1u
-#define LATCH_GOV_KIND_CMD_V2     2u
-#define LATCH_GOV_KIND_SHRINK_REQ 3u
+#define LATCH_GOV_KIND_HEARTBEAT  LATCH_WIRE_KIND_HEARTBEAT
+#define LATCH_GOV_KIND_CMD_V2     LATCH_WIRE_KIND_CMD_V2
+#define LATCH_GOV_KIND_SHRINK_REQ LATCH_WIRE_KIND_SHRINK_REQ
 
 typedef struct __attribute__((packed)) {
     uint32_t magic;
@@ -147,8 +164,9 @@ typedef struct __attribute__((packed)) {
     uint32_t unit_id;
 } latch_wire_v2_t;
 
-/* IEEE CRC-32 (reflected, polynomial 0xEDB88320, init/final 0xFFFFFFFF). */
-uint32_t latch_crc32_ieee(const uint8_t *buf, size_t len);
+/* The CRC-32 is the SHARED implementation (shared/latch_wire.h), included
+ * above: the host's parser uses the same one, so the two sides cannot
+ * compute different CRCs for the same bytes. */
 
 /* Pack a frame, little-endian, with the CRC already computed. */
 void latch_wire_v2_pack(uint8_t *frame,

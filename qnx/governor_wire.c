@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define GOVERNOR_WIRE_V2_VERSION LATCH_WIRE_VERSION_V2
-#define GOVERNOR_WIRE_FRAME_BYTES 32u
+#define GOVERNOR_WIRE_FRAME_BYTES LATCH_WIRE_FRAME_BYTES
 
 static uint16_t load_le16(const uint8_t *p) {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8u));
@@ -39,8 +39,12 @@ static uint32_t crc32_update(uint32_t crc, const uint8_t *bytes, size_t len) {
 
 static uint32_t v2_crc(const uint8_t *frame) {
     uint32_t crc = 0xFFFFFFFFu;
-    crc = crc32_update(crc, frame, 16u);
-    crc = crc32_update(crc, frame + 20u, 12u);
+    /* The two covered ranges -- the HEAD [0..16) and the TAIL [20..32) --
+     * come from shared/latch_wire.h, which the GUEST also uses.  If the
+     * two sides covered different bytes, every frame would be rejected
+     * here and the guest would go silent on the target. */
+    crc = crc32_update(crc, frame, LATCH_CRC_COVERED_BYTES);
+    crc = crc32_update(crc, frame + LATCH_CRC_TAIL_OFFSET, LATCH_CRC_TAIL_BYTES);
     return ~crc;
 }
 
@@ -58,17 +62,20 @@ uint16_t governor_wire_v2_parse(const uint8_t *frame, uint32_t frame_len,
     }
 
     uint16_t faults = LATCH_FAULT_NONE;
-    uint32_t magic = load_le32(frame);
-    uint16_t version = load_le16(frame + 4u);
-    uint8_t joint = frame[6u];
-    uint8_t kind = frame[7u];
-    uint32_t seq = load_le32(frame + 8u);
-    int32_t u_mrad = load_le_i32(frame + 12u);
-    uint32_t crc = load_le32(frame + 16u);
-    uint32_t confidence = load_le32(frame + 20u);
-    uint8_t agent_state = frame[24u];
-    uint32_t coherence = load_le24(frame + 25u);
-    uint32_t unit_id = load_le32(frame + 28u);
+    /* Every field is read at the offset shared/latch_wire.h names.  The
+     * offsets are the CONTRACT: a wrong one is not a dropped frame, it is
+     * a wrong angle applied to the plant. */
+    uint32_t magic = load_le32(frame + LATCH_WIRE_OFF_MAGIC);
+    uint16_t version = load_le16(frame + LATCH_WIRE_OFF_VERSION);
+    uint8_t joint = frame[LATCH_WIRE_OFF_JOINT];
+    uint8_t kind = frame[LATCH_WIRE_OFF_KIND];
+    uint32_t seq = load_le32(frame + LATCH_WIRE_OFF_SEQ);
+    int32_t u_mrad = load_le_i32(frame + LATCH_WIRE_OFF_VALUE);
+    uint32_t crc = load_le32(frame + LATCH_WIRE_OFF_CRC32);
+    uint32_t confidence = load_le32(frame + LATCH_WIRE_OFF_CONFIDENCE_Q8);
+    uint8_t agent_state = frame[LATCH_WIRE_OFF_AGENT_STATE];
+    uint32_t coherence = load_le24(frame + LATCH_WIRE_OFF_COHERENCE);
+    uint32_t unit_id = load_le32(frame + LATCH_WIRE_OFF_UNIT_ID);
 
     if (magic != LATCH_WIRE_MAGIC || version != GOVERNOR_WIRE_V2_VERSION ||
         joint != LATCH_WIRE_JOINT_DEFAULT || kind > GOVERNOR_WIRE_SHRINK_REQ) {
@@ -78,7 +85,10 @@ uint16_t governor_wire_v2_parse(const uint8_t *frame, uint32_t frame_len,
     if (confidence > 255u || agent_state > 4u) faults |= LATCH_FAULT_RESERVED;
     if (kind == GOVERNOR_WIRE_CMD) {
         if (confidence != 0u || agent_state != 0u || coherence != 0u ||
-            unit_id != 0u || !bytes_are_zero(frame + 20u, 8u)) faults |= LATCH_FAULT_RESERVED;
+            unit_id != 0u ||
+            !bytes_are_zero(frame + LATCH_WIRE_OFF_CONFIDENCE_Q8,
+                            LATCH_WIRE_OFF_UNIT_ID - LATCH_WIRE_OFF_CONFIDENCE_Q8))
+            faults |= LATCH_FAULT_RESERVED;
     } else if (kind == GOVERNOR_WIRE_HEARTBEAT) {
         if (u_mrad != 0 || confidence != 0u || unit_id != 0u) faults |= LATCH_FAULT_RESERVED;
     } else if (kind == GOVERNOR_WIRE_CMD_V2) {

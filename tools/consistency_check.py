@@ -10480,6 +10480,502 @@ def verify_no_document_quotes_a_mutation_count():
                % len(_hand_written_docs()))
 
 
+# ==========================================================================
+# THE WIRE CONTRACT
+# ==========================================================================
+
+# The ONE header that defines the wire contract.  The frame crosses a
+# trust boundary: the guest packs it (`guest/latch_action.c`, freestanding
+# AArch64 C) and the trusted supervisor parses it (`qnx/governor_wire.c`),
+# and each side carries its OWN implementation -- deliberately, because the
+# guest is untrusted and must not link against the host's code.  Two
+# implementations of one format need ONE definition of that format, so the
+# constants live here, and both sides include this header.
+_WIRE_CANONICAL_HEADER = "shared/latch_wire.h"
+
+# A wire-constant NAME.  This is a PATTERN and not a list, so a constant
+# added later is covered the moment it is named like the others.
+_WIRE_DEF_NAME = re.compile(
+    r"^(?:(?:LATCH|GOVERNOR)_(?:WIRE_[A-Z0-9_]*|CRC(?:32)?_[A-Z0-9_]*"
+    r"|GOV_KIND_[A-Z0-9_]*)|LATCH_NAN_MRAD)$")
+
+# The Python side cannot include a C header, so the Python producers and
+# the Python SDK keep their own copies of the constants -- and the gate
+# checks each copy's VALUE against the canonical header.  The rules map a
+# Python name onto the canonical constant by SUFFIX, which is what the
+# names mean: `_MAGIC` is the magic, `_VERSION_V2` is the v2 version.
+_WIRE_PY_RULES = (
+    (re.compile(r"(?:^|_)MAGIC$"), "LATCH_WIRE_MAGIC"),
+    (re.compile(r"(?:^|_)VERSION_V1$"), "LATCH_WIRE_VERSION"),
+    (re.compile(r"(?:^|_)VERSION_V2$"), "LATCH_WIRE_VERSION_V2"),
+    (re.compile(r"(?:^|_)VERSION$"), "LATCH_WIRE_VERSION"),
+    (re.compile(r"(?:^|_)JOINT$"), "LATCH_WIRE_JOINT"),
+    (re.compile(r"(?:^|_)NAN_MRAD$"), "LATCH_NAN_MRAD"),
+    (re.compile(r"(?:^|_)(?:SIZE|FRAME_BYTES)$"), "LATCH_WIRE_FRAME_BYTES"),
+    (re.compile(r"(?:^|_)FLAG_NONE$"), "LATCH_WIRE_FLAG_NONE"),
+    (re.compile(r"(?:^|_)FLAG_DEMO$"), "LATCH_WIRE_FLAG_DEMO"),
+    (re.compile(r"(?:^|_)FLAG_SILENCE$"), "LATCH_WIRE_FLAG_SILENCE"),
+)
+
+# The canonical header may only include the two freestanding headers it
+# needs.  It is included by the guest's -nostdlib -ffreestanding build,
+# so a libc or a QNX dependency in it would break the guest -- and the
+# guest is the side that cannot be fixed from the host.
+_WIRE_ALLOWED_INCLUDES = ("stdint.h", "stddef.h")
+
+# The C integer types the packed structs are written in, and their widths.
+_WIRE_C_TYPES = {"uint8_t": 1, "int8_t": 1, "uint16_t": 2, "int16_t": 2,
+                 "uint32_t": 4, "int32_t": 4}
+
+
+def _wire_source_files():
+    """Every C/C++/Python file the gate scans for wire constants."""
+    out = []
+    for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
+        dirnames[:] = [d for d in dirnames
+                       if d not in (".git", "build", "__pycache__", ".github",
+                                    ".agents", "quarantine")]
+        rel_dir = os.path.relpath(dirpath, REPO_ROOT).replace(os.sep, "/")
+        if rel_dir.startswith("docs/evidence"):
+            continue
+        for fn in filenames:
+            if fn.endswith((".c", ".h", ".cpp", ".py")):
+                out.append(os.path.join(dirpath, fn))
+    return sorted(out)
+
+
+def _wire_defines(text):
+    """Every `#define NAME BODY` in a C/C++ file, as (name, body, line).
+
+    A macro whose body continues on the next line is JOINED, so the
+    canonical header may write a long expression across two lines.
+    """
+    out = []
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        number = index + 1
+        line = lines[index]
+        while line.rstrip().endswith("\\") and index + 1 < len(lines):
+            line = line.rstrip()[:-1] + " " + lines[index + 1]
+            index += 1
+        index += 1
+        m = re.match(r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\s+(.*)$",
+                     line)
+        if not m:
+            continue
+        body = re.sub(r"/\*.*?\*/", " ", m.group(2))
+        body = body.split("//")[0].strip()
+        out.append((m.group(1), body, number))
+    return out
+
+
+def _wire_canonical_values():
+    """The canonical header's `#define` bodies, by name.
+
+    An empty mapping means the header is missing, which every caller
+    treats as "the contract cannot be derived" rather than as an empty
+    contract.
+    """
+    path = os.path.join(REPO_ROOT, _WIRE_CANONICAL_HEADER)
+    if not os.path.isfile(path):
+        return {}
+    values = {}
+    for name, body, _line in _wire_defines(_read(path)):
+        values[name] = body
+    return values
+
+
+def _wire_value_of(name, values, depth=0):
+    """The integer value of a canonical constant, following an alias."""
+    if depth > 8 or name not in values:
+        return None
+    return _wire_eval(values[name], values, depth + 1)
+
+
+def _wire_eval(body, values, depth=0):
+    """Evaluate a canonical constant's body to an integer, or None."""
+    if depth > 8:
+        return None
+    body = body.strip()
+    if body in values:
+        return _wire_eval(values[body], values, depth + 1)
+    literal = re.match(r"^(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*$", body)
+    if literal:
+        return int(literal.group(1), 0)
+    if body == "INT32_MIN":
+        return -(2 ** 31)
+    # An arithmetic expression over the canonical names.  Every name is
+    # replaced by its value before the expression is evaluated, so the
+    # expression can only ever be arithmetic over integers.
+    def substitute(m):
+        name = m.group(0)
+        if name == "INT32_MIN":
+            return "(-2147483648)"
+        value = _wire_eval(values[name], values, depth + 1) \
+            if name in values else None
+        if value is None:
+            raise ValueError(name)
+        return "(%d)" % value
+    try:
+        expr = re.sub(r"\b[A-Za-z_][A-Za-z0-9_]*\b", substitute, body)
+        return int(eval(expr, {"__builtins__": {}}, {}))
+    except Exception:
+        return None
+
+
+def _wire_struct_layout(path, struct_name):
+    """The (field, offset, width) list of a PACKED struct in a C file.
+
+    The offsets are computed from the field types, so they are the layout
+    the COMPILER will use -- not a number somebody wrote down.
+    """
+    text = _read(path)
+    # Find the typedef that ENDS with this struct's name, then walk back
+    # to its `typedef struct`.  Structs in this tree do not nest, so the
+    # last `typedef struct` before the name is the right one.
+    end_m = re.search(r"\}\s*" + re.escape(struct_name) + r"\s*;", text)
+    if not end_m:
+        fail("%s does not define the struct `%s`, so the wire contract's "
+             "layout cannot be derived from it"
+             % (os.path.relpath(path, REPO_ROOT).replace(os.sep, "/"),
+                struct_name))
+    start = text.rfind("typedef struct", 0, end_m.start())
+    if start < 0:
+        fail("%s's `%s` has no `typedef struct` in front of it, so the wire "
+             "contract's layout cannot be derived from it"
+             % (os.path.relpath(path, REPO_ROOT).replace(os.sep, "/"),
+                struct_name))
+    chunk = text[start:end_m.end()]
+    brace = chunk.find("{")
+    attrs = chunk[len("typedef struct"):brace]
+    body = chunk[brace + 1:chunk.rfind("}")]
+    if "packed" not in attrs:
+        fail("%s's `%s` is NOT packed, so its field offsets are not the "
+             "wire's field offsets -- the struct must be packed for the "
+             "layout to be the contract"
+             % (os.path.relpath(path, REPO_ROOT).replace(os.sep, "/"),
+                struct_name))
+    fields = []
+    offset = 0
+    for line in body.splitlines():
+        line = re.sub(r"/\*.*?\*/", " ", line)
+        line = line.split("//")[0].strip()
+        if not line:
+            continue
+        fm = re.match(r"^(?P<type>[A-Za-z_][A-Za-z0-9_]*)\s+"
+                      r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*"
+                      r"(?:\[\s*(?P<count>\d+)\s*\])?\s*;$", line)
+        if not fm:
+            fail("%s's `%s` has a field this gate cannot read: %r. The "
+                 "wire layout is derived from the struct, so every field "
+                 "must be a plain integer type."
+                 % (os.path.relpath(path, REPO_ROOT).replace(os.sep, "/"),
+                    struct_name, line))
+        ctype = fm.group("type")
+        if ctype not in _WIRE_C_TYPES:
+            fail("%s's `%s` has a field of type `%s`, which the gate cannot "
+                 "size -- the wire layout is derived from the struct, so "
+                 "every field must be a plain integer type."
+                 % (os.path.relpath(path, REPO_ROOT).replace(os.sep, "/"),
+                    struct_name, ctype))
+        count = int(fm.group("count") or "1")
+        width = _WIRE_C_TYPES[ctype] * count
+        fields.append((fm.group("name"), offset, width))
+        offset += width
+    return fields, offset
+
+
+def verify_the_wire_contract_is_defined_once():
+    """The wire contract must be defined ONCE, and both sides must use it.
+
+    WHY THIS RULE EXISTS
+    --------------------
+    The v2 frame is implemented twice: the guest packs it, the host parses
+    it.  Until this gate existed, the magic, the versions, the joint byte,
+    the frame size, the CRC's polynomial, the CRC's coverage and the FIELD
+    OFFSETS were written out again in each implementation -- seven places,
+    fourteen constants, and NOTHING that compared them.
+
+    The failures that duplication allows are not all loud:
+
+      * a magic that differs drops EVERY frame, and the symptom is "the
+        guest went quiet" -- indistinguishable from a transport problem;
+      * a CRC coverage that differs by one byte drops every frame, for a
+        reason that looks exactly like noise;
+      * a FIELD OFFSET that differs drops NOTHING at all.  The supervisor
+        reads the wrong number and applies the wrong angle.  That is the
+        dangerous one, because it is not a failure.
+
+    So the constants now live in ONE header (`shared/latch_wire.h`), which
+    both sides include, and this gate proves three things:
+
+      1. THE CONTRACT IS SELF-CONSISTENT -- the canonical header's field
+         offsets are the layout the guest's own packed struct declares,
+         computed from the struct's field types rather than read from a
+         list, and the CRC's coverage lines up with the offsets;
+      2. NO COPY HAS CREPT BACK IN -- no C or C++ file outside the
+         canonical header may DEFINE a wire constant with a literal; it
+         may only ALIAS one.  And every Python copy of a wire constant
+         must carry the canonical VALUE, because a Python module cannot
+         include a C header;
+      3. BOTH SIDES USE IT -- the canonical header must be included from
+         the host's tree AND from the guest's, and it must stay
+         freestanding, because the guest's /init is built with
+         -nostdlib -ffreestanding.
+
+    WHAT IT DELIBERATELY DOES NOT DO
+    --------------------------------
+    It does not decide what the wire format IS.  The format is a
+    protocol, and a protocol changes on purpose.  This gate says the
+    change is made ONCE and that every side is told; it does not say the
+    format may not change.
+    """
+    canonical_path = os.path.join(REPO_ROOT, _WIRE_CANONICAL_HEADER)
+    if not os.path.isfile(canonical_path):
+        fail("%s is missing -- the wire contract has no single definition, "
+             "so the guest's packer and the host's parser can drift apart "
+             "silently" % _WIRE_CANONICAL_HEADER)
+
+    canonical_text = _read(canonical_path)
+    values = {}
+    for name, body, _line in _wire_defines(canonical_text):
+        values[name] = body
+
+    # --- 1. THE CANONICAL HEADER IS FREESTANDING --------------------------
+    includes = re.findall(r"^\s*#\s*include\s+[<\"]([^>\"]+)[>\"]",
+                          canonical_text, re.M)
+    for inc in includes:
+        if inc not in _WIRE_ALLOWED_INCLUDES:
+            fail("%s includes `%s`. The guest's /init is built with "
+                 "-nostdlib -ffreestanding and includes this header, so the "
+                 "contract may only use the freestanding headers %s -- a "
+                 "libc or a QNX dependency here would break the guest, "
+                 "which is the side the host cannot fix."
+                 % (_WIRE_CANONICAL_HEADER, inc,
+                    ", ".join(_WIRE_ALLOWED_INCLUDES)))
+
+    # --- 2. THE FIELD OFFSETS ARE THE GUEST'S OWN STRUCT LAYOUT -----------
+    action_header = os.path.join(REPO_ROOT, "guest", "latch_action.h")
+    fields, struct_size = _wire_struct_layout(action_header,
+                                               "latch_wire_v2_t")
+    canonical = {}
+    for name, body in values.items():
+        canonical[name] = _wire_eval(body, values)
+
+    for field, offset, _width in fields:
+        constant = "LATCH_WIRE_OFF_" + field.upper()
+        if constant not in canonical or canonical[constant] is None:
+            fail("%s does not define `%s`, so the wire contract has no "
+                 "offset for the `%s` field of the guest's packed struct -- "
+                 "the host's parser reads that field at an offset it cannot "
+                 "derive" % (_WIRE_CANONICAL_HEADER, constant, field))
+        if canonical[constant] != offset:
+            fail("%s says the `%s` field of the guest's packed struct is at "
+                 "offset %d, and the struct itself -- whose field types "
+                 "the gate computed the offsets from -- puts it at offset "
+                 "%d. The host's parser reads the field at the canonical "
+                 "offset, so the two sides would read DIFFERENT BYTES."
+                 % (_WIRE_CANONICAL_HEADER, field, canonical[constant],
+                    offset))
+    if struct_size != canonical.get("LATCH_WIRE_FRAME_BYTES"):
+        fail("the guest's packed `latch_wire_v2_t` is %d bytes, and the "
+             "wire contract says the frame is %s bytes. One of them is "
+             "wrong, and the host's parser reads exactly %s bytes."
+             % (struct_size, canonical.get("LATCH_WIRE_FRAME_BYTES"),
+                canonical.get("LATCH_WIRE_FRAME_BYTES")))
+
+    # --- 3. THE CRC's COVERAGE LINES UP WITH THE OFFSETS ------------------
+    off_crc = canonical.get("LATCH_WIRE_OFF_CRC32")
+    head = canonical.get("LATCH_CRC_COVERED_BYTES")
+    field_bytes = canonical.get("LATCH_CRC_FIELD_BYTES")
+    tail_offset = canonical.get("LATCH_CRC_TAIL_OFFSET")
+    tail_bytes = canonical.get("LATCH_CRC_TAIL_BYTES")
+    frame_bytes = canonical.get("LATCH_WIRE_FRAME_BYTES")
+    for value, label in ((off_crc, "the CRC field's offset"),
+                         (head, "the CRC's HEAD coverage"),
+                         (field_bytes, "the CRC field's width"),
+                         (tail_offset, "the CRC's TAIL offset"),
+                         (tail_bytes, "the CRC's TAIL coverage"),
+                         (frame_bytes, "the frame's size")):
+        if value is None:
+            fail("%s does not define every constant the gate needs to "
+                 "check the CRC's coverage against the field offsets"
+                 % _WIRE_CANONICAL_HEADER)
+    if off_crc != head:
+        fail("the CRC field is at offset %d but the CRC's HEAD coverage is "
+             "%d bytes long, so the CRC's own field is inside the range it "
+             "covers -- every frame would be rejected"
+             % (off_crc, head))
+    if off_crc + field_bytes != tail_offset:
+        fail("the CRC field is %d bytes at offset %d, so the CRC's TAIL "
+             "coverage should start at offset %d, and the contract says it "
+             "starts at %d -- the host and the guest would cover different "
+             "bytes, and every frame would be rejected"
+             % (field_bytes, off_crc, off_crc + field_bytes, tail_offset))
+    if tail_offset + tail_bytes != frame_bytes:
+        fail("the CRC's TAIL coverage runs from offset %d for %d bytes, so "
+             "it ends at %d, and the frame is %d bytes -- the coverage and "
+             "the frame's size do not line up"
+             % (tail_offset, tail_bytes, tail_offset + tail_bytes,
+                frame_bytes))
+    if canonical.get("LATCH_CRC_V2_INPUT_BYTES") != head + tail_bytes:
+        fail("the contract says the CRC's reassembled input is %s bytes, "
+             "and the HEAD (%d) plus the TAIL (%d) is %d"
+             % (canonical.get("LATCH_CRC_V2_INPUT_BYTES"), head, tail_bytes,
+                head + tail_bytes))
+
+    # --- 4. NO COPY OF A WIRE CONSTANT HAS CREPT BACK IN ------------------
+    literals = []
+    aliases = []
+    for path in _wire_source_files():
+        rel = os.path.relpath(path, REPO_ROOT).replace(os.sep, "/")
+        if rel == _WIRE_CANONICAL_HEADER:
+            continue
+        if not path.endswith((".c", ".h", ".cpp")):
+            continue
+        for name, body, line in _wire_defines(_read(path)):
+            if not _WIRE_DEF_NAME.match(name):
+                continue
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", body):
+                aliases.append((rel, line, name, body))
+                continue
+            literals.append((rel, line, name, body))
+    if literals:
+        fail("these files DEFINE a wire constant with a literal instead of "
+             "referring to the one definition in %s: %s. A second copy of a "
+             "wire constant is a second chance for the guest and the host "
+             "to disagree about the bytes -- and a disagreement about a "
+             "FIELD OFFSET is not a dropped frame, it is a wrong angle."
+             % (_WIRE_CANONICAL_HEADER,
+                ", ".join("%s:%d (%s = %s)" % c for c in literals)))
+    for rel, line, name, body in aliases:
+        if body not in values:
+            fail("%s:%d aliases `%s` to `%s`, which %s does not define -- "
+                 "the alias points at nothing"
+                 % (rel, line, name, body, _WIRE_CANONICAL_HEADER))
+
+    # --- 5. THE PYTHON COPIES CARRY THE CANONICAL VALUES ------------------
+    py_bad = []
+    py_checked = 0
+    py_assign = re.compile(
+        r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*\w+\s*)?=\s*"
+        r"(?P<value>0[xX][0-9A-Fa-f]+|-?\d+)\s*(?:#.*)?$")
+    for path in _wire_source_files():
+        if not path.endswith(".py"):
+            continue
+        rel = os.path.relpath(path, REPO_ROOT).replace(os.sep, "/")
+        for number, line in enumerate(_read(path).splitlines(), 1):
+            if line[:1] in (" ", "\t"):
+                continue
+            m = py_assign.match(line)
+            if not m:
+                continue
+            name = m.group("name")
+            if "FAULT" in name:
+                # A fault BIT, not a wire constant.
+                continue
+            for pattern, constant in _WIRE_PY_RULES:
+                if not pattern.search(name):
+                    continue
+                expected = canonical.get(constant)
+                if expected is None:
+                    continue
+                actual = int(m.group("value"), 0)
+                py_checked += 1
+                if actual != expected:
+                    py_bad.append("%s:%d (%s = %s, the contract says %s = %d)"
+                                  % (rel, number, name, m.group("value"),
+                                     constant, expected))
+                break
+    if py_bad:
+        fail("these Python copies of a wire constant do not carry the "
+             "contract's value: %s. A Python module cannot include a C "
+             "header, so its copy is checked here instead -- but it must be "
+             "the SAME number, or the Python producer and the C parser "
+             "stop speaking the same protocol."
+             % "; ".join(py_bad))
+
+    # --- 6. BOTH SIDES OF THE TRUST BOUNDARY USE IT -----------------------
+    includers = []
+    for path in _wire_source_files():
+        if not path.endswith((".c", ".h", ".cpp")):
+            continue
+        rel = os.path.relpath(path, REPO_ROOT).replace(os.sep, "/")
+        if re.search(r'#\s*include\s+"[^"]*shared/latch_wire\.h"',
+                     _read(path)):
+            includers.append(rel)
+    domains = set()
+    for rel in includers:
+        domains.add(rel.split("/")[0] if "/" in rel else rel)
+    for domain in ("guest", "qnx"):
+        if domain not in domains:
+            fail("no file under `%s/` includes `%s`, so that side of the "
+                 "trust boundary does not use the contract: the guest's "
+                 "packer and the host's parser would each be working from "
+                 "their own copy again"
+                 % (domain, _WIRE_CANONICAL_HEADER))
+
+    # --- 7. THE TWO IMPLEMENTATIONS CONFORM (THE COMPILED HALF) ----------
+    #
+    # The structural half above proves the CONTRACT is defined once.  It
+    # cannot prove that the two implementations USE it the same way: the
+    # guest assembles the CRC's input by hand and the host walks the frame
+    # with its own loader, and the two could still cover different bytes.
+    # That is what the conformance test is for: it compiles the guest's
+    # packer/checker/restamp and the host's parser into ONE program and
+    # asks them about every byte of every frame.
+    cc = _c_compiler()
+    compiled_note = ""
+    if cc is None:
+        compiled_note = (" (the compiled conformance test was skipped -- no "
+                         "C compiler on PATH, so only the structural half of "
+                         "the gate ran)")
+    else:
+        tmp = tempfile.mkdtemp(prefix="latch_wire_")
+        try:
+            test_bin = os.path.join(tmp, "latch_wire_conformance_test")
+            comp = _run_compiler(
+                [cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                 "-D_POSIX_C_SOURCE=200809L", "-DLATCH_HOST_SIM",
+                 "-I", os.path.join(REPO_ROOT, "qnx"),
+                 os.path.join(REPO_ROOT, "qnx",
+                              "latch_wire_conformance_test.c"),
+                 os.path.join(REPO_ROOT, "qnx", "governor_wire.c"),
+                 os.path.join(REPO_ROOT, "guest", "latch_action.c"),
+                 "-o", test_bin, "-lpthread", "-lrt", "-lm"],
+                capture_output=True, text=True, timeout=300)
+            if comp.returncode != 0:
+                fail("the wire conformance test does not compile: %s. The "
+                     "guest's packer and the host's parser must be able to "
+                     "live in ONE program -- that is the only way to ask "
+                     "them the same question about the same bytes."
+                     % (comp.stderr.strip() or comp.stdout.strip()))
+            run = subprocess.run([test_bin], capture_output=True, text=True,
+                                 timeout=300, cwd=tmp)
+            if run.returncode != 0:
+                detail = (run.stdout.strip() or run.stderr.strip() or
+                          "exit status %d" % run.returncode)
+                fail("the guest's wire-v2 packer and the host's parser do "
+                     "NOT CONFORM: %s. They are two implementations of one "
+                     "format, and a disagreement about the bytes is a "
+                     "dropped frame -- or, worse, a wrong angle." % detail)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    pass_check("the wire contract is defined ONCE, in %s, and both sides of "
+               "the trust boundary use it: %d wire constant(s) are defined "
+               "there, %d alias(es) elsewhere refer to them, %d C/C++ "
+               "literal copy/copies exist (none), %d Python copy/copies "
+               "carry the contract's value, and the guest's packed "
+               "`latch_wire_v2_t` (%d bytes) agrees with the contract's "
+               "field offsets -- the CRC's HEAD coverage ends where the "
+               "CRC field begins, and its TAIL coverage ends where the "
+               "frame ends%s"
+               % (_WIRE_CANONICAL_HEADER, len(values), len(aliases),
+                  len(literals), py_checked, struct_size, compiled_note))
+
+
 def verify_a_build_never_overwrites_a_shipped_artefact():
     """A build must not write to a TRACKED artefact.
 
@@ -14341,7 +14837,17 @@ def main():
     # See `verify_codelab_claims()`.
     verify_codelab_claims()
 
-    # 15. No LIVE document may write down the mutation battery's count.
+    # 15. The WIRE CONTRACT is defined once, and both sides use it.
+    #
+    # The frame crosses a trust boundary and is implemented TWICE -- the
+    # guest packs it, the host parses it -- so the constants it is made of
+    # must be defined once, in a header both sides can include, and the
+    # gate must prove that no copy has crept back in.  A field offset that
+    # drifted is not a dropped frame: it is a wrong angle.
+    # See `verify_the_wire_contract_is_defined_once()`.
+    verify_the_wire_contract_is_defined_once()
+
+    # 16. No LIVE document may write down the mutation battery's count.
     #
     # The battery's size is a fact about the code, and a document that
     # copies it is out of date the moment the next mutation lands -- in
@@ -14638,21 +15144,38 @@ def verify_codelab_claims():
         "the shipped header asserts the frame is %d bytes" % v1_size))
 
     # The v2 frame's size, from the GUEST's own header -- the other side
-    # of the trust boundary.
-    m = re.search(r"^#define\s+LATCH_WIRE_V2_SIZE\s+(\d+)u?\b",
+    # of the trust boundary -- RESOLVED through the contract it now
+    # aliases.  The guest's header says `LATCH_WIRE_V2_SIZE` is
+    # `LATCH_WIRE_FRAME_BYTES`; that name is defined in the ONE canonical
+    # header, and its value is read from there.
+    canonical_values = _wire_canonical_values()
+    if not canonical_values:
+        fail("%s is missing, so the codelab's v2 frame-size claim cannot be "
+             "derived from the wire contract."
+             % _WIRE_CANONICAL_HEADER)
+    m = re.search(r"^#define\s+LATCH_WIRE_V2_SIZE\s+(\S+)",
                   guest_action, re.M)
     if not m:
         fail("guest/latch_action.h does not define LATCH_WIRE_V2_SIZE, so "
              "the codelab's v2 frame-size claim cannot be derived.")
-    v2_size = int(m.group(1))
+    v2_size = _wire_value_of(m.group(1), canonical_values)
+    if v2_size is None:
+        fail("guest/latch_action.h's LATCH_WIRE_V2_SIZE aliases `%s`, which "
+             "the wire contract (%s) does not define to a number, so the "
+             "codelab's v2 frame-size claim cannot be derived."
+             % (m.group(1), _WIRE_CANONICAL_HEADER))
     claims.append((
         "the GOVERNOR v2 frame's size",
         r"(?i)\bv2\b[^\n]*\b%d-byte\b" % v2_size,
         "the guest's own header says the v2 frame is %d bytes" % v2_size))
 
-    # The v2 CRC's coverage: 16 bytes of head plus 12 bytes of tail.
-    crc_head = 16
-    crc_tail = v2_size - 20
+    # The v2 CRC's coverage: the HEAD and the TAIL, as the CONTRACT says
+    # they are -- not as a pair of numbers written down here.
+    crc_head = _wire_value_of("LATCH_CRC_COVERED_BYTES", canonical_values)
+    crc_tail = _wire_value_of("LATCH_CRC_TAIL_BYTES", canonical_values)
+    if crc_head is None or crc_tail is None:
+        fail("%s does not define the CRC's coverage, so the codelab's CRC "
+             "claim cannot be derived." % _WIRE_CANONICAL_HEADER)
     crc_bytes = crc_head + crc_tail
     claims.append((
         "the v2 CRC's coverage",

@@ -3463,12 +3463,19 @@ MUTATIONS = [
      "qnx/latchd.c",
      [("& 0x00FFFFFFu;", "& 0x0FFFFFFFu;")]),
 
-    ("CI-EXPANSION-C: the GUEST's own wire-v2 frame grows and the "
+    ("CI-EXPANSION-C: the wire contract's frame size grows and the "
      "codelab keeps the old size -- the two sides of the trust boundary "
      "drift apart",
-     "guest/latch_action.h",
-     [("#define LATCH_WIRE_V2_SIZE       32u",
-       "#define LATCH_WIRE_V2_SIZE       36u")]),
+     # The codelab's v2 frame-size claim is DERIVED, and the derivation
+     # runs through the ONE canonical header now: the guest's alias ->
+     # the contract's LATCH_WIRE_FRAME_BYTES.  So the mutation has to
+     # break the chain at its head.  (It used to change the guest's
+     # literal; when the literal became an alias, the mutation went
+     # STALE -- and a stale mutation is a hole in the proof, not a
+     # historical curiosity.  It was re-pointed, not deleted.)
+     "shared/latch_wire.h",
+     [("#define LATCH_WIRE_FRAME_BYTES        32u",
+       "#define LATCH_WIRE_FRAME_BYTES        36u")]),
     # ===================== PLAIN-CONSOLE: THE CONSOLE DISCIPLINE ==========
     #
     # The plain v1 profile shipped with its nine phase markers printed
@@ -3995,6 +4002,123 @@ MUTATIONS = [
      "without offering the question",
      "README.md",
      [("tools/mutation_check.py --list", "tools/mutation_check.py")]),
+
+    # ===================== THE WIRE CONTRACT ============================
+    #
+    # The v2 frame is implemented TWICE -- the guest packs it, the host
+    # parses it -- and the constants it is made of used to be written out
+    # in each implementation, with NOTHING that compared them.  They now
+    # live in ONE header (`shared/latch_wire.h`) that both sides include,
+    # and the gate proves that no copy has crept back in and that the two
+    # implementations still agree about every byte.
+    #
+    # The failures that duplication allows are not all loud.  A magic
+    # that differs drops every frame and looks like a transport problem.
+    # A CRC coverage that differs drops every frame and looks like noise.
+    # A FIELD OFFSET that differs drops NOTHING at all: the supervisor
+    # reads the wrong number and applies the wrong angle.
+    #
+    # Each mutation below takes one of those properties away.
+
+    ("WIRE-CONTRACT: the contract's magic changes, so the guest's producer "
+     "and the host's parser stop speaking the same protocol -- and the "
+     "symptom would be 'the guest went quiet', not 'the magic is wrong'",
+     "shared/latch_wire.h",
+     [("#define LATCH_WIRE_MAGIC              0x4C415448u",
+       "#define LATCH_WIRE_MAGIC              0x4C415449u")]),
+
+    ("WIRE-CONTRACT: a field offset in the contract drifts away from the "
+     "guest's own packed struct, so the host's parser reads a DIFFERENT "
+     "NUMBER and applies the wrong angle -- which is not a failure at all",
+     "shared/latch_wire.h",
+     [("#define LATCH_WIRE_OFF_SEQ            8u",
+       "#define LATCH_WIRE_OFF_SEQ            9u")]),
+
+    ("WIRE-CONTRACT: the CRC's TAIL coverage no longer reaches the end of "
+     "the frame, so the two sides cover different bytes and every frame is "
+     "rejected",
+     "shared/latch_wire.h",
+     [("#define LATCH_CRC_TAIL_BYTES          12u",
+       "#define LATCH_CRC_TAIL_BYTES          11u")]),
+
+    ("WIRE-CONTRACT: the contract's TAIL offset is derived from the wrong "
+     "quantity, so the coverage and the frame's size no longer line up",
+     "shared/latch_wire.h",
+     [("(LATCH_WIRE_FRAME_BYTES - LATCH_CRC_TAIL_BYTES)",
+       "(LATCH_WIRE_FRAME_BYTES - LATCH_CRC_COVERED_BYTES)")]),
+
+    ("WIRE-CONTRACT: the contract grows a libc dependency, so the guest's "
+     "-nostdlib -ffreestanding build breaks -- and the guest is the side "
+     "the host cannot fix",
+     "shared/latch_wire.h",
+     [("#include <stddef.h>\n",
+       "#include <stddef.h>\n#include <stdio.h>\n")]),
+
+    ("WIRE-CONTRACT: a literal copy of the magic creeps back into the "
+     "guest's header, so there are two definitions again and the next "
+     "edit can change only one of them",
+     "guest/latch_action.h",
+     [("#define LATCH_WIRE_V2_MAGIC      LATCH_WIRE_MAGIC",
+       "#define LATCH_WIRE_V2_MAGIC      0x4C415448u")]),
+
+    ("WIRE-CONTRACT: the guest's header stops including the contract, so "
+     "the guest is back to a private copy of the format -- and the build "
+     "breaks, because the aliases now point at nothing",
+     "guest/latch_action.h",
+     [('#include "../shared/latch_wire.h"\n', "")]),
+
+    ("WIRE-CONTRACT: the guest's packed struct loses its `packed` "
+     "attribute, so the compiler may INSERT PADDING and the struct's "
+     "field offsets stop being the wire's field offsets",
+     "guest/latch_action.h",
+     [("typedef struct __attribute__((packed)) {",
+       "typedef struct {")]),
+
+    ("WIRE-CONTRACT: the host's parser reads the sequence number at the "
+     "wrong offset, so it applies a stale sequence number to a frame that "
+     "is otherwise perfect -- and nothing is dropped, so nothing complains",
+     "qnx/governor_wire.c",
+     [("uint32_t seq = load_le32(frame + LATCH_WIRE_OFF_SEQ);",
+       "uint32_t seq = load_le32(frame + LATCH_WIRE_OFF_SEQ + 1u);")]),
+
+    ("WIRE-CONTRACT: the host's CRC coverage changes, so the host rejects "
+     "every frame the guest considers well formed -- and the symptom looks "
+     "exactly like a noisy transport",
+     "qnx/governor_wire.c",
+     [("crc = crc32_update(crc, frame, LATCH_CRC_COVERED_BYTES);",
+       "crc = crc32_update(crc, frame + 1u, LATCH_CRC_COVERED_BYTES);")]),
+
+    ("WIRE-CONTRACT: the guest's CRC coverage SHIFTS by one byte, so the "
+     "guest packs frames the host rejects -- and the guest goes quiet on "
+     "the target with nothing in the log to say why",
+     "guest/latch_action.c",
+     [("crc_input[i] = p[i];", "crc_input[i] = p[i + 1u];")]),
+
+    ("WIRE-CONTRACT: the Python producer's copy of the magic drifts, so "
+     "the 200-tick suite's frames are no longer the frames the supervisor "
+     "expects",
+     "guest/liar.py",
+     [("LATCH_WIRE_MAGIC = 0x4C415448", "LATCH_WIRE_MAGIC = 0x4C415449")]),
+
+    ("WIRE-CONTRACT: the Python SDK's copy of the magic drifts, so the "
+     "tools and the supervisor stop speaking the same protocol",
+     "tools/governor_client.py",
+     [("WIRE_MAGIC: int = 0x4C415448", "WIRE_MAGIC: int = 0x4C415449")]),
+
+    ("WIRE-CONTRACT: the Python producer's copy of the NaN sentinel "
+     "drifts, so 'no proposal' stops meaning the same thing on the two "
+     "sides",
+     "guest/liar.py",
+     [("LATCH_NAN_MRAD = -2147483648", "LATCH_NAN_MRAD = -2147483647")]),
+
+    ("WIRE-CONTRACT: the GUEST's own packed struct grows a byte the "
+     "contract does not know about, so the guest's frame and the host's "
+     "frame are different lengths -- and the codelab's size claim still "
+     "matches the contract, because the contract is what the codelab is "
+     "derived from",
+     "guest/latch_action.h",
+     [("    uint32_t unit_id;\n} latch_wire_v2_t;",
+       "    uint32_t unit_id;\n    uint8_t  padding;\n} latch_wire_v2_t;")]),
 ]
 
 
