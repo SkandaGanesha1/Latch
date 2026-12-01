@@ -1,0 +1,71 @@
+# THE PRIORITY-CLAIM LINT REGISTER
+#
+# Every claim this tree must NOT make, with the QUALIFIER-SENSITIVE shape
+# that catches it and the prose reason it is banned.  The gate
+# `verify_qualifier_sensitive_claims()` in `tools/consistency_check.py`
+# reads this file and fails if:
+#
+#   * a shipped document (a judge-facing Markdown file, excluding the
+#     evidence archive and the changelog) says a banned claim in a
+#     sentence that carries NO exempt marker;
+#   * a row has no reason, a duplicate id, or a pattern that does not
+#     compile;
+#   * a row whose id is `CLM-TAGLINE-APPROVED` -- the REQUIRED row -- is
+#     not present somewhere in the shipped documents, so the project's
+#     core claim cannot be satisfied by deleting it.
+#
+# THE UNIT OF THE CHECK IS THE SENTENCE, NOT THE LINE.
+# ---------------------------------------------------------------------
+# A denial only denies the claim it shares a sentence with, and a
+# Markdown table row or a bulleted paragraph can carry an honest denial
+# and an over-claim in the SAME line.  So the text is split on `.`, `;`,
+# `!`, `?` and the newline, and the exempt markers are looked for in the
+# SENTENCE that carries the match.
+#
+# WHY THE PATTERNS ARE QUALIFIER-SENSITIVE, AND NOT BARE TOKENS.
+# ---------------------------------------------------------------------
+# This is the whole point of the register, and it was learned the hard
+# way (see the review's N-12).  A blanket lint for `first` matches 114
+# shipped occurrences -- "first frame", "first guest boot", "first to
+# fail closed" -- and NONE of them is a priority claim.  A linter with
+# 114 false positives gets disabled within a day, and a disabled linter
+# proves nothing.  So every pattern here matches the CLAIM-BEARING
+# shape, and the shapes that are legitimate carry an exempt marker.
+#
+# The exemption markers are literal, case-insensitive SUBSTRINGS that
+# must appear in the same sentence as the match.  They are written out
+# so that a reader can see exactly what qualifier makes the sentence
+# acceptable -- a marker is a policy statement, not a wildcard.
+#
+# THE `first` PATTERN IS THE ONE THE REVIEW ASKED FOR.
+# ---------------------------------------------------------------------
+# The review's banned-term list includes `first`, and it also says the
+# list is "not mechanically enforceable" as written.  The qualifier-
+# sensitive shape is: `first ever`, `first to be`, `first to move`,
+# `first to actuate`, `first to claim`, `first to ship`, `first to
+# deliver`, `first to offer`, `first to deploy`, `first to bring`.
+# That is the row `CLM-FIRST-PRIORITY` below, and it is recorded here
+# so the next reviewer does not re-add the naive rule.
+#
+
+# THE ROW IDS ARE NOT THE BANNED PHRASE.
+# ---------------------------------------------------------------------
+# A row id is scanned by this very gate: the register lives in a
+# shipped file, and the gate reads every shipped Markdown file, so an
+# id that SPELLED the banned phrase would flag itself.  A register that
+# cannot mention the claim it bans is a register that cannot be written
+# down.  So the ids are named after the PROPERTY -- `CLM-RT-BOUND`,
+# `CLM-RING-PERSISTENCE` -- and not after the phrase.
+#
+
+# claim_id	pattern	exempt-markers	reason
+CLM-TAGLINE-APPROVED	The AI may propose\. Only QNX decides\.		the APPROVED spelling of the project's core claim; it must appear at least once in the shipped documents, and CLM-ONLY-QNX-EXCLUSIVE rejects every other spelling of the "Only QNX ..." claim. The older "The AI may propose. Only QNX may move." dropped the two qualifiers that make the claim true -- the only DEMONSTRATED path to the MOCK actuator -- and the linter must not accept it back (review N-11).
+CLM-ONLY-QNX-EXCLUSIVE	\bonly\s+QNX\b[^.\n]{0,40}\b(?:move|actuate|command|write\s+to\s+the\s+actuator|drive\s+the\s+actuator|control\s+the\s+plant)\b	demonstrated|mock	the over-claiming tagline asserts EXCLUSIVITY over the actuator path without the qualifiers that make it true: the only DEMONSTRATED path to the MOCK actuator. On the QEMU AArch64 take `latchd` runs with mock I2C and no PCA9685 is present, so an unqualified "only QNX may move" is not what the tree demonstrates (review N-11).
+CLM-FIRST-PRIORITY	\bfirst\s+(?:ever\b|to\s+(?:be|move|actuate|claim(?:ing)?|ship(?:ping)?|deliver(?:ing)?|offer(?:ing)?|deploy(?:ing)?|bring(?:ing)?)\b)		a PRIORITY claim -- "first ever", "first to be", "first to move". The pattern is deliberately the qualifier-sensitive shape and NOT the bare token: `first` occurs 114 times in the shipped Markdown (AGENTS.md 73, CHANGELOG.md 19, the rest scattered), overwhelmingly as "first frame", "first guest boot" and "first to fail closed", and none of those is a priority claim. A blanket rule would produce 114 false positives and would be disabled within a day (review N-12).
+CLM-RT-BOUND	\bhard[-\s]real[-\s]time\b	no hard-real-time bound is claimed|not a hard real-time|not hard real-time|rather than hard real-time|instead of hard real-time	a hard real-time bound is a certification-grade claim. This tree measures a TCG observation on one emulated target under one workload, where the supervisor shares host cores with the guest and with QEMU, and it claims NO bound. The phrase is therefore allowed only in the sentences that DENY the claim.
+CLM-NEVER-MISSES	\bnever\s+miss(?:es)?\b		an absolute reliability claim. No measurement in this tree can support "never": the accepted latency statement is the measured last and max decision latency against the signed budget, on a named machine, and the accepted failure statement is that the supervisor FAILS CLOSED -- it holds the plant rather than missing a deadline silently.
+CLM-CERTIFICATION	\b(?:LATCH|GOVERNOR|this\s+project|the\s+project|this\s+prototype|the\s+prototype)\b[^.\n]{0,60}\b(?:is|are|was|were)\s+certified\b|\bcertifiable\b	not certified|not certifiable|makes no|no conformity|never claim	a CERTIFICATION claim about THIS project. The pattern is scoped to the project on purpose: a statement about QNX's OWN certified product -- "QNX OS for Safety 8.0 is certified by TUV Rheinland" -- is a different claim and stays readable, because it is true and because it is the contrast the project is making. No ASIL / SIL / ISO 26262 / IEC 61508 / IEC 62304 conformity is claimed or implied.
+CLM-PRODUCTION-READY	\b(?:LATCH|GOVERNOR|this\s+project|the\s+project|this\s+prototype|the\s+prototype)\b[^.\n]{0,60}\b(?:production[-\s]grade\b|formally\s+verified\b)	not production-grade|no "production-grade"|not formally verified|no "formally verified"	"production-grade" and "formally verified" are certification-grade claims. This tree is a research prototype: the claims are a measured fail-closed runtime filter and the faults shown on camera.
+CLM-COMMERCIAL-LICENCE	\bfree\s+commercial\b|\bstrategic\s+partnership\b|\b(?:QNX|BlackBerry)\s+(?:alliance|endorsement)\b|\b(?:is|has|have)\s+been\s+endorsed\s+by\s+QNX\b	non-commercial|no endorsement|not endorsed|does not endorse|makes no	QNX Everywhere is licensed for NON-COMMERCIAL use only, and neither QNX nor BlackBerry has endorsed, partnered with, or entered an alliance with this project. Saying otherwise would misrepresent both the licence and the relationship, and a judge who checks the licence would find it.
+CLM-RING-PERSISTENCE	\bcrash[-\s]survivable\b	not a crash-survivable|not crash-survivable|aviation flight data recorder	the event ring is VOLATILE: it is RAM in the supervisor's address space, and the SHA-256 chain is computed over an EXPORTED record, not over a persistent medium. The phrase is allowed only for the 1953 aviation precedent the submission cites as a historical analogy, and for the sentence that denies the property.
+CLM-SIGNED-SIDECAR	\bsigned\s+(?:sidecar|\.sha256)\b|\b(?:sidecars?|\.sha256)\s+(?:is|are|was|were)\s+(?:signed|signatures?)\b	not digital signature|not a signature|are not digital signatures|not signatures|unkeyed	a `.sha256` sidecar is an UNKEYED SHA-256 CHECKSUM. It is not a digital signature, it authenticates nothing, and it is not proof of provenance -- `docs/SBOM.md` and the Devpost submission both say so in those words. The broader use of "signed" for "the manifest plus its sidecar" is a KNOWN WORDING DEBT, recorded in `docs/REMEDIATION_REGISTER.md`; this row guards the specific claim that a sidecar IS a signature.

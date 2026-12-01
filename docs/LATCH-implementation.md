@@ -1,6 +1,6 @@
 # LATCH v3.0 & GOVERNOR Implementation Architecture & Target Verification Report
 
-**Author**: SkandaGanesha1 <skandaganesha16@gmail.com>  
+**Author**: SkandaGanesha1 (contact address removed — see the repository's public issue tracker)  
 **Target Environment**: QNX Neutrino RTOS 8.0.0 (`x86_64`, `aarch64le`)  
 **Microkernel**: `procnto-smp-instr` (SMP Instrumented Kernel)  
 **Security Model**: Microkernel Custom Ability (`latch/actuator`) with Default-Deny Policy  

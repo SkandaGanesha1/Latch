@@ -50,87 +50,164 @@ summary written for you.
 docs/evidence/
   baseline/
       README.md
+      README.md.sha256
       linux_baseline_metrics.txt
+      linux_baseline_metrics.txt.sha256
       linux_baseline_tape.csv
+      linux_baseline_tape.csv.sha256
   build/
       20261130-092419-ifs.txt
+      20261130-092419-ifs.txt.sha256
       20261130-092419-initrd.txt
+      20261130-092419-initrd.txt.sha256
+  bundle/
+      EVIDENCE-BUNDLE.sha256
+      EVIDENCE-BUNDLE.tsv
+      RUN-MANIFEST.md
   derived/
       RUN-OUTPUT-MANIFEST.md
+      RUN-OUTPUT-MANIFEST.md.sha256
       fuzz-summary-20261128.txt
+      fuzz-summary-20261128.txt.sha256
       host-sim-signature.txt
+      host-sim-signature.txt.sha256
       on-target-metrics.txt
+      on-target-metrics.txt.sha256
       on-target-numbers.txt
+      on-target-numbers.txt.sha256
       on-target-run-index.txt
+      on-target-run-index.txt.sha256
       secpol-audit.txt
+      secpol-audit.txt.sha256
       tape-signatures.csv
+      tape-signatures.csv.sha256
   governor/
       LATENCY.md
+      LATENCY.md.sha256
       feedback-transport-console.txt
+      feedback-transport-console.txt.sha256
       feedback-transport.txt
+      feedback-transport.txt.sha256
       feedback-verdict-console.txt
+      feedback-verdict-console.txt.sha256
       governor-host-sim.txt
+      governor-host-sim.txt.sha256
       governor-latency-benchmark.txt
+      governor-latency-benchmark.txt.sha256
       governor-manifest-verify.txt
+      governor-manifest-verify.txt.sha256
       governor-metrics.txt
+      governor-metrics.txt.sha256
       governor-qemu-console.txt
+      governor-qemu-console.txt.sha256
       governor-qemu-verify.txt
+      governor-qemu-verify.txt.sha256
       governor-status-transition.txt
+      governor-status-transition.txt.sha256
       governor-tape.csv
+      governor-tape.csv.sha256
       governor-vm-kill-resume.txt
+      governor-vm-kill-resume.txt.sha256
       homeostat-runtime-proof.txt
+      homeostat-runtime-proof.txt.sha256
       infer-qemu-console.txt
+      infer-qemu-console.txt.sha256
       infer-qemu.txt
+      infer-qemu.txt.sha256
       latency-console.txt
+      latency-console.txt.sha256
       secpol-audit.txt
+      secpol-audit.txt.sha256
   host-sim/
       20261130-092415-consistency.txt
+      20261130-092415-consistency.txt.sha256
       20261130-092415-host-sim.txt
+      20261130-092415-host-sim.txt.sha256
   on-target/
       01-guest-boot-console.txt
+      01-guest-boot-console.txt.sha256
       02-run1-51-envelope-vetoes.txt
+      02-run1-51-envelope-vetoes.txt.sha256
       03-run2-48-envelope-vetoes.txt
+      03-run2-48-envelope-vetoes.txt.sha256
       04-run3-no-guest-pacing.txt
+      04-run3-no-guest-pacing.txt.sha256
       05-run4-27-envelope-vetoes.txt
+      05-run4-27-envelope-vetoes.txt.sha256
       06-run6-suite-correct-verify-race.txt
+      06-run6-suite-correct-verify-race.txt.sha256
       07-run7-verify-all-pass.txt
+      07-run7-verify-all-pass.txt.sha256
       08-rejected-2nd-virtio-console.txt
+      08-rejected-2nd-virtio-console.txt.sha256
       09-canonical-session.txt
+      09-canonical-session.txt.sha256
       20261129-231342-console.txt
+      20261129-231342-console.txt.sha256
       20261129-231342-guest-console.txt
+      20261129-231342-guest-console.txt.sha256
       20261129-231342-status.txt
+      20261129-231342-status.txt.sha256
       20261129-231342-tape-dump.txt
+      20261129-231342-tape-dump.txt.sha256
       20261129-231342-threads.txt
+      20261129-231342-threads.txt.sha256
       20261129-231342-verify.txt
+      20261129-231342-verify.txt.sha256
       CURRENT-SESSION.txt
+      CURRENT-SESSION.txt.sha256
   quarantine/
       REJECTED-linux-baseline/
           README.md
+          README.md.sha256
           linux_baseline_metrics.txt
+          linux_baseline_metrics.txt.sha256
           linux_baseline_tape.csv
+          linux_baseline_tape.csv.sha256
       README.txt
+      README.txt.sha256
       REJECTED-governor-LATENCY.md
+      REJECTED-governor-LATENCY.md.sha256
       REJECTED-governor-latency-benchmark.txt
+      REJECTED-governor-latency-benchmark.txt.sha256
       REJECTED-secpol-audit.txt
+      REJECTED-secpol-audit.txt.sha256
   resolution/
       01-guest-stall-psci.txt
+      01-guest-stall-psci.txt.sha256
       02-vcpu-pin-syntax.txt
+      02-vcpu-pin-syntax.txt.sha256
       03-qvm-runmask.txt
+      03-qvm-runmask.txt.sha256
       04-transport-starvation.txt
+      04-transport-starvation.txt.sha256
       05-rejected-2nd-virtio-console.txt
+      05-rejected-2nd-virtio-console.txt.sha256
       06-session-reset-defect.txt
+      06-session-reset-defect.txt.sha256
       SUMMARY.md
+      SUMMARY.md.sha256
   tape/
       latch_tape-metrics.txt
+      latch_tape-metrics.txt.sha256
       latch_tape.txt
+      latch_tape.txt.sha256
       latch_tape2-metrics.txt
+      latch_tape2-metrics.txt.sha256
       latch_tape2.txt
+      latch_tape2.txt.sha256
       latch_tape4-metrics.txt
+      latch_tape4-metrics.txt.sha256
       latch_tape4.txt
+      latch_tape4.txt.sha256
       latch_tape5-metrics.txt
+      latch_tape5-metrics.txt.sha256
       latch_tape5.txt
+      latch_tape5.txt.sha256
       latch_tape6-metrics.txt
+      latch_tape6-metrics.txt.sha256
       latch_tape6.txt
+      latch_tape6.txt.sha256
   README.md
 ```
 ---

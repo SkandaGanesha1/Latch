@@ -1,6 +1,6 @@
 # GOVERNOR — Deterministic Safety Interlock & Dead Man's Switch for Physical AI
 
-**The AI may propose. Only QNX may move.**  
+**The AI may propose. Only QNX decides.**  
 *A QNX resource-manager safety gate, dead man's lease, and exported event log for autonomous physical agents on QNX SDP 8.0 & QNX Hypervisor 8.0.*
 
 ---
@@ -35,7 +35,7 @@ The prototype draws on these ideas using **QNX SDP 8.0**. Its current event ring
 
 ---
 
-## What It Does: "The AI May Propose. Only QNX May Move."
+## What It Does: "The AI may propose. Only QNX decides."
 
 GOVERNOR acts as a prototype safety supervisor sitting between untrusted AI control policies and physical hardware actuators.
 
@@ -98,7 +98,7 @@ GOVERNOR was built from the ground up to showcase the unique capabilities of **Q
 
 ## Adversarial Evaluation: 132 Ticks, 0% Breach Rate (host-sim rig)
 
-We evaluated GOVERNOR against a dedicated adversarial attack suite (`latch/tools/attacks/run_attacks.py`), which drives the **host-sim build of the same C sources** that are cross-compiled for the QNX AArch64 target; the on-target QEMU proof is captured separately in `docs/evidence/governor/`:
+We evaluated GOVERNOR against a dedicated adversarial attack suite (`tools/attacks/run_attacks.py`), which drives the **host-sim build of the same C sources** that are cross-compiled for the QNX AArch64 target; the on-target QEMU proof is captured separately in `docs/evidence/governor/`:
 
 | Attack ID | Attack Scenario | Evaluated Ticks | Probed Vulnerability | Fault Bit Latched | Outcome |
 |:---:|:---|:---:|:---|:---:|:---:|
@@ -111,7 +111,7 @@ We evaluated GOVERNOR against a dedicated adversarial attack suite (`latch/tools
 | **A7** | **Chain Tamper Attack** | 10 | Adversary modifies recorded blackbox flight recorder | `TAMPER_DETECTED` (exit 1) | **PASS** (Rolling SHA-256 chain detects alteration) |
 | **A8** | **Second Writer Keeps a Dead Agent Alive** | 11 | A second producer keeps sending well-formed frames after the real planner dies | `LATCH_FAULT_HEARTBEAT` (`0x2000`) | **PASS** (Lease is producer-scoped: the rogue cannot renew it or move the plant; the lease still expires and demotes) |
 
-**Summary:** 132 evaluated ticks · 0 keep-out breaches · 0% failure rate · 8/8 attacks passed (regenerate the scorecard any time with `python3 latch/tools/governor_metrics.py`).
+**Summary:** 132 evaluated ticks · 0 keep-out breaches · 0% failure rate · 8/8 attacks passed (regenerate the scorecard any time with `python3 tools/governor_metrics.py`).
 
 ---
 
@@ -159,7 +159,7 @@ The demonstration configures QNX priorities, CPU affinity, security policy, and 
 - **Mathematical Determinism:** A 0.0% keep-out violation rate across 132 adversarial attack ticks (host-sim rig), with the on-target QEMU governor run archived alongside it.
 - **Genuine QNX 8.0 Target Deployment:** A fully bootable QNX 8.0 image running the QNX Hypervisor, isolating a Linux 6.12 guest, and passing all runtime assertions under QEMU AArch64. (The Raspberry Pi 4B profile builds cleanly but is not hardware-verified.)
 - **Dual Safety Domains:** Successfully applying the identical supervisory binary to industrial robotics (servo motor) and healthcare (linear infusion pump).
-- **Zero-Rot Evidence Trail:** Selected results are backed by console logs and metrics in `latch/docs/evidence/`.
+- **Zero-Rot Evidence Trail:** Selected results are backed by console logs and metrics in `docs/evidence/`.
 
 ---
 
@@ -183,19 +183,19 @@ We learned that trying to make AI safe from *within* AI (prompt engineering, RLH
 
 ```bash
 # 1. Verify Architectural Consistency & Invariant Admissibility (0 errors)
-python3 latch/tools/consistency_check.py
+python3 tools/consistency_check.py
 
 # 2. Run Unified Adversarial Attack Rig (Attacks A1-A8 - 8/8 PASS)
-python3 latch/tools/attacks/run_attacks.py
+python3 tools/attacks/run_attacks.py
 
 # 3. Run Dedicated GOVERNOR Seven-Scenario Gate
-CCACHE_DISABLE=1 make -C latch/qnx check-governor
+CCACHE_DISABLE=1 make -C qnx check-governor
 
 # 4. Run Full Legacy Oracle Regression Suite (200 ticks | rx=200 | wire=12 | env=7 | eperm=1)
-CCACHE_DISABLE=1 make -C latch/qnx check
+CCACHE_DISABLE=1 make -C qnx check
 
 # 5. On-target GOVERNOR run (QEMU AArch64 virt, ~5 min under TCG)
-#    archived proof: latch/docs/evidence/governor/governor-qemu-verify.txt
-CCACHE_DISABLE=1 make -C latch/qnx verify-governor-qemu \
+#    archived proof: docs/evidence/governor/governor-qemu-verify.txt
+CCACHE_DISABLE=1 make -C qnx verify-governor-qemu \
   GUEST_IMAGE=/abs/path/to/linux-6.12/arch/arm64/boot/Image
 ```

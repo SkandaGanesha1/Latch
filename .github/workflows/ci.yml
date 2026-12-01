@@ -17,6 +17,24 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          # THE FULL HISTORY, NOT A DEPTH-1 CLONE.
+          #
+          # The A03 evidence bundle's source binding is a DERIVATION from
+          # the repository's history: the run manifest names the commit
+          # whose tracked guest image and signed contract carry the
+          # digests the capture itself recorded, and the derivation walks
+          # the ancestors of the commit that ADDED the canonical
+          # transcript.  A depth-1 clone has neither the ancestors nor
+          # the introducing commit, so the derivation cannot run there.
+          #
+          # The alternative -- checking the archive's hashes at depth 1
+          # and skipping the derivation -- is a check that silently covers
+          # less because of a checkout setting, which is the shape of hole
+          # this repository's rules exist to close.  So the history is
+          # fetched: the pack is 1.2 MiB, and the binding is then
+          # machine-checked on every push.
+          fetch-depth: 0
 
       - name: Record The CI Environment
         run: |
@@ -191,6 +209,23 @@ jobs:
           # this gate fails the build when the code moves and the table does
           # not.
           python3 tools/update_api_index.py --check
+          LATCH_CI_STEP_EOF
+
+      - name: Verify The Judge-Facing Command Blocks Resolve
+        run: |
+          bash tools/ci_step.sh "Verify The Judge-Facing Command Blocks Resolve" <<'LATCH_CI_STEP_EOF'
+          # The README, the Devpost submission and the video script carry
+          # the command blocks a judge is told to PASTE.  On 2026-11-30 those
+          # blocks prefixed every repository path with `latch/` -- as if the
+          # repository root directory were itself named `latch/` -- so 15 of
+          # the documented commands failed with exit 2 on a clean clone.
+          #
+          # A gate that READS the text cannot see this: the text is
+          # well-formed, and a failure that only appears when the command is
+          # EXECUTED is invisible to a gate that only reads.  So this gate
+          # RESOLVES the text instead -- against the repository root, which
+          # is what a judge's clone is.
+          make -C qnx judge-commands-check
           LATCH_CI_STEP_EOF
 
       - name: Validate Protocol Static Asserts & Manifest
@@ -533,6 +568,25 @@ jobs:
         run: |
           bash tools/ci_step.sh "Verify Evidence Archive Signature Anti-Rot" <<'LATCH_CI_STEP_EOF'
           make -C qnx evidence-check
+          LATCH_CI_STEP_EOF
+
+      - name: Verify The Evidence Archive's Detached Hashes & Source Binding
+        run: |
+          bash tools/ci_step.sh "Verify The Evidence Archive's Detached Hashes & Source Binding" <<'LATCH_CI_STEP_EOF'
+          # The archive under docs/evidence/ is the TARGET PROOF a judge
+          # reads without a QNX SDP licence, so its bytes have to be
+          # checkable by hand AND the captures have to be BOUND to the
+          # source revision that produced them.
+          #
+          # `verify` recomputes every detached SHA-256 and fails on a
+          # mismatch, on an artefact with no sidecar, and on a sidecar
+          # with no artefact.  `self-test` then proves the verifier CAN
+          # fail: a one-byte mutation and a one-counter mutation, both in
+          # a scratch copy, with the real archive proved byte-identical
+          # afterwards.  A verifier that cannot fail proves nothing.
+          #
+          # It needs only python3 and git -- no SDP, no QEMU, no licence.
+          make -C qnx verify-evidence-bundle
           LATCH_CI_STEP_EOF
 
       - name: Publish The CI Transcripts

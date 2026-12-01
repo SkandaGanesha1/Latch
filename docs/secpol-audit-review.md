@@ -328,3 +328,95 @@ ingest was spawned under the scoped rule in both, and both streamed.
 
 The remaining §7 scope limits (`i2c_t` physical hardware, Pi 4B board, and
 untested failure paths) remain unchanged.
+
+---
+
+## 10. The two dispositions a judge will ask about (N-05, N-06)
+
+The 2026-11-30 verification pass re-ran this audit at the current HEAD and
+raised two questions that §4 and §6 left **implicit**: *is the denied
+`latch/propose` ability a defect or the design working?* and *which types
+are actually uncovered?* Both are answered here, and the answers are
+**decisions**, not observations.
+
+### 10.1 N-05 — the `default`-type denied `latch/propose` ability is EXPECTED BY DESIGN
+
+**Decision: `default` stays without `latch/propose`. The generated rule is
+rejected, permanently and on purpose.**
+
+The question behind N-05 was: *"If `default` is meant to be powerless —
+which the rest of the policy implies — the observation should be documented
+as expected. If some diagnostic path is meant to propose, the policy is
+missing a grant."* The second half of that question is the one that matters,
+and the answer is **no diagnostic path is meant to propose**.
+
+Read the policy's own grant set:
+
+| type | holds `latch/propose`? | what it is |
+|---|---|---|
+| `latch_ingest_t` | **yes** (`qnx/latch.secpol:80-85`) | the guest→host bridge — the ONLY producer |
+| `latch_verify_t` | **yes** (`qnx/latch.secpol:106-111`) | the offline verifier |
+| `default` | **no** | everything that has not been explicitly typed |
+
+`latch/propose` is the ability to attach to the supervisor's proposal node
+and write a frame into it. The two types that hold it are exactly the two
+that are *supposed* to be able to write a frame: the bridge that carries
+the guest's frames, and the verifier that replays a recorded tape. Every
+other type — the operator shell, `latchctl`, `latchlog`, `qvm_host_t`, the
+guest-lifecycle daemon, and the untyped `default` — must NOT be able to
+inject a motion frame.
+
+**The audit's own observation is therefore the least-privilege boundary
+working, and it is the ONLY way that specific failure can appear.** It
+appears because the boot script's convenience probe —
+`waitfor /dev/latch/proposal` — runs under the untyped startup shell before
+the resource manager has attached the node, and the probe's attach is
+refused with `Unable to access "/dev/latch/proposal" (1)`. The refusal is
+the policy refusing a frame injection from a process that has no business
+injecting frames.
+
+**What would change if the answer were the other way.** If some diagnostic
+path were meant to propose, the fix would be a **named grant to that named
+type** (`allow <type> self:ability { latch/propose };`), never a grant to
+`default`. `default` is the type of *anything untyped*; granting it
+`latch/propose` would hand the ability to every process on the system that
+nobody bothered to type — which is the exact widening the custom-ability
+design exists to prevent. The generated rule
+`allow default self:ability { latch/propose };` proposes precisely that
+widening, and the generator says so itself: *"These errors might be
+expected."*
+
+**Disposition: DOCUMENTED AS EXPECTED.** The generated rule is not applied,
+the `default` type keeps no `latch/propose` grant, and §4's rejection
+stands. This review now names the decision rather than leaving a reader to
+infer it from the generator's output.
+
+### 10.2 N-06 — the four unexercised types, named one by one
+
+The audit's `unused` file lists four **types** the 235-frame workload never
+touched. §6 already established that the `unused` file is the audit's
+**partial coverage** and not a removal list; what it did not do is say,
+for each type, *why* it was unexercised and *what state its rules are in*.
+That is the honest statement a judge needs, so it is made here.
+
+| type | why the 235-frame workload did not exercise it | the state of its rules |
+|---|---|---|
+| `i2c_t` | **Expected.** The QEMU AArch64 `virt` profiles run `latchd -n` (mock actuator): there is no PCA9685 on the take, and the horn does not move. The I²C resource manager is never attached to. | **UNKNOWN — not safe.** The `i2c_t` block (`qnx/latch.secpol:87`, `:189`, `:227`) is a *physical-hardware* path that has never run on this tree. The Raspberry Pi 4B's `i2c-bcm2711` path is in the same state. |
+| `guest_ctl_t` | **Exercised — by a different capture.** This is a **CHANNEL** type, not a process type: it is the type of `/dev/latch/guestctl`. The 235-frame scenario never stops or starts the guest, so it never opens that node. The VM-kill scenario does — `docs/evidence/governor/governor-vm-kill-resume.txt` — including the operator's `latchctl guest-restart`, the guest status read through a **read-only** open, and the new writer session (`Session Gen: 1 -> 2`). | **COVERED by the VM-kill capture** for the connect rules (`qnx/latch.secpol:275-276`) and for the guest-control gate itself (`qnx/latch_guestctl_guard.h`: the write-flag check, the `latch/guestctl` ability check, and the mode `0660`). The **negative** case — "a type that can connect but holds no ability is refused" — is **not reachable on target with the shipped clients**, because the grant set equals the connect set; it is proved **off-target**, by the host test's truth table, which asserts the **COUNT** of the four (open-flag, ability) combinations rather than the individual verdicts. |
+| `latch_verify_t` | **Expected for this profile.** `latch_verify` does not run in the GOVERNOR profile at all; it is the legacy 84-frame verifier and it runs in the legacy image. | **UNKNOWN to this audit.** Its rules (`qnx/latch.secpol:106-111`, `:231`, `:238`) were not exercised by the 235-frame workload. The legacy verifier's own on-target run (`tools/verify_qemu_aarch64.py`, the 84-frame scenario) is a **different capture** and does exercise the type's *connect* rule; the ability grants inside it are not separately attributed by that capture. |
+| `latchctl_t` | **Partly exercised.** `latchctl` **was** spawned by the operator shell during the audit (for `status`), and its type appears as unused because the audit ran unrestricted (`-u`), in which ability checks are bypassed and therefore cannot be observed as "uses" (§6). | **COVERED by the VM-kill capture** for the actuator-ability and `hold`/`grant-check` behaviour (`latchctl grant-check` printed **DENIED** under the enforced policy, and the supervisor counted `EPERM Rejections: 1`). |
+
+**The honest statement, in one sentence.** The security policy's
+**ENFORCEMENT** is demonstrated on target — the EPERM denial, the type
+isolation, and the scoped `settypeid` are all observed facts (§9) — while
+its **COVERAGE** is partial, and the gaps are nameable: `i2c_t` is
+**UNKNOWN** because there is no physical I²C bus on the emulated take, and
+`latch_verify_t` is **UNKNOWN to this particular audit** because the
+verifier does not run in this profile.
+
+**What "UNKNOWN" forbids.** A rule this audit never touched is **UNKNOWN to
+it, not SAFE** — and "UNKNOWN" is a statement about *this audit*, not about
+the policy. Nothing in this section authorises removing a rule because the
+`unused` file lists it (§6), and nothing in it upgrades an unexercised path
+to "verified". The four types are listed so that a judge can ask the
+question, not so that a reader can mistake silence for safety.

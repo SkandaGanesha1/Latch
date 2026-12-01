@@ -56,6 +56,16 @@
 #include <stdbool.h>
 
 /*
+ * THE CPU-EXISTS RULE IS NOT THE INGEST'S.
+ *
+ * It is the rule the SAFETY SUPERVISOR needs too (`qnx/latchd.c` pins
+ * its decision loop to `decision.cpu`), and two copies of one rule are
+ * two sources of truth -- so it lives in `qnx/latch_cpu.h` and both
+ * callers include it.  See that header for the measured defect.
+ */
+#include "latch_cpu.h"
+
+/*
  * 1. THE CPU THE INGEST PINS ITSELF TO.
  *
  * THE SIGNED MANIFEST IS THE AUTHORITY.  Every shipped contract carries
@@ -198,14 +208,11 @@ static inline bool latch_ingest_start_allowed(latch_ingest_start_decision_t deci
  * substituted for SIGNED data, and the fallback is the CPU THE SAFETY
  * SUPERVISOR RUNS ON.
  *
- * The rule is therefore "the CPU must exist here", and it lives in this
- * header so that it is a host-tested property rather than a branch
- * nobody can reach off-target.  A platform with no CPUs at all is
- * refused too: there is nothing to pin to.
+ * The rule is therefore "the CPU must exist here", and it lives in
+ * `qnx/latch_cpu.h` -- the SAME header the supervisor's pin uses -- so
+ * that it is a host-tested property rather than a branch nobody can
+ * reach off-target, and so that there is only ONE copy of it.
  */
-static inline bool latch_ingest_cpu_in_range(unsigned int cpu, unsigned int num_cpu) {
-    return (num_cpu > 0u) && (cpu < num_cpu);
-}
 
 /*
  * THE ERRNO A REFUSAL CARRIES.

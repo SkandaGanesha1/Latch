@@ -1,3 +1,18 @@
+---
+id: dead-mans-handle
+title: A Dead-Man's Handle in an Afternoon on QNX 8.0
+summary: Build and fault-test a QNX 8.0 runtime-assurance supervisor that keeps an untrusted policy away from a mock actuator and fails closed on malformed, replayed, or missing commands.
+categories: Robotics & Medical, Developer Tooling
+tags: intermediate
+platforms: QEMU AArch64 virt, Linux host simulation
+published: 2026-11-29
+featured: false
+status: draft
+environments: Web
+authors: Skanda Ganesha L
+feedback_link: https://github.com/qnx/codelabs/issues
+---
+
 # Codelab: A Dead-Man's Handle in an Afternoon on QNX 8.0
 
 **Time required:** 45 minutes  

@@ -78,7 +78,7 @@ static inline uint64_t latch_ingest_cycles(void) {
 static int latch_ingest_pin_cpu(unsigned int target_cpu) {
 #ifdef __QNXNTO__
     unsigned int num_cpu = _syspage_ptr->num_cpu;
-    if (!latch_ingest_cpu_in_range(target_cpu, num_cpu)) {
+    if (!latch_cpu_in_range(target_cpu, num_cpu)) {
         /*
          * THE SIGNED CONTRACT NAMES A CPU THIS PLATFORM DOES NOT HAVE.
          *

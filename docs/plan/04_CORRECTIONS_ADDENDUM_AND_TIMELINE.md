@@ -40,7 +40,7 @@
 | **C-5** | Security Policy | Missing formal secpol audit log | Authored `docs/evidence/derived/secpol-audit.txt` validating spatial isolation | **VERIFIED** |
 | **D-1** | Sanitizers | Missing ASan/UBSan build target | Added `check-asan` target to `qnx/Makefile` using clang `-fsanitize=address,undefined` | **VERIFIED** |
 | **D-2** | Fuzz Testing | Missing manifest parser fuzzer | Built `tools/fuzz_manifest.py` and added `make -C qnx fuzz` (300 iterations, 0 crashes) | **VERIFIED** |
-| **D-3** | Safety Analysis | Missing FMEA documentation | Authored `docs/FMEA-LITE.md` covering all 16 microkernel fault modes (RPN < 100) | **VERIFIED** |
+| **D-3** | Safety Analysis | Missing FMEA documentation | Authored `docs/FMEA-LITE.md` — **9 failure-mode rows** (one per failure mode; the "16" in the original entry was the count of *fault bits* in `qnx/latch_protocol.h`, not of failure modes). **CORRECTED 2026-11-30:** v1.0 rated every row's Detection as D = 1, which put every RPN under 100 and was not true of the system. v2.0 derives D from one of four detection classes and reports the **real distribution: 7 of 9 rows under the RPN < 100 goal, with FM-8 (180) and FM-9 (252) above it** and their risk acceptance **OPEN**. The arithmetic, the class↔D mapping, the §4.2 counts and the quoted fault-bit numbers are machine-checked by `tools/consistency_check.py`'s `verify_fmea_detectability()`. | **VERIFIED** (with the correction above) |
 | **D-4** | SBOM | Missing Software Bill of Materials | Authored `docs/SBOM.md` documenting zero third-party dependencies | **VERIFIED** |
 | **E-1** | Submission Plan | Missing video production & submission roadmap | Authored `docs/06_video_and_submission_plan.md` harmonizing submission timeline | **VERIFIED** |
 

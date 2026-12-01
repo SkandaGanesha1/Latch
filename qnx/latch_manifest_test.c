@@ -508,11 +508,67 @@ int main(void) {
     expect_rejected("actuator.init_delay_us exceeding 1000000 us",
         mutate("\"init_delay_us\": 600", "\"init_delay_us\": 1000001"));
 
+    /* ------------------------------------------------------------------
+     * THE AXIS SPAN (FZ-01).
+     *
+     * The span is `max - min`.  Two int32 bounds can be 2^32 - 1 counts
+     * apart, so the subtraction overflows a signed int -- UNDEFINED
+     * behaviour, which UBSan traps, and which a wrapping build turns into
+     * a span that is not the span.
+     *
+     * The case below is the one the review measured: `max = INT32_MAX`
+     * and `min = INT32_MIN`.  The span must be 4294967295 and the load
+     * must SUCCEED -- an axis that spans the whole 32-bit count range
+     * is a legitimate plant description.
+     * ------------------------------------------------------------------ */
+    {
+        checks++;
+        latch_manifest_t m;
+        memset(&m, 0, sizeof(m));
+        int rc = load_body(mutate("\"min\": -1000, \"max\": 1000",
+                                  "\"min\": -2147483648, \"max\": 2147483647"),
+                           &m, err, sizeof(err));
+        if (rc != 0) {
+            fprintf(stderr, "FAIL: a full-range axis was rejected: %s\n", err);
+            failures++;
+        } else if (m.num_axes != 1u) {
+            fprintf(stderr, "FAIL: a full-range axis did not decode one axis\n");
+            failures++;
+        } else if (m.axes[0].fullscale_counts_span != 4294967295LL) {
+            fprintf(stderr, "FAIL: the full-range axis span is %lld, expected 4294967295\n",
+                    (long long)m.axes[0].fullscale_counts_span);
+            failures++;
+        }
+    }
+
+    /* The ordinary axis still spans what it says it spans. */
+    {
+        checks++;
+        latch_manifest_t m;
+        memset(&m, 0, sizeof(m));
+        int rc = load_body(BASE_SCHEMA3, &m, err, sizeof(err));
+        if (rc != 0) {
+            fprintf(stderr, "FAIL: the baseline manifest was rejected: %s\n", err);
+            failures++;
+        } else if (m.axes[0].fullscale_counts_span != 2000LL) {
+            fprintf(stderr, "FAIL: the baseline axis span is %lld, expected 2000\n",
+                    (long long)m.axes[0].fullscale_counts_span);
+            failures++;
+        }
+    }
+
+    /* INVERTED bounds are INADMISSIBLE: an axis that runs from its
+     * maximum to its minimum has no span, and the span is what the
+     * actuator's counts-per-unit calibration is derived from. */
+    expect_rejected("an axis with inverted bounds (min > max)",
+        mutate("\"min\": -1000, \"max\": 1000", "\"min\": 1000, \"max\": -1000"));
+
     if (failures != 0) {
         fprintf(stderr, "[LATCH_MANIFEST] FAIL: %d of %d checks failed\n", failures, checks);
         return 1;
     }
     printf("[LATCH_MANIFEST] PASS: %d checks -- strict homeostat parsing, range "
-           "fail-closed, default-off, schema-3-only, strict key sets and sidecar enforcement\n", checks);
+           "fail-closed, default-off, schema-3-only, strict key sets, sidecar "
+           "enforcement and the 64-bit axis span\n", checks);
     return 0;
 }

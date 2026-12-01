@@ -1,21 +1,27 @@
 # 03 — Research Compendium: Metadata Tech Stack, Deep Research Links, Newsletter Signals & QNX Platform Facts
 
 **Generated:** 2026-11-23  
-**Last re-verified:** 2026-11-25  
+**Last re-verified:** 2026-11-30  
 **Status:** Live-Verified Link & Citation Register  
 **Context:** QNX Everywhere Global Hackathon 2026 (Devpost: `qnx.devpost.com`)  
 **Target Tracks:** Grand Prize ($10,000 + Podcast + Coffee Chat with John Wall, President of QNX — listed as "QNX CEO" on the Devpost prize page; BlackBerry CEO is John Giamatteo), Robotics & Medical ($4,000), Best Use of QNX-Specific Tech ($3,500), Best Codelab ($3,500 via submission Codelab URL field).
 
-**How these rows were verified (2026-11-25):** every version in §1 was read
+**How these rows were verified:** every version in §1 was read
 from the **installed** SDP on the build workstation — the SDP release from
 `qnx800/target/qnx/etc/qversion`, the Hypervisor package version from
 `qnx800/.packages/metadata/com.qnx.qnx800.target.hypervisor.core/`, and the
 model file size from the file itself — not recalled. The external platform
 facts in §3 and the rules in §2 were read from the live official pages on
-2026-11-25, with the quoted wording copied from those pages. The physical
-target in §1 is the one board the repository can actually build:
-`tools/consistency_check.py` fails the build if this table ever names a board
-with no `qnx/*.build` file behind it.
+2026-11-25 and **re-read on 2026-11-30**, with the quoted wording copied from
+those pages. The physical target in §1 is the one board the repository can
+actually build: `tools/consistency_check.py` fails the build if this table ever
+names a board with no `qnx/*.build` file behind it.
+
+**The survey figures in §4.3 were re-fetched from QNX's own pages on
+2026-11-30**, and every one of them is now reported with the **exact wording
+the report used**, its **fieldwork window** and its **sample size**. A figure
+whose source cannot be named is not carried here. The full requirement-by-
+requirement rules checklist is `docs/HACKATHON_COMPLIANCE.md`.
 
 ---
 
@@ -46,7 +52,7 @@ with no `qnx/*.build` file behind it.
 | **Total Prize Pool** | **$50,000 in cash**, plus other prizes. Grand Prize **$10,000** (1 winner; + *Code the Future* podcast episode and a coffee chat with John Wall, President of QNX — described as "QNX CEO" on the Devpost prize page; BlackBerry CEO is John Giamatteo) · 5× **Best of \<Category\>** **$4,000** (Robotics & Medical, Automotive & Mobility, Low-level Software, Developer Tooling & Host Tools, Open-Source Contribution & Ports) · 5× **Runner-Up** **$2,000** (one per category) · 3× **Honorable Mention** **$1,000** · **Best Codelab / Tutorial** **$3,500** (submitted via the designated Codelab URL field on the project submission form per `qnx.devpost.com/rules`, not as a separate duplicate entry) · **Best use of QNX-specific Technologies** **$3,500**. ($10,000 + 5×$4,000 + 5×$2,000 + 3×$1,000 + $3,500 + $3,500 = $50,000.) **Community Choice** carries no cash amount — a blog and social feature plus QNX swag. | Devpost Overview "Prizes" + Devpost Rules |
 | **Multi-Prize Rule** | "A project can win one (1) Overall prize, one (1) Bonus prize, and one (1) Community Choice prize. If there are no eligible submissions for a bonus prize, that prize will not be awarded." | Devpost Rules, "Important notes on multiple prize eligibility" |
 | **Judging Criteria** | **Technological Implementation** · **Design** · **Potential Impact** · **Innovation & AI Creativity** — judged by the 9-judge panel | Devpost Overview, "Judging Criteria" |
-| **Participation** | **2,511 participants** (observed 2026-11-25; this count moves daily, so quote it only with its date) | `qnx.devpost.com` |
+| **Participation** | **2,917 participants** (observed 2026-11-30 on the captured rules page; a second capture of the same site's overview page the same day read **2,920**. The count moves while the hackathon is open, so it is quoted **only with its date**, and it is not quoted anywhere else in this tree) | `qnx.devpost.com` |
 | **Video Requirement** | The video **should be less than three (3) minutes** and **should include footage that shows the Project functioning on the device for which it was built**; it **must be uploaded to and made publicly visible on YouTube**, and a link must be provided on the submission form. It must not include third-party trademarks or copyrighted music without permission. | Devpost Rules §4 + the challenge Overview |
 | **Open Source Rule** | Public GitHub/GitLab repository with OSI-approved license visible in root (`LICENSE`) | Devpost Rules §4 |
 | **Evidence of QNX Use** | Description must identify specific files, functions, lines, and logs proving native QNX execution | Devpost Rules §4 |
@@ -86,12 +92,91 @@ with no `qnx/*.build` file behind it.
 - **Simon Willison's "Lethal Trifecta" (2025-2026)**: Untrusted inputs + privileged tool access + real-world physical consequences. LATCH/GOVERNOR breaks the lethal trifecta by placing the QNX microkernel between the tool and the consequence.
 
 ### 4.3 QNX Market Intelligence & Industry Studies
-- **QNX "Inside the Robot" Survey (May 2026, 1,000 Developers)**:
-  * 95% of robotics developers state real-time determinism is critical.
-  * 91% currently run safety workloads on general-purpose OSs (Linux), risking unpredictable jitter and crashes.
-  * 27% cite software architecture and mixed-criticality integration as their single largest bottleneck.
-- The prior InfectBot citation and associated numerical claims could not be verified and have been withdrawn.
-- External Simplex research does not establish a latency bound for this implementation; use the project's own captured measurements for its demonstrated behavior.
+
+Two **commissioned vendor surveys**, both fielded by **OnePoll** on QNX's
+behalf and both published by QNX in 2026. They are **not** industry
+measurements, they are not independent audits, and every figure below is
+reported with its exact wording, its fieldwork window and its sample, so
+that a reader can tell what the number was about. (This section used to
+carry a figure that could not be sourced; it was withdrawn, and the rule
+that replaced it is the one this section now follows — **every figure is
+sourced to the report that published it, and a figure whose source cannot
+be named is not carried here at all.**)
+
+#### 4.3.1 "Inside the Robot: Architecture Benchmark Report" — robotics
+
+* **Published:** 27 May 2026 (QNX press release).
+* **Report:** *Inside the Robot: Architecture Benchmark Report* —
+  `https://qnx.software/content/dam/qnx-xwalk/pdf/reports/qnx-inside-the-robot-report.pdf`
+  · landing page `https://qnx.software/en/reports/inside-the-robot`.
+* **Method:** OnePoll survey of **1,000** software developers and engineers
+  working on commercial robotics programmes; data collected **25 Feb 2026 –
+  4 Mar 2026** across **seven** countries (China, France, Germany, Japan,
+  North America (Canada/US) and the UK).
+* **Press release:**
+  `https://qnx.software/en/press-release/2026/new-qnx-research-finds-software-is-the-biggest-bottleneck-to-robotics-innovation-as-physical-ai-accelerates`
+
+| Figure | What the survey actually says |
+|---|---|
+| **83%** | *"their systems are now deployed alongside humans"* — **83% of respondents' systems**, not "83% of robots". Of the respondents whose systems are not yet deployed alongside people, **67%** expect it within three to five years. |
+| **89%** | **Physical AI** — *"Nearly nine in ten robotics developers (89%) say Physical AI is critical to their future plans."* This is **not** "agentic AI"; the survey does not measure agentic AI. (The report PDF's own body text renders a closely-worded item as "nine out of ten respondents (90%)"; the press release states **89%**, which is the figure quoted here and the one this tree uses.) |
+| **95%** | deterministic real-time execution is **important** — **45%** "very important" and **50%** "fairly important". Not "95% say determinism is critical". |
+| **91%** | use a **general-purpose operating system** for **at least some** real-time or safety-critical workloads — **32%** "extensively" and **59%** "partially". The survey does **not** say "91% run safety workloads on Linux". |
+| **27%** | cite **software architecture and integration** as their **biggest performance bottleneck**. |
+| **66%** | have experienced **project delays** caused by certification requirements. |
+| **49% / 51%** | the regulatory requirements that are **hardest to comply with** are **functional-safety standards (49%)** and **cybersecurity requirements (51%)**. |
+| **85%** | expect software's role to grow. |
+| **64%** | use a **hybrid** architecture. |
+
+#### 4.3.2 "2026 Under the Hood: SDV Developer Report" — automotive
+
+* **Published:** 21 Oct 2026 (QNX press release).
+* **Report:** *2026 Under the Hood: SDV Developer Report* —
+  `https://qnx.software/content/dam/qnx-xwalk/pdf/reports/2026-under-the-hood/qnx-under-the-hood-report-2026.pdf`.
+* **Method:** OnePoll survey of **1,100** automotive software developers; data
+  collected **20 Jul 2026 – 4 Aug 2026** across **eight** countries.
+* **Press release:**
+  `https://qnx.software/en/press-release/2026/qnx-research-finds-automotive-developers-spend-more-than-a-third-of-their-time-on-software-plumbing`
+
+| Figure | What the survey actually says |
+|---|---|
+| **35%** | of developer effort goes on **software integration work below the vehicle application layer** rather than on differentiating features; **19%** spend **at least half** their time there. |
+| **76%** | want OEMs to prioritise **application-layer innovation** over software infrastructure (**80%** in 2025). |
+| **75%** | say the lack of a **common, reusable software foundation** slows SDV development. |
+| **48%** | name **security threats** as a future concern (up from **43%**). **The exact ranking is contested**: QNX's press release calls it *"the number one future concern"*, while a third-party reading of the same report (SDV Sector, 28 Oct 2026) describes 48% as *"one of their three biggest concerns"*. The honest phrasing is therefore **"one of the three biggest concerns" / "the most-selected option"** — **not** "#1 concern". |
+| **83%** | expect **SDVs to become a major cyberattack target within three years** (**24%** "very likely"). |
+| **46%** | say **cybersecurity standards** are the hardest regulatory requirements to meet. |
+| **44%** | name **debugging and testing** as the biggest challenge. |
+| **97%** | say **platform engineering** will be important over the next five years. |
+
+#### 4.3.3 THE TWO SURVEYS MUST NOT BE MERGED — AND BOTH PRODUCE AN "83%"
+
+This is the trap the review caught, and it is worth writing down because the
+numbers collide:
+
+| | **Inside the Robot** (robotics) | **Under the Hood** (SDV) |
+|:---|:---|:---|
+| Report | *Inside the Robot: Architecture Benchmark Report* | *2026 Under the Hood: SDV Developer Report* |
+| Published | **27 May 2026** | **21 Oct 2026** |
+| Sample | 1,000 robotics developers | 1,100 automotive software developers |
+| Fieldwork | 25 Feb – 4 Mar 2026 | 20 Jul – 4 Aug 2026 |
+| The **83%** means | respondents' **systems are deployed alongside humans** | developers expect **SDVs to become a major cyberattack target** |
+| The **48%** means | *(no such figure)* | **security threats** as one of the three biggest future concerns |
+
+A sentence that says "83% of developers think X" without saying **which
+survey** is a sentence that is wrong about half the time.
+
+#### 4.3.4 What these surveys do not establish
+
+* They are **vendor-commissioned opinion surveys**. They measure what
+  respondents said, not what their systems do.
+* They **do not** establish a latency bound, a WCET or a scheduling
+  guarantee for anything, including this project. External Simplex research
+  does not establish a latency bound for this implementation either: use the
+  project's own captured measurements for its demonstrated behaviour, and
+  point at `docs/evidence/governor/LATENCY.md` rather than copying a figure
+  out of it.
+* They are **cited as market context**, never as evidence about LATCH.
 
 ---
 
@@ -106,6 +191,11 @@ with no `qnx/*.build` file behind it.
 - QNX Momentics IDE User's Guide 8.0 — "APS View" (the APS-not-supported note quoted in §3): `https://www.qnx.com/developers/docs/8.0/com.qnx.doc.ide.userguide/topic/APS_view.html`
 - QNX QPLMS User's Guide — "QPLMS usage differences between QOS 2.2.x and SDP 8.x environments" (the `aps` keyword note quoted in §3): `https://www.qnx.com/developers/docs/8.0/com.qnx.doc.plms/topic/usage_differences.html`
 - QNX GitLab Hypervisor Samples: `https://gitlab.com/qnx/hypervisor/getting-started`
+
+### QNX Market Research (the two 2026 OnePoll surveys quoted in §4.3)
+- *Inside the Robot: Architecture Benchmark Report* (27 May 2026) — report PDF: `https://qnx.software/content/dam/qnx-xwalk/pdf/reports/qnx-inside-the-robot-report.pdf` · landing page: `https://qnx.software/en/reports/inside-the-robot` · press release: `https://qnx.software/en/press-release/2026/new-qnx-research-finds-software-is-the-biggest-bottleneck-to-robotics-innovation-as-physical-ai-accelerates`
+- *2026 Under the Hood: SDV Developer Report* (21 Oct 2026) — report PDF: `https://qnx.software/content/dam/qnx-xwalk/pdf/reports/2026-under-the-hood/qnx-under-the-hood-report-2026.pdf` · press release: `https://qnx.software/en/press-release/2026/qnx-research-finds-automotive-developers-spend-more-than-a-third-of-their-time-on-software-plumbing`
+- Third-party reading of the *Under the Hood* ranking (the "one of the three biggest concerns" reading of the 48% figure): SDV Sector, 28 Oct 2026.
 
 ### Regulatory & Standards Documentation
 - EU AI Act Regulation (EU) 2024/1689: `https://artificialintelligenceact.eu/article/12/` (Article 12: Logging, Article 14: Human Oversight).

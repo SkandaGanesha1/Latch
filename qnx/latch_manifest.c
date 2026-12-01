@@ -966,7 +966,18 @@ int latch_manifest_load_opts(const char *path, latch_manifest_t *out_m, bool req
                                    (min_ptr  && json_match_int32(&min_ptr, &out_m->axes[idx].min)) &&
                                    (max_ptr  && json_match_int32(&max_ptr, &out_m->axes[idx].max));
                     if (!ok_axis) break;
-                    out_m->axes[idx].fullscale_counts_span = out_m->axes[idx].max - out_m->axes[idx].min;
+                    /*
+                     * THE SPAN IS COMPUTED IN 64 BITS.
+                     *
+                     * `max - min` overflows a signed int whenever the axis
+                     * spans more than INT32_MAX counts, and signed
+                     * overflow is UNDEFINED behaviour: UBSan traps it, and
+                     * a wrapping build would store a span that is not the
+                     * span.  The subtraction is widened BEFORE it is
+                     * taken, and the field it lands in is 64 bits wide.
+                     */
+                    out_m->axes[idx].fullscale_counts_span =
+                        (int64_t)out_m->axes[idx].max - (int64_t)out_m->axes[idx].min;
                     out_m->num_axes++;
                     axes_ptr = obj_end + 1;
                 }
@@ -1453,6 +1464,33 @@ latch_admissibility_t latch_manifest_validate(const latch_manifest_t *m, char *e
         if (err_buf) snprintf(err_buf, err_len, "Invalid envelope stops: min %d >= max %d",
                               m->envelope.theta_min_mrad, m->envelope.theta_max_mrad);
         return LATCH_ADMIT_VIOLATED;
+    }
+    /*
+     * THE AXIS BOUNDS MUST BE ORDERED.
+     *
+     * The axis's span is `max - min`, and it is what the actuator's
+     * counts-per-unit calibration is derived from.  An axis whose bounds
+     * run the wrong way has no span, and a plant description that cannot
+     * describe a plant is not admissible -- so it is REJECTED here rather
+     * than carried as a negative span.
+     *
+     * The loop is bounded by BOTH the manifest's own axis count and the
+     * struct's capacity: `latch_manifest_validate()` is also called on
+     * manifests that were built in memory, and a count that exceeds the
+     * array would read past it.
+     */
+    {
+        uint32_t n_axes = m->num_axes;
+        if (n_axes > LATCH_MAX_AXES) n_axes = LATCH_MAX_AXES;
+        for (uint32_t i = 0u; i < n_axes; ++i) {
+            if (m->axes[i].min > m->axes[i].max) {
+                if (err_buf) snprintf(err_buf, err_len,
+                                      "Axis %u has inverted bounds (min %d > max %d)",
+                                      (unsigned int)m->axes[i].id,
+                                      (int)m->axes[i].min, (int)m->axes[i].max);
+                return LATCH_ADMIT_VIOLATED;
+            }
+        }
     }
     if (m->envelope.v_max <= 0 || m->envelope.v_max > 1000000000 ||
         m->envelope.a_max <= 0 || m->envelope.j_max <= 0 || m->envelope.v_home <= 0) {

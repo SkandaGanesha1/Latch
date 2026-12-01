@@ -32,7 +32,20 @@ typedef struct latch_axis {
     char     unit[16];   /* "mrad", "mm", "mrad_s"      */
     int32_t  min;
     int32_t  max;
-    int32_t  fullscale_counts_span;
+    /*
+     * THE SPAN IS 64 BITS, AND IT HAS TO BE.
+     *
+     * The span is `max - min`, and two int32 bounds can be 2^32 - 1
+     * counts apart (`min = INT32_MIN`, `max = INT32_MAX`).  Stored in an
+     * int32 the subtraction OVERFLOWS a signed integer -- which is
+     * undefined behaviour, not a wrap -- and the value that survives is a
+     * number nobody can use.  The field is a DERIVED quantity of the
+     * signed bounds, so it is computed in 64 bits and stored in 64 bits.
+     *
+     * This is a host-side struct and not a wire format, so widening it
+     * moves no bytes across a trust boundary.
+     */
+    int64_t  fullscale_counts_span;
 } latch_axis_t;
 
 typedef struct latch_keepout_interval {

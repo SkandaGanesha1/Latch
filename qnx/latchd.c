@@ -69,6 +69,9 @@
 #include "latch_hold.h"
 #include "latch_hex.h"
 #include "latch_rt_health.h"
+#include "latch_cpu.h"
+#include "latch_clock.h"
+#include "latch_slog.h"
 #include "governor_policy.h"
 #include "gov_gate_precheck.h"
 #include "gov_homeostat.h"
@@ -355,15 +358,52 @@ static latch_rt_health_state_t g_rt_health;
  * 4. High-Resolution Cycle Counter & Nanosecond Converter (Fix E-4)
  * ========================================================================== */
 
-static void latch_time_init(void) {
+/*
+ * THE MEASUREMENT CLOCK'S RATE (PM-02).
+ *
+ * Returns 0 when the clock rate is usable, and a negative errno when it
+ * is not.
+ *
+ * On QNX the rate comes out of the syspage.  The old code then said
+ * "if the rate is zero, assume 1 GHz" -- a compiled-in default
+ * substituted for a PLATFORM FACT, and substituted at exactly the moment
+ * the platform had said it does not know its own clock rate.  Every
+ * latency the supervisor reported afterwards was then converted with a
+ * rate the platform never claimed, and the error was in the direction
+ * that HIDES the miss: a 1 GHz assumption on a 100 MHz part reports a
+ * latency 10x SMALLER than the real one.
+ *
+ * A zero cycle rate is not a slow cycle rate.  It is the ABSENCE of a
+ * rate, so the supervisor refuses to start rather than measure itself
+ * with a fabricated clock.
+ *
+ * THE HOST SIMULATION IS NOT A DEFAULT.  On the host the supervisor's
+ * "cycle" IS a nanosecond -- `latch_clock_cycles()` reads
+ * `CLOCK_MONOTONIC` and returns nanoseconds -- so 1 GHz is the
+ * DEFINITION of the host's cycle rate, not a value invented to fill a
+ * gap.  That branch is the definition of the unit; the QNX branch is
+ * the platform's own claim about it, and a claim that is absent is
+ * refused.
+ */
+static int latch_time_init(void) {
 #ifdef __QNXNTO__
     g_cycles_per_sec = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
+    latch_clock_rate_decision_t decision = latch_clock_rate_decide(g_cycles_per_sec);
+    if (!latch_clock_rate_allowed(decision)) {
+        /* Leave the rate at ZERO: a caller that ignored the refusal must
+         * not find a usable-looking rate waiting for it.  The conversion
+         * helper already answers 0 for an unknown rate, so a caller that
+         * ignored the refusal reports a ZERO latency rather than a
+         * fabricated one -- which is still wrong, but it is wrong in the
+         * direction that cannot be mistaken for a good measurement. */
+        g_cycles_per_sec = 0;
+        return latch_clock_rate_errno(decision);
+    }
 #else
+    /* The host simulation's cycle IS a nanosecond.  See above. */
     g_cycles_per_sec = 1000000000ULL;
 #endif
-    if (g_cycles_per_sec == 0) {
-        g_cycles_per_sec = 1000000000ULL;
-    }
+    return 0;
 }
 
 static inline uint64_t latch_clock_cycles(void) {
@@ -1258,6 +1298,26 @@ static void latch_simplex_tick(latch_simplex_state_t *st,
     uint64_t cycles_in = latch_clock_cycles();
     st->tick++;
 
+    /*
+     * THE TICK'S DIAGNOSTIC FACTS.
+     * --------------------------------
+     * The supervisor's live diagnostics go to QNX's `slog2`, and the DECISION
+     * of what is worth writing lives in `qnx/latch_slog.h`, where a host
+     * test can reach it.  This is the CALL SITE, and it is deliberately
+     * dumb: it hands the module the tick's facts, unconditionally, exactly
+     * once, and the MODULE decides whether anything is written.  A
+     * conditional here would be the policy leaking back out of the module.
+     *
+     * `latched_before` is captured BEFORE this tick can latch anything, so
+     * "a NEW fault bit was latched" is an EDGE and not a level: a fault
+     * that is already latched is not latched again, and a supervisor that
+     * stays in the same fault for a thousand ticks says so once.
+     */
+    const uint16_t latched_before = st->latched_faults;
+    latch_slog_snapshot_t slog_snap;
+    memset(&slog_snap, 0, sizeof(slog_snap));
+    slog_snap.tick = st->tick;
+
     uint16_t tick_faults = LATCH_FAULT_NONE;
     if (atomic_exchange_explicit(&st->eperm_pending, 0u, memory_order_acq_rel) != 0u) {
         tick_faults |= LATCH_FAULT_EPERM;
@@ -1396,13 +1456,23 @@ static void latch_simplex_tick(latch_simplex_state_t *st,
             latch_latency_sample(st, idle_latency, idle_lat_ns, false, false,
                                  idle_period_ns);
         }
-        /* CLOSE THE TELEMETRY GUARD on the idle path too. The previous
-         * revision returned here with the guard still open (or never
-         * opened), so a reader could sample a half-updated idle state
-         * with no detection at all. */
-        atomic_thread_fence(memory_order_release);
-        atomic_fetch_add_explicit(&st->snapshot_gen, 1u, memory_order_release);
-        return;
+        /*
+         * THE IDLE PATH'S DIAGNOSTIC FACTS.
+         *
+         * The supervisor is running but the guest is not talking to it: the
+         * ladder did not step, no frame arrived, and the lease did not
+         * expire (the lease only runs inside a session).  The rung IS
+         * reported -- a supervisor that has latched must not appear in the
+         * log to be on rung zero.
+         *
+         * The tick does NOT return here.  It falls through to the single
+         * epilogue below, so the diagnostic is emitted EXACTLY ONCE per
+         * tick on BOTH paths: a call site that could be skipped is a
+         * diagnostic whose edges are wrong.
+         */
+        slog_snap.rung_before = (uint8_t)st->gov_ladder.rung;
+        slog_snap.rung_after  = (uint8_t)st->gov_ladder.rung;
+        goto tick_epilogue;
     }
 
     if (atomic_load_explicit(&st->operator_hold_locked, memory_order_acquire) != 0u) {
@@ -2280,9 +2350,59 @@ static void latch_simplex_tick(latch_simplex_state_t *st,
         st->session_active = false;
     }
 
-    /* CLOSE THE TELEMETRY GUARD: the tick's state is now consistent. */
+    /*
+     * THE DECISION PATH'S DIAGNOSTIC FACTS.
+     *
+     * The rung comes from the LADDER'S OWN report -- the same values the
+     * governor event ring records -- so the log and the ring can never
+     * disagree about which rung the supervisor was on.
+     *
+     * The REJECTION SIGNATURE is the fault bits of a frame the supervisor
+     * refused, and it is zero when nothing was refused.  A supervisor that
+     * keeps refusing frames for the SAME reason carries the SAME signature,
+     * and the module compares it against the previous tick's: a change of
+     * signature is a change of story, and only that is worth a line.
+     */
+    slog_snap.rung_before    = (uint8_t)gov_ladder_result.rung_before;
+    slog_snap.rung_after     = (uint8_t)gov_ladder_result.rung_after;
+    slog_snap.rung_changed   = gov_ladder_result.changed;
+    slog_snap.hard_fault     = gov_ladder_result.hard_fault;
+    slog_snap.frame_present  = frame_present ? 1u : 0u;
+    slog_snap.frame_accepted = gov_frame_accepted ? 1u : 0u;
+    slog_snap.lease_expired  = gov_lease_expired ? 1u : 0u;
+    slog_snap.rejection_signature =
+        (frame_present && !gov_frame_accepted) ? tick_faults : (uint16_t)0;
+
+    /* ======================================================================
+     * THE SINGLE EPILOGUE.
+     *
+     * Both the decision path and the idle path arrive here, so the
+     * diagnostic is emitted EXACTLY ONCE per tick.  There is no `if` at
+     * the call site: the policy lives in the module, and a conditional here
+     * would be a second implementation of it.
+     *
+     * The DERIVED facts are computed here, once, from the tick's final
+     * state -- `tick_faults` has accumulated every fault this tick raised
+     * by the time either path reaches this point, and `st->latched_faults`
+     * holds every fault the supervisor has ever latched.
+     * ====================================================================== */
+tick_epilogue:
+    slog_snap.fault_bits           = tick_faults;
+    slog_snap.latched_fault_bits   = st->latched_faults;
+    slog_snap.new_latched_fault_bits =
+        (uint16_t)(st->latched_faults & (uint16_t)~latched_before);
+
+    /* CLOSE THE TELEMETRY GUARD: the tick's state is now consistent.
+     * It is closed on BOTH paths -- the idle path used to close it here
+     * and return, and the decision path closed it at the end, and two
+     * closes are two places to forget one. */
     atomic_thread_fence(memory_order_release);
     atomic_fetch_add_explicit(&st->snapshot_gen, 1u, memory_order_release);
+
+    /* THE DIAGNOSTIC.  One call, unconditional, at the single point every
+     * tick reaches.  The module compares this tick with the previous one
+     * and writes only the EVENTS. */
+    latch_slog_tick(&slog_snap);
 }
 
 /* ==========================================================================
@@ -2729,8 +2849,32 @@ static int latch_verify_propose_ability(resmgr_context_t *ctp, int ioflag) {
 
 static int latch_pin_to_cpu(unsigned int cpu_index) {
     unsigned int num_cpu = _syspage_ptr->num_cpu;
-    if (cpu_index >= num_cpu) {
-        cpu_index = 0u;
+    /*
+     * THE SIGNED CONTRACT NAMES A CPU THIS PLATFORM DOES NOT HAVE.
+     *
+     * The old code silently moved the supervisor to CPU 0 and reported
+     * SUCCESS.  That is a compiled-in default substituted for SIGNED
+     * data, and it is the WORST possible default in this tree: CPU 0 is
+     * where the safety supervisor runs, and `decision.cpu` is the CPU
+     * the contract says the safety core is DEDICATED to -- so the
+     * substitution moved the supervisor ONTO the CPU it was supposed to
+     * be isolated from, and the health word saw a SUCCESS.
+     *
+     * It also HID the fault.  "The contract names a CPU this platform
+     * does not have" is an integration fault with a name and a fix;
+     * "the supervisor is on CPU 0" is a fact that looks fine.
+     *
+     * So the pin REFUSES to be placed somewhere else, and the caller is
+     * told why.  `latch_rt_health_observe()` turns the non-zero result
+     * into `LATCH_RT_HEALTH_PIN_FAILED`, and the decision loop then
+     * refuses to arm -- the same fail-closed shape every other failure
+     * in that function already has.
+     *
+     * The rule is the SHARED one in `qnx/latch_cpu.h`, which the bridge
+     * uses too: two copies of one rule are two sources of truth.
+     */
+    if (!latch_cpu_in_range(cpu_index, num_cpu)) {
+        return -EINVAL;
     }
 
     int rsize = RMSK_SIZE(num_cpu);
@@ -3345,7 +3489,24 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    latch_time_init();
+    /*
+     * THE CLOCK RATE IS A PLATFORM FACT, AND IT IS CHECKED BEFORE ANY
+     * MEASUREMENT IS TAKEN.  A supervisor that cannot convert its own
+     * cycle deltas into nanoseconds cannot report a decision latency, and
+     * a latency reported with a fabricated rate is worse than no latency
+     * at all -- so the daemon refuses to start (Fail-Closed).
+     */
+    {
+        const int clock_rc = latch_time_init();
+        if (clock_rc != 0) {
+            fprintf(stderr,
+                    "latchd: FATAL: the platform did not report a usable "
+                    "cycle rate (%d), so the supervisor cannot report a "
+                    "decision latency; refusing to run (Fail-Closed)\n",
+                    clock_rc);
+            return EXIT_FAILURE;
+        }
+    }
 
     /* Load zero-hardcoding manifest strictly (fail-closed) */
     char err_buf[256];
@@ -3356,6 +3517,30 @@ int main(int argc, char *argv[]) {
     }
     printf("latchd: Loaded manifest '%s' (plant='%s', SHA-256=%.16s...)\n",
            manifest_path, g_manifest.plant_name, g_manifest.sha256_hex);
+
+    /*
+     * REGISTER THE LIVE DIAGNOSTIC CHANNEL.
+     *
+     * `slog2` is where an operator watches the supervisor while it runs:
+     * `slog2info -b latchd -W` follows it live.  The registration asks
+     * QNX for a BOUNDED number of write retries, so the diagnostic's worst
+     * case on the SCHED_FIFO 63 safety core is a bounded wait and then a
+     * DROPPED LINE -- never an unbounded spin (see qnx/latch_slog.c).
+     *
+     * A FAILURE TO REGISTER IS REPORTED AND IS NOT FATAL.  This is the one
+     * deliberate departure from the fail-closed rule that governs the
+     * safety path, and the reason is specific: a diagnostic channel is not
+     * a safety input.  Refusing to protect the plant because the LOG is
+     * misconfigured protects nothing and costs the plant its protection.
+     * The evidence tape, the governor event ring and `latchctl status` do
+     * not depend on slog2 at all.
+     */
+    if (latch_slog_init() != 0) {
+        fprintf(stderr,
+                "latchd: WARNING: slog2 registration failed; the live "
+                "diagnostic channel is OFF (the evidence tape and the "
+                "governor event ring are unaffected)\n");
+    }
 
     /* QNX SDP 8.0 documents mlockall() as a no-op that always succeeds;
      * retain the warning for unexpected behavior on other implementations. */
@@ -5424,6 +5609,35 @@ static int latch_run_self_tests(void) {
         return EXIT_FAILURE;
     }
 
+    /*
+     * THE DIAGNOSTIC CALL PATH IS LIVE.
+     *
+     * The self-tests above drove the supervisor's tick with real faults --
+     * an EPERM refusal, an operator hold, envelope violations -- and every
+     * one of those latches a fault bit.  A fault bit that is latched for
+     * the FIRST time is an event, so the diagnostic module must have
+     * decided to write something.
+     *
+     * A COUNT OF ZERO MEANS THE SUPERVISOR STOPPED CALLING THE MODULE.
+     * That is the defect this catches, and it is invisible to every other
+     * check in this tree: the module's own unit test passes, the module
+     * compiles, the supervisor's behaviour is unchanged -- and the operator
+     * gets no diagnostic at all.  The count is the only observable that
+     * says the CALL is still there.
+     *
+     * The same count is available on the target, where it counts what the
+     * supervisor TRIED to write; the host counts what it WOULD have
+     * written.  Neither is a count of lines in the log: a write that
+     * slog2's bounded retry gave up on is an attempt the module made and
+     * cannot confirm.
+     */
+    if (latch_slog_event_count() == 0u) {
+        fprintf(stderr,
+                "FAIL: the supervisor's diagnostic channel was never called "
+                "(0 events across a fault-driving self-test)\n");
+        return EXIT_FAILURE;
+    }
+
     printf("[LATCH_HOST_SIM] PASS: All safety, EOF, parser & Seqlock self-tests verified (PWM center=%u counts).\n",
            (unsigned int)latch_mrad_to_pca9685_off(0));
     return EXIT_SUCCESS;
@@ -5447,7 +5661,17 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    latch_time_init();
+    {
+        const int clock_rc = latch_time_init();
+        if (clock_rc != 0) {
+            fprintf(stderr,
+                    "latchd: FATAL: the platform did not report a usable "
+                    "cycle rate (%d), so the self-tests cannot measure "
+                    "anything; refusing to run (Fail-Closed)\n",
+                    clock_rc);
+            return EXIT_FAILURE;
+        }
+    }
 
     char err_buf[256];
     if (access(manifest_path, F_OK) != 0 && strcmp(manifest_path, "latch.manifest") == 0) {
@@ -5460,6 +5684,18 @@ int main(int argc, char *argv[]) {
                 manifest_path, err_buf);
         return EXIT_FAILURE;
     }
+
+    /*
+     * REGISTER THE LIVE DIAGNOSTIC CHANNEL.
+     *
+     * The host simulation has no `slog2`, so this is the STUB -- but the
+     * CALL is made here for the same reason it is made on the target: the
+     * supervisor's start-up path is the same on both platforms, and a
+     * registration that is only exercised on one of them is a registration
+     * that rots on the other.  The stub counts what would have been
+     * written, so the count is not silently zero.
+     */
+    (void)latch_slog_init();
 
     if (pipe_mode) {
         return latch_run_pipe_simulation(csv_path, events_json_path);

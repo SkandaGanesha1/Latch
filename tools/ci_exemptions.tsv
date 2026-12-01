@@ -52,6 +52,7 @@ verify-governor-qemu	SDP	it needs the QNX SDP to build the IFS (mkifs) and the L
 verify-infer-qemu	SDP	it needs the QNX SDP to build the IFS (mkifs), the Linux guest kernel Image, AND the untracked language model
 verify-infer-qemu-attack	SDP	the ATTACK variant of the inference run: it needs the QNX SDP, the Linux guest kernel Image and the untracked language model
 verify-latency-qemu	SDP	it needs the QNX SDP to build the IFS (mkifs) and the Linux guest kernel Image
+verify-slog2-qemu	SDP	it needs the QNX SDP to build the IFS (mkifs) and QEMU to boot it, and it attaches to the supervisor's LIVE slog2 channel -- a property that only exists on a running target, so there is nothing for the hosted runner to check
 ifs-qemu-*	SDP	building an IFS needs the QNX SDP's mkifs, and the SDP is a licensed product that the hosted CI runner cannot acquire
 evidence	RECORD	the full capture REWRITES the committed archive under docs/evidence/; the archive is the RECORD of one canonical run, so regenerating it is a deliberate act, not a check. CI VERIFIES the archive (evidence-check); it does not rewrite the record
 evidence-*	RECORD	the evidence captures REWRITE the committed archive under docs/evidence/; the archive is the RECORD of one canonical run, so regenerating it is a deliberate act, not a check. CI VERIFIES the archive (evidence-check); it does not rewrite the record

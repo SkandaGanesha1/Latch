@@ -75,6 +75,27 @@ else
     $(error Unknown TARGET '$(TARGET)'. Use rpi4, aarch64, x86_64, native, or host-sim)
 endif
 
+# THE DIAGNOSTICS LIBRARY.
+#
+# `qnx/latch_slog.c` is the supervisor's slog2 sink.  The SAME source file
+# serves the QNX target and the POSIX host simulation -- `host-sim` is
+# built from the same source list as the supervisor -- and only the QNX
+# platform has QNX's `libslog2`.  The library is therefore added ONLY on a
+# QNX target, and ONLY to the supervisor's own link line: the ingest, the
+# control client, the logger and the verifier do not log, so they do not
+# link it.
+#
+# The host build still COMPILES `qnx/latch_slog.c` -- with the
+# `#ifdef __QNXNTO__` stub inside it -- so the module's call path is
+# exercised by the host pipeline and not only on the target.
+ifeq ($(TARGET),host-sim)
+    SLOG2_LDFLAGS :=
+else ifeq ($(TARGET),native)
+    SLOG2_LDFLAGS :=
+else
+    SLOG2_LDFLAGS := -lslog2
+endif
+
 LATCHD_BIN    := $(OUT_DIR)/latchd
 INGEST_BIN    := $(OUT_DIR)/latch-ingest
 LATCHCTL_BIN  := $(OUT_DIR)/latchctl
@@ -84,7 +105,7 @@ GUESTD_BIN    := $(OUT_DIR)/latch_guestd
 MANIFEST_OBJ  := $(OUT_DIR)/latch_manifest.o
 IPC_OBJ       := $(OUT_DIR)/latch_ipc.o
 
-.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check latch-wire-conformance-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check
+.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check judge-commands-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check latch-wire-conformance-check latch-cpu-check latch-clock-check latch-slog-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check evidence-bundle verify-evidence-bundle secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check
 
 ifeq ($(GUESTD_OK),1)
 all: $(LATCHD_BIN) $(INGEST_BIN) $(LATCHCTL_BIN) $(LATCHLOG_BIN) $(VERIFY_BIN) $(GUESTD_BIN)
@@ -101,8 +122,8 @@ $(MANIFEST_OBJ): latch_manifest.c latch_manifest.h | dirs
 $(IPC_OBJ): latch_ipc.c latch_ipc.h latch_protocol.h | dirs
 	$(CC) $(CFLAGS) -c latch_ipc.c -o $@
 
-$(LATCHD_BIN): latchd.c latch_protocol.h latch_rt_health.h latch_ipc.h governor_policy.c governor_policy.h gov_gate_precheck.c gov_gate_precheck.h gov_homeostat.c gov_homeostat.h latch_feedback.c latch_feedback.h latch_feedback_pub.c latch_feedback_pub.h $(MANIFEST_OBJ) $(IPC_OBJ) | dirs
-	$(CC) $(CFLAGS) latchd.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c $(MANIFEST_OBJ) $(IPC_OBJ) -o $@ $(LDFLAGS)
+$(LATCHD_BIN): latchd.c latch_protocol.h latch_rt_health.h latch_ipc.h latch_slog.c latch_slog.h governor_policy.c governor_policy.h gov_gate_precheck.c gov_gate_precheck.h gov_homeostat.c gov_homeostat.h latch_feedback.c latch_feedback.h latch_feedback_pub.c latch_feedback_pub.h $(MANIFEST_OBJ) $(IPC_OBJ) | dirs
+	$(CC) $(CFLAGS) latchd.c latch_slog.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c $(MANIFEST_OBJ) $(IPC_OBJ) -o $@ $(LDFLAGS) $(SLOG2_LDFLAGS)
 
 $(INGEST_BIN): latch_ingest.c latch_protocol.h governor_wire.c governor_wire.h latch_ingest_start.h $(MANIFEST_OBJ) | dirs
 	$(CC) $(CFLAGS) latch_ingest.c governor_wire.c $(MANIFEST_OBJ) -o $@ $(LDFLAGS)
@@ -203,6 +224,9 @@ check-governor: host-sim
 	$(MAKE) --no-print-directory latch-infer-angle-check
 	$(MAKE) --no-print-directory latch-feedback-pub-check
 	$(MAKE) --no-print-directory latch-manifest-check
+	$(MAKE) --no-print-directory latch-cpu-check
+	$(MAKE) --no-print-directory latch-clock-check
+	$(MAKE) --no-print-directory latch-slog-check
 	./$(BUILD_DIR)/host-sim/latchctl manifest-verify contracts/governor_servo.manifest
 	./$(BUILD_DIR)/host-sim/latchctl manifest-verify contracts/syringe_governor.manifest
 	./$(BUILD_DIR)/host-sim/latchctl manifest-verify contracts/homeostat_servo.manifest
@@ -233,6 +257,26 @@ check: host-sim
 # gate on the gate.  Run it when a consistency gate is added or changed.
 mutation-check:
 	python3 ../tools/mutation_check.py
+
+# The JUDGE-COMMAND RESOLUTION GATE (~0.2 s, no QNX licence, no QEMU).
+#
+# `README.md`, `docs/DEVPOST_SUBMISSION.md` and `docs/DEMO_VIDEO_SCRIPT.md`
+# carry the command blocks a judge is told to paste.  On 2026-11-30 those
+# blocks prefixed every repository path with `latch/` -- as if the
+# repository root directory were itself named `latch/` -- so 15 of the
+# documented commands failed with exit 2 on a clean clone, and the
+# repository's own consistency gate could not see it: the text is
+# well-formed, and a failure that only appears when the command is
+# EXECUTED is invisible to a gate that only reads.
+#
+# The gate RESOLVES the text instead: no path may carry the repository
+# directory's own name as a prefix, every `path:line` anchor must name a
+# real file, and every `make -C <pkg> <target>`, `python3 <script>` and
+# `cd <dir>` must name something the tree actually has.  It is fast and
+# deterministic, so it runs on every commit -- which is the property that
+# makes it a gate rather than a note.
+judge-commands-check:
+	python3 ../tools/verify_judge_commands.py
 
 # AddressSanitizer & UndefinedBehaviorSanitizer.
 #
@@ -314,7 +358,9 @@ check-asan: host-sim
 	$$ASAN_CC $$ASAN_FLAGS latch_rt_health_test.c -o $(BUILD_DIR)/asan/latch_rt_health_test -lpthread -lrt -lm && \
 	./$(BUILD_DIR)/asan/latch_rt_health_test && \
 	$$ASAN_CC $$ASAN_FLAGS latch_infer_angle_test.c -o $(BUILD_DIR)/asan/latch_infer_angle_test -lpthread -lrt -lm && \
-	./$(BUILD_DIR)/asan/latch_infer_angle_test
+	./$(BUILD_DIR)/asan/latch_infer_angle_test && \
+	$$ASAN_CC $$ASAN_FLAGS latch_slog.c latch_slog_test.c -o $(BUILD_DIR)/asan/latch_slog_test -lpthread -lrt -lm && \
+	./$(BUILD_DIR)/asan/latch_slog_test
 	@# ---------------------------------------------------------------------
 	@# THE HOST-SIM PIPELINE, UNDER THE SANITIZERS
 	@#
@@ -335,7 +381,7 @@ check-asan: host-sim
 	@# into "it did exactly what the plain build did".
 	@ASAN_CC=$$(cat $(BUILD_DIR)/asan/.compiler); \
 	ASAN_FLAGS="-fsanitize=address,undefined -std=c11 -Wall -Wextra -O1 -g -I. -D_POSIX_C_SOURCE=200809L -DLATCH_HOST_SIM"; \
-	$$ASAN_CC $$ASAN_FLAGS latchd.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c latch_manifest.c latch_ipc.c -o $(BUILD_DIR)/asan/latchd -lpthread -lrt -lm && \
+	$$ASAN_CC $$ASAN_FLAGS latchd.c latch_slog.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c latch_manifest.c latch_ipc.c -o $(BUILD_DIR)/asan/latchd -lpthread -lrt -lm && \
 	$$ASAN_CC $$ASAN_FLAGS latch_ingest.c governor_wire.c latch_manifest.c -o $(BUILD_DIR)/asan/latch-ingest -lpthread -lrt -lm && \
 	$$ASAN_CC $$ASAN_FLAGS latchctl.c latch_manifest.c -o $(BUILD_DIR)/asan/latchctl -lpthread -lrt -lm
 	./$(BUILD_DIR)/asan/latchd -m latch.manifest
@@ -739,6 +785,61 @@ $(BUILD_DIR)/host-sim/latch_manifest_test: latch_manifest.c latch_manifest.h lat
 
 latch-manifest-check: $(BUILD_DIR)/host-sim/latch_manifest_test
 	./$(BUILD_DIR)/host-sim/latch_manifest_test
+
+# THE CPU-PLACEMENT RULE (PM-01).
+#
+# The safety supervisor (`latchd.c`, `decision.cpu`) and the unprivileged
+# bridge (`latch_ingest.c`, `ingest.cpu`) both pin themselves to a CPU the
+# SIGNED contract names.  Both used to answer "that CPU does not exist
+# here" by MOVING THEMSELVES and reporting SUCCESS -- and the supervisor's
+# fallback was CPU 0, which is the CPU the safety supervisor runs on.
+#
+# The rule lives in the SHIPPED header `qnx/latch_cpu.h` and BOTH callers
+# include it, so there is one copy of it; the host test runs that header.
+$(BUILD_DIR)/host-sim/latch_cpu_test: latch_cpu.h latch_cpu_test.c | dirs
+	$(CC) $(CFLAGS) latch_cpu_test.c -o $@ $(LDFLAGS)
+
+latch-cpu-check: $(BUILD_DIR)/host-sim/latch_cpu_test
+	./$(BUILD_DIR)/host-sim/latch_cpu_test
+
+# THE MEASUREMENT CLOCK'S RATE (PM-02).
+#
+# The supervisor converts a cycle delta into nanoseconds with the platform's
+# cycle rate.  The old code answered "the platform reported zero" by
+# ASSUMING 1 GHz -- a compiled-in default substituted for a platform fact,
+# substituted at exactly the moment the platform had said it does not know
+# its own clock rate.  Every latency reported afterwards was converted with
+# a rate the platform never claimed, and the error was in the direction that
+# HIDES the miss.
+#
+# The rule lives in the SHIPPED header `qnx/latch_clock.h` and the daemon
+# CALLS it; the host test runs that header.
+$(BUILD_DIR)/host-sim/latch_clock_test: latch_clock.h latch_clock_test.c | dirs
+	$(CC) $(CFLAGS) latch_clock_test.c -o $@ $(LDFLAGS)
+
+latch-clock-check: $(BUILD_DIR)/host-sim/latch_clock_test
+	./$(BUILD_DIR)/host-sim/latch_clock_test
+
+# THE SUPERVISOR'S DIAGNOSTICS (A07).
+#
+# The supervisor runs at 1 kHz on a SCHED_FIFO 63 safety core, so its
+# diagnostics have to be EVENTS and not ticks: four kinds of event, each
+# reported on an EDGE, and NOTHING on the ticks in between.  A rule that
+# reported every refused tick would be 1000 lines a second.
+#
+# The rule lives in the SHIPPED header `qnx/latch_slog.h`, and the host
+# test runs that header AND the shipped module (`qnx/latch_slog.c`, in
+# its host form) -- so the module's own bookkeeping is exercised too, not
+# just the decision function.
+#
+# The QNX WRITE PATH is not exercised here: `slog2_register()` and
+# `slog2f()` do not exist on a POSIX host.  That half is proved on the
+# target, by following a live supervisor with `slog2info -W`.
+$(BUILD_DIR)/host-sim/latch_slog_test: latch_slog.c latch_slog.h latch_slog_test.c | dirs
+	$(CC) $(CFLAGS) latch_slog.c latch_slog_test.c -o $@ $(LDFLAGS)
+
+latch-slog-check: $(BUILD_DIR)/host-sim/latch_slog_test
+	./$(BUILD_DIR)/host-sim/latch_slog_test
 
 # The in-guest action schema validator (W6).  It is the gate between a
 # language model and the safety-relevant channel: the model's JSON is
@@ -1313,6 +1414,35 @@ verify-qemu:
 	python3 ../tools/verify_qemu_aarch64.py
 
 # ---------------------------------------------------------------------------
+# The LIVE diagnostic channel (A07 / review N-03)
+#
+# The review found that the repository claimed a live diagnostic channel and
+# had never demonstrated the FOLLOW mode on a target: the image shipped
+# `slogger2` and `slog2info`, the policy already allowed the channel, and no
+# `slog2` write existed anywhere in the tree.  The module now exists
+# (`qnx/latch_slog.c`), and THIS target is what proves the claim on the
+# TARGET rather than in the source.
+#
+# It boots the NORMAL deployment image (`latch_qemu.ifs` -- not a disposable
+# one, because the deployed image is the image the claim is about), attaches
+# `slog2info -b latchd -W` (the LIVE-only mode), triggers a supervisor event
+# from the operator shell, and asserts:
+#
+#   * the event arrived while the follower was live;
+#   * the supervisor's own accounting agrees with the log; and
+#   * a follower that joins AFTERWARDS does NOT get a replay of it -- the
+#     NEGATIVE control, without which "a line appeared" and "the line was
+#     delivered live" would be the same claim.
+#
+# The transcript is written to a FILE, so a failed run keeps its own
+# evidence (see AGENTS.md 3).
+# ---------------------------------------------------------------------------
+verify-slog2-qemu: ifs-qemu-aarch64
+	LATCH_SLOG2_IFS="$(abspath $(BUILD_DIR)/nto-aarch64-le/latch_qemu.ifs)" \
+	LATCH_SLOG2_TRANSCRIPT="$(abspath $(BUILD_DIR)/slog2-follow-console.txt)" \
+	python3 ../tools/verify_slog2_qemu.py
+
+# ---------------------------------------------------------------------------
 # Evidence archive
 #
 # Every file under ../docs/evidence/ is produced by tools/capture_evidence.py.
@@ -1473,6 +1603,30 @@ evidence-check: host-sim
 	  echo "  Re-run: make -C qnx evidence && commit the regenerated archive."; \
 	  exit 1; \
 	fi
+
+# The A03 EVIDENCE BUNDLE: a detached SHA-256 sidecar for every artefact in
+# the archive, plus the source-bound run manifest that says WHICH source
+# revision produced the captures.
+#
+# This target REWRITES the record -- the sidecars and the bundle/ directory
+# live under $(EVIDENCE_OUT) -- so it is a deliberate act, exactly like the
+# captures above it, and it is NOT a check.  `verify-evidence-bundle` is
+# the check.
+evidence-bundle:
+	@echo "[EVIDENCE-BUNDLE] rebuilding the detached hashes under $(EVIDENCE_OUT)"
+	@python3 ../tools/evidence_bundle.py build
+
+# The A03 CHECK: recompute every digest in the bundle, and PROVE that the
+# verifier can fail (a one-byte mutation and a one-counter mutation, both
+# in a scratch copy, with the real archive proved byte-identical
+# afterwards).
+#
+# It needs nothing but python3 and git -- no QNX SDP, no QEMU, no licence --
+# so the hosted CI runs it.  It READS the committed record; it never writes
+# it.
+verify-evidence-bundle:
+	@python3 ../tools/evidence_bundle.py verify
+	@python3 ../tools/evidence_bundle.py self-test
 
 clean:
 	rm -rf $(BUILD_DIR)

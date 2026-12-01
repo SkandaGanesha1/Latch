@@ -127,3 +127,4 @@ jobs:
           make -C qnx verify-fb-qemu
           make -C qnx verify-fbverdict-qemu
           make -C qnx verify-latency-qemu
+          make -C qnx verify-slog2-qemu

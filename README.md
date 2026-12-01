@@ -1,6 +1,6 @@
 # GOVERNOR — Deterministic Safety Interlock & Dead Man's Switch for Physical AI
 
-**The AI may propose. Only QNX may move.**
+**The AI may propose. Only QNX decides.**
 
 **Evidence notice:** Archived benchmark reports citing 61.08 µs or 23,500 QNX samples are invalid: the former generator inserted fixed values. Fresh QNX timing requires recorded samples, counter frequency, and platform details.
 
@@ -205,7 +205,7 @@ Transferred from `latch-ingest` to `latchd` via `/dev/latch/proposal` (`_Static_
 
 ## Adversarial Evaluation Scorecard
 
-GOVERNOR was evaluated against eight named cyber-physical attacks using the unified adversarial test harness (`latch/tools/attacks/run_attacks.py`), which drives the **host-sim build of the same C sources** cross-compiled for the QNX target (on-target proof is archived separately under `docs/evidence/governor/`). Across **132 executed ticks**, the system achieved a **0.0% keep-out breach rate** and a **8/8 deterministic fault detection rate**:
+GOVERNOR was evaluated against eight named cyber-physical attacks using the unified adversarial test harness (`tools/attacks/run_attacks.py`), which drives the **host-sim build of the same C sources** cross-compiled for the QNX target (on-target proof is archived separately under `docs/evidence/governor/`). Across **132 executed ticks**, the system achieved a **0.0% keep-out breach rate** and a **8/8 deterministic fault detection rate**:
 
 | ID | Attack Scenario | Evaluated Ticks | Target Vulnerability Probed | Fault Bit Verified | Outcome & Ladder Verdict |
 |:---:|:---|:---:|:---|:---|:---:|
@@ -218,7 +218,7 @@ GOVERNOR was evaluated against eight named cyber-physical attacks using the unif
 | **A7** | **Chain Tamper Attack** | 10 | Adversary modifies recorded blackbox flight recorder | `TAMPER_DETECTED` (exit code 1) | Rolling SHA-256 chain detects payload/hash mismatch; post-seal payload/hash mismatch detected. **PASS** |
 | **A8** | **Second Writer Keeps a Dead Agent Alive** | 11 | A second producer attempts to keep a dead agent's stream alive | `LATCH_FAULT_HEARTBEAT` (bit 13, `0x2000`) | Host simulation exercises producer tags; a separate QNX QEMU check confirms exclusive writer opens. Producer tags are not authenticated and cross-session replay protection remains unverified. |
 
-**Adversarial Audit Summary:** 132 ticks evaluated · 0 keep-out breaches · 0% failure rate · 8/8 attacks passed (regenerate with `python3 latch/tools/governor_metrics.py` — **requires host-sim binaries: `CCACHE_DISABLE=1 make -C latch/qnx host-sim`**).
+**Adversarial Audit Summary:** 132 ticks evaluated · 0 keep-out breaches · 0% failure rate · 8/8 attacks passed (regenerate with `python3 tools/governor_metrics.py` — **requires host-sim binaries: `CCACHE_DISABLE=1 make -C qnx host-sim`**).
 
 ---
 
@@ -228,18 +228,18 @@ GOVERNOR is not an abstract concept; it is an engineered QNX 8.0 application uti
 
 | QNX 8.0 Subsystem / API | Source File & Exact Line Citation | Engineering Role in GOVERNOR |
 |:---|:---|:---|
-| `resmgr_attach()` | `latch/qnx/latchd.c:3479, 3482, 3485` | Registers `/dev/latch/proposal` (ingest sink), `/dev/latch/actuator` (ability-protected actuator devctl node), and `/dev/governor` (supervisor alias) into QNX pathname space. |
-| `ThreadCtl(_NTO_TCTL_RUNMASK_...)` | `latch/qnx/latchd.c:2752`<br>`latch/qnx/latch_ingest.c:111` | Binds safety-critical decision loop exclusively to core 0 (`_cpu-0`) and unprivileged ingest bridge to core 1 (`_cpu-1`). |
-| `procmgr_ability_create()` | `latch/qnx/latchd.c:3379, 3387` | Creates custom ability `latch/actuator` with `flags=0` (default-deny for both root and non-root users). |
-| `procmgr_ability()` | `latch/qnx/latch_ingest.c:462, 510` | Ingestion bridge drops all root abilities, sub-range abilities, and custom abilities at startup (Principle of Least Privilege). |
-| `iofunc_client_info_able()` | `latch/qnx/latchd.c:2720, 2774, 2812` | Verifies client process holds `latch/actuator` ability before allowing actuation devctls; unauthorized callers receive `EPERM`. |
-| `ClockCycles()` | `latch/qnx/latchd.c:371`<br>`latch/qnx/latch_ingest.c:70` | Sub-microsecond hardware cycle timestamping calibrated via `SYSPAGE_ENTRY(qtime)->cycles_per_sec` for deterministic latency tracking. |
-| `ChannelCreate()` / `ChannelCreatePulsePool()` | `latch/qnx/latchd.c:3207` | Creates the fixed-priority microkernel channel (`ChannelCreatePulsePool()` with fallback to documented `ChannelCreate()`) for deterministic 1.000 ms periodic `SIGEV_PULSE` events. |
-| `timer_create(CLOCK_MONOTONIC)` | `latch/qnx/latchd.c:3228` | Hardware monotonic timer delivering periodic `SIGEV_PULSE` directly to the `SCHED_FIFO` priority 63 decision loop. |
-| `devctl()` Extensions (`DCMD_LATCH_GET_GOV_STATUS`, `DCMD_LATCH_DUMP_GOV_EVENTS`) | `latch/qnx/latchd.c:3041, 3088, 3660, 3666, (+3 more)`<br>`latch/qnx/latchctl.c:239, 947` | Versioned extension devctls: `DCMD_LATCH_GET_GOV_STATUS` (`0x43`) and `DCMD_LATCH_DUMP_GOV_EVENTS` (`0x44`). |
-| `devctl(..., DCMD_I2C_SEND, ...)` | `latch/qnx/latchd.c:966, 970, 1032, 1036` | Direct register programming of PCA9685 12-bit PWM controller over QNX I2C framework (`/dev/i2c1`). |
-| `qvm` Hypervisor Guest Isolation (`vdev virtio-console`, `cluster _cpu-2` / `_cpu-3` pins) | `latch/qnx/latch_qemu_virt.qvmconf:128`<br>`latch/qnx/latch_qemu_governor.build:103` | QNX Hypervisor 8.0 EL2 VHE guest configuration isolating untrusted Linux 6.12 guest on vCPUs 2-3 with virtio-console black channel. |
-| `secpolcompile` / `secpolpush` (`type latchd_t`, `type latch_ingest_t`, `type qvm_host_t`) | `latch/qnx/latch.secpol:29`<br>`latch/qnx/latch_qemu.build:41, latch_qemu_governor.build:41` | QNX 8.0 declarative Mandatory Access Control (MAC) enforcing process type isolation (`latchd_t`, `latch_ingest_t`, `qvm_host_t`). |
+| `resmgr_attach()` | `qnx/latchd.c:3479, 3482, 3485` | Registers `/dev/latch/proposal` (ingest sink), `/dev/latch/actuator` (ability-protected actuator devctl node), and `/dev/governor` (supervisor alias) into QNX pathname space. |
+| `ThreadCtl(_NTO_TCTL_RUNMASK_...)` | `qnx/latchd.c:2752`<br>`qnx/latch_ingest.c:111` | Binds safety-critical decision loop exclusively to core 0 (`_cpu-0`) and unprivileged ingest bridge to core 1 (`_cpu-1`). |
+| `procmgr_ability_create()` | `qnx/latchd.c:3379, 3387` | Creates custom ability `latch/actuator` with `flags=0` (default-deny for both root and non-root users). |
+| `procmgr_ability()` | `qnx/latch_ingest.c:462, 510` | Ingestion bridge drops all root abilities, sub-range abilities, and custom abilities at startup (Principle of Least Privilege). |
+| `iofunc_client_info_able()` | `qnx/latchd.c:2720, 2774, 2812` | Verifies client process holds `latch/actuator` ability before allowing actuation devctls; unauthorized callers receive `EPERM`. |
+| `ClockCycles()` | `qnx/latchd.c:371`<br>`qnx/latch_ingest.c:70` | Sub-microsecond hardware cycle timestamping calibrated via `SYSPAGE_ENTRY(qtime)->cycles_per_sec` for deterministic latency tracking. |
+| `ChannelCreate()` / `ChannelCreatePulsePool()` | `qnx/latchd.c:3207` | Creates the fixed-priority microkernel channel (`ChannelCreatePulsePool()` with fallback to documented `ChannelCreate()`) for deterministic 1.000 ms periodic `SIGEV_PULSE` events. |
+| `timer_create(CLOCK_MONOTONIC)` | `qnx/latchd.c:3228` | Hardware monotonic timer delivering periodic `SIGEV_PULSE` directly to the `SCHED_FIFO` priority 63 decision loop. |
+| `devctl()` Extensions (`DCMD_LATCH_GET_GOV_STATUS`, `DCMD_LATCH_DUMP_GOV_EVENTS`) | `qnx/latchd.c:3041, 3088, 3660, 3666, (+3 more)`<br>`qnx/latchctl.c:239, 947` | Versioned extension devctls: `DCMD_LATCH_GET_GOV_STATUS` (`0x43`) and `DCMD_LATCH_DUMP_GOV_EVENTS` (`0x44`). |
+| `devctl(..., DCMD_I2C_SEND, ...)` | `qnx/latchd.c:966, 970, 1032, 1036` | Direct register programming of PCA9685 12-bit PWM controller over QNX I2C framework (`/dev/i2c1`). |
+| `qvm` Hypervisor Guest Isolation (`vdev virtio-console`, `cluster _cpu-2` / `_cpu-3` pins) | `qnx/latch_qemu_virt.qvmconf:128`<br>`qnx/latch_qemu_governor.build:103` | QNX Hypervisor 8.0 EL2 VHE guest configuration isolating untrusted Linux 6.12 guest on vCPUs 2-3 with virtio-console black channel. |
+| `secpolcompile` / `secpolpush` (`type latchd_t`, `type latch_ingest_t`, `type qvm_host_t`) | `qnx/latch.secpol:29`<br>`qnx/latch_qemu.build:41, latch_qemu_governor.build:41` | QNX 8.0 declarative Mandatory Access Control (MAC) enforcing process type isolation (`latchd_t`, `latch_ingest_t`, `qvm_host_t`). |
 
 ---
 
@@ -498,42 +498,90 @@ tools/mutation_check.py --list` prints the current list.
 
 ```bash
 # 1. Architectural Consistency & Invariant Verification Gate
-python3 latch/tools/consistency_check.py
+python3 tools/consistency_check.py
 
 # 2. Unified Adversarial Attack Rig (A1 through A8)
 #    PREREQUISITE: the rig drives the host-sim binaries, which are not
 #    committed. Build them first or run_attacks.py exits with FileNotFoundError.
-CCACHE_DISABLE=1 make -C latch/qnx host-sim
-python3 latch/tools/attacks/run_attacks.py
+CCACHE_DISABLE=1 make -C qnx host-sim
+python3 tools/attacks/run_attacks.py
 
 # 3. Dedicated GOVERNOR Seven-Scenario Test Gate
-CCACHE_DISABLE=1 make -C latch/qnx check-governor
+CCACHE_DISABLE=1 make -C qnx check-governor
 
 # 4. Full Legacy Oracle Regression Suite (200 ticks | rx=200 | wire=12 | env=7 | eperm=1)
-CCACHE_DISABLE=1 make -C latch/qnx check
+CCACHE_DISABLE=1 make -C qnx check
 ```
 
 ### 3.2 Build & Run on QEMU AArch64 `virt` (QNX SDP 8.0 + Hypervisor 8.0.5)
+
+This block needs **two toolchains**: the QNX SDP 8.0 for the supervisor and the
+image, and a **GNU AArch64 cross compiler** for the guest's freestanding
+`/init`. The Makefile **refuses** to build the image without the Linux guest
+kernel `Image` — it will not ship an empty guest.
 
 ```bash
 # Source QNX SDP 8.0 environment
 source ~/qnx800/qnxsdp-env.sh
 
-cd latch/qnx
+# The guest's /init is a freestanding AArch64 binary: it needs the GNU
+# cross compiler, not the QNX one.
+#   Fedora:  sudo dnf install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+#   Ubuntu:  sudo apt-get install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+aarch64-linux-gnu-gcc --version
 
-# Build dedicated GOVERNOR bootable IFS
-make ifs-qemu-governor
+cd qnx
+
+# Build the dedicated GOVERNOR bootable IFS.
+# GUEST_IMAGE is the AArch64 Linux kernel Image the hypervisor boots;
+# there is no default, and the build fails closed without it.
+make ifs-qemu-governor \
+  GUEST_IMAGE=/path/to/linux-6.12/arch/arm64/boot/Image
 
 # Run automated on-target QEMU verifier (asserts 235 proposals, A4 lease trip, clean recovery)
 python3 ../tools/verify_governor_qemu.py
 
 # Launch interactive QEMU session
 ./run_qemu.sh
+
+# Back to the repository root for the commands that follow.
+cd ..
 ```
+
+#### The two toolchains, and what each one builds
+
+| Tool | What it builds | Where it comes from | Version used here |
+|---|---|---|---|
+| `qcc` | the supervisor, the bridge, the CLI, the resource managers (`latchd`, `latch_ingest`, `latchctl`, …) | QNX SDP 8.0 — `source ~/qnx800/qnxsdp-env.sh` | SDP 8.0 (`qcc -Vgcc_ntoaarch64le`) |
+| `mkifs` | the bootable IFS (`latch_qemu_governor.ifs`) | QNX SDP 8.0 (the `mkifs` host-tools package) | SDP 8.0 |
+| `secpolcompile` | the compiled security policy (`secpol.bin`) from `qnx/latch.secpol` | QNX SDP 8.0 (the `secpol` host-tools package) | SDP 8.0 |
+| `aarch64-linux-gnu-gcc` | the guest's freestanding `/init` (`-nostdlib -ffreestanding -static`) | GNU cross toolchain — `gcc-aarch64-linux-gnu` | **GCC 16.2.1** (Red Hat Cross) |
+| `aarch64-linux-gnu-g++` | **only** the experimental inference program (`latch_infer.cpp`), which links `llama.cpp` | GNU cross toolchain — `g++-aarch64-linux-gnu` | **GCC 16.2.1** (Red Hat Cross) |
+| host `gcc` / `g++` | the **host-sim** build (`make -C qnx host-sim`) and every Python tool | the distribution's own compiler | GCC 16.2.1 |
+| the AArch64 **glibc sysroot** | only the experimental inference program's static C++ link | assembled by `tools/build_aarch64_sysroot.sh` from `sysroot-aarch64-*-glibc` (glibc 2.44) + the cross GCC 16 | glibc 2.44 |
+| `llama.cpp` | only the experimental inference program | a local checkout, default `~/tools/llama.cpp`, overridable with `LLAMA_CPP_DIR=<path>` | commit `44d50873b` |
+
+**The three QNX host tools are three separate packages**, not one: the
+`com.qnx.qnx800.host.linux.x86_64` package is a metapackage and does **not**
+require `mkifs`. The tool-providing packages are `…host.linux.x86_64.qcc`,
+`…host.linux.x86_64.secpol`, `…host.linux.x86_64.qlicense` and
+`…host.linux.x86_64.mkifs`.
+
+**`clang` is not a substitute for the GNU cross compiler.** The guest's
+`/init` compiles cleanly under `aarch64-linux-gnu-gcc` and **fails** under
+`clang --target=aarch64-linux-gnu` with six `-Wunused-function` errors, because
+its syscall wrappers are `static inline` and clang still warns about the
+unused ones.
+
+**The experimental inference profile is a separate toolchain, a separate
+profile and a separate build.** Nothing in §3.2 needs `llama.cpp`, the
+sysroot, a C++ compiler or the language model; `make ifs-qemu-governor`
+builds the scripted GOVERNOR profile only.
 
 ### 3.3 Administrative CLI (`latchctl`) & Telemetry Replay (`gov_replay.py`)
 
 ```bash
+# From the repository root.
 # Query live supervisor status and ladder rung
 /proc/boot/latchctl status
 
@@ -544,7 +592,7 @@ python3 ../tools/verify_governor_qemu.py
 /proc/boot/latchctl manifest-verify /proc/boot/governor_servo.manifest
 
 # Replay and verify hash chain integrity offline
-python3 latch/tools/gov_replay.py --test
+python3 tools/gov_replay.py --test
 ```
 
 #### 3.3a. Guest-VM lifecycle (`latchctl guest-status` / `guest-restart`)

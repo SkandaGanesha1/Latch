@@ -23,7 +23,7 @@ import zlib
 
 
 # =============================================================================
-# Protocol Constants (aligned with latch/qnx/latch_protocol.h & governor_wire.h)
+# Protocol Constants (aligned with qnx/latch_protocol.h & governor_wire.h)
 # =============================================================================
 
 WIRE_MAGIC: int = 0x4C415448  # 'LATH' (LE)

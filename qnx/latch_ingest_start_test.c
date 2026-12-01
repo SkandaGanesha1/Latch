@@ -313,22 +313,23 @@ static void test_the_refusals_carry_their_own_errno(void) {
  * ON, so a silent substitution of signed data is a fail-open.
  *
  * The rule is "the CPU must exist here", and it is a property of the
- * shipped header, so it is tested here rather than being a branch nobody
+ * shipped header `qnx/latch_cpu.h` -- the SAME header the supervisor's
+ * pin uses -- so it is tested here rather than being a branch nobody
  * can reach off-target.
  */
 static void test_the_cpu_range_rule(void) {
-    check(latch_ingest_cpu_in_range(0u, 2u),
+    check(latch_cpu_in_range(0u, 2u),
           "CPU 0 exists on a two-CPU platform");
-    check(latch_ingest_cpu_in_range(1u, 2u),
+    check(latch_cpu_in_range(1u, 2u),
           "CPU 1 exists on a two-CPU platform");
-    check(!latch_ingest_cpu_in_range(2u, 2u),
+    check(!latch_cpu_in_range(2u, 2u),
           "CPU 2 does NOT exist on a two-CPU platform");
-    check(!latch_ingest_cpu_in_range(5u, 2u),
+    check(!latch_cpu_in_range(5u, 2u),
           "CPU 5 does NOT exist on a two-CPU platform");
-    check(!latch_ingest_cpu_in_range(0u, 0u),
+    check(!latch_cpu_in_range(0u, 0u),
           "no CPU exists on a zero-CPU platform, so nothing may be pinned");
-    check(latch_ingest_cpu_in_range(0u, 1u) &&
-          !latch_ingest_cpu_in_range(1u, 1u),
+    check(latch_cpu_in_range(0u, 1u) &&
+          !latch_cpu_in_range(1u, 1u),
           "on a SINGLE-CPU platform only CPU 0 exists -- and the signed "
           "contract asks for CPU 1, so the bridge is REFUSED rather than "
           "being moved onto the supervisor's CPU");

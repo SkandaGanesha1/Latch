@@ -111,7 +111,7 @@ These hold for every task, in this repository.
 ```bash
 source ~/qnx800/qnxsdp-env.sh      # QNX SDP 8.0 environment
 
-cd latch/qnx
+cd qnx
 make check                         # host-sim: self-tests + 200-tick fault suite
 make demo-syringe                  # the second plant, zero recompiles
 make guest-initrd                  # build the freestanding AArch64 /init
@@ -476,13 +476,30 @@ wrong.
   the count can never exceed the destination's room. Verified: the old code
   fails on gcc 13.3 (exit 2) and the new code passes (exit 0), at every
   optimisation level from `-O0` to `-Os`.
-- **The CI runner checks the repo out into a directory named after the
-  GitHub repository (`Latch`), but the documentation uses the lowercase
-  `latch/` prefix.** Any tool that resolves a documented path against the
-  repo root must match that prefix **case-insensitively**, or it resolves
-  locally (where the checkout directory happens to be `latch`) and fails in
-  CI. This silently broke `tools/update_api_index.py --check` for 17
-  references.
+- **Documented repository paths are RELATIVE TO THE REPOSITORY ROOT, and
+  they must stay that way.** They used to be written as `latch/qnx/latchd.c`
+  -- i.e. as if the repository root directory were itself named `latch/` --
+  which is wrong for anyone who reads the repository rather than builds it:
+  the repository root *is* the LATCH project, so `latch/qnx/latchd.c`
+  resolves against a directory that does not exist. On 2026-11-30 this was
+  found to break **15 judge-facing commands** across `README.md`,
+  `docs/DEVPOST_SUBMISSION.md` and `docs/DEMO_VIDEO_SCRIPT.md`: a judge who
+  copied the block got `No such file or directory` (exit 2) seven times in
+  a row. The GitHub repository is `Latch`, and the local checkout directory
+  is `latch`, so a *prefix* can never be right for both -- and it is wrong
+  for the reader in both cases. Write `qnx/latchd.c`, `tools/...`,
+  `docs/...`, `host/...`, `guest/...` and let the checkout directory name be
+  whatever the reader cloned into.
+  - **The `latch/` prefix is also a NAME, not a path, in several places.**
+    `latch/actuator`, `latch/propose` and `latch/guestctl` are QNX custom
+    **ability** names; `/dev/latch/proposal`, `/dev/latch/actuator` and
+    `/dev/latch/guestctl` are **device paths**. Neither is a repository path
+    and neither may be rewritten. `latch_guest_init.c`, `latchd`,
+    `latch_ingest.c` and friends are **source identifiers**.
+  - `tools/update_api_index.py` still resolves paths **case-insensitively
+    against the repository directory name**, because that tolerance is
+    free and it lets an older document keep resolving. That is a
+    *resolver* behaviour, not a licence to write the prefix again.
 
 ### 4b. Facts about the `secpolgenerate` audit
 
@@ -1778,12 +1795,18 @@ document.
   property.**
 
 - **THE NARRATION WORD COUNT IS A MEASURED NUMBER, NOT A ROUNDED
-  ONE.** The storyboard's ten segments total 155 s and carry **359**
+  ONE.** The storyboard's ten segments total 155 s and carry **357**
   narration words (the gate counts the `*"..."*` spans in the `| **`
   rows). The script used to say "~365", which the gate's ±15 tolerance
   accepted — and a tolerance is a tolerance, not a derivation. The
   document now states the measured number, and the gate checks the
-  first `~N narration words` against the count it measures.
+  first `~N narration words` against the count it measures. **The
+  number moves when the narration moves**, so this note carried a
+  stale **359** for a while: the approved tagline's rewrite removed
+  two words from the script and this file was not updated with it.
+  A fact written down in a file nobody measures is a fact that rots
+  — the gate measures the script, not this note, so the note needs
+  its own re-read.
 
 ### 4h. Facts about the PUBLISHER'S PRIMITIVE LIFETIME
 
@@ -1996,9 +2019,34 @@ before touching `qnx/latch_ingest.c`.
   a single-CPU platform — and reporting **success**. That is a compiled-in
   default substituted for a signed datum, and CPU 0 is where the safety
   supervisor runs. The range rule is now the shipped header's
-  (`latch_ingest_cpu_in_range()`), so it is a host-tested property rather
-  than a branch nobody can reach off-target, and an out-of-range CPU is a
-  refusal (`-EINVAL`).
+  (`latch_cpu_in_range()`, in **`qnx/latch_cpu.h`**), so it is a host-tested
+  property rather than a branch nobody can reach off-target, and an
+  out-of-range CPU is a refusal (`-EINVAL`).
+
+- **THE CPU RULE IS IN ONE HEADER BECAUSE THE SUPERVISOR HAD THE SAME
+  DEFECT, WITH A WORSE FALLBACK.** The supervisor's `latch_pin_to_cpu()`
+  used to answer "that CPU does not exist here" by assigning **CPU 0** —
+  the CPU the safety supervisor runs on — and reporting success. So the
+  rule lives in `qnx/latch_cpu.h` and **both** callers use it
+  (`qnx/latchd.c` and `qnx/latch_ingest.c`); `qnx/latch_ingest_start.h`
+  includes that header rather than carrying its own copy. **Two copies of
+  one rule are two sources of truth**, and the supervisor's copy had the
+  worse fallback. The rule's own host test is `qnx/latch_cpu_test.c`, and
+  it is in `make -C qnx check-governor` under the target
+  `latch-cpu-check`.
+
+- **A PLATFORM FACT IS NOT SUBSTITUTED, AND THE CLOCK RATE IS THE HARD
+  CASE.** `latch_time_init()` asks the platform for its cycle rate. When
+  the platform's answer is not usable, the branch **leaves the rate at
+  ZERO** and returns a **non-zero** errno — it does not assume 1 GHz. The
+  error is in the direction that HIDES the miss: a 1 GHz assumption on a
+  100 MHz part reports a latency **10× smaller** than the real one. The
+  decision is a shipped header (`qnx/latch_clock.h`:
+  `latch_clock_rate_decide()`), its zero value is the **REFUSAL**, and
+  both call sites (`latchd.c`) fail closed with `EXIT_FAILURE`. The
+  **host** branch's 1 GHz is the *definition* of the host simulation's
+  nanosecond-based "cycle", not a substituted default — the two are
+  different things and the gate knows the difference.
 
 - **A FAILED `procmgr_ability_lookup()` WAS AN ESCALATION, NOT A CRASH.**
   The manifest names the custom ability the bridge must surrender
@@ -3404,6 +3452,121 @@ between "nothing right now", "something went wrong" and "stop".
   struct derivation. The v2 frame — the one the GOVERNOR path uses — is
   fully derived.
 
+### 4x. Facts about `slog2` (the supervisor's LIVE diagnostic channel)
+
+These were read out of the installed QNX SDP 8.0 sysroot on 2026-11-30,
+while building the A07 diagnostic channel. They cost a boot cycle and a
+long read of `sys/slog2.h`; read them before touching `qnx/latch_slog.c`.
+
+- **`slog2_register()` TAKES THREE ARGUMENTS IN SDP 8.0, AND THE SECOND
+  ONE IS AN ARRAY.** The installed
+  `~/qnx800/target/qnx/aarch64le/usr/include/sys/slog2.h` declares
+
+  ```c
+  int slog2_register(const slog2_buffer_set_config_t *__config,
+                     slog2_buffer_t *__handles, _Uint32t __flags);
+  ```
+
+  — so the call is `slog2_register(&config, handles, flags)` with
+  `handles` a `slog2_buffer_t[]` of one handle **per configured buffer**.
+  The earlier draft of this module used the **TWO-argument** form
+  (`slog2_register(&config)`), which does not exist; the compile error
+  would have been on the target only, because the host build has no
+  `slog2` at all.
+
+- **`slog2f()` TAKES THREE ARGUMENTS BEFORE THE FORMAT STRING.** The
+  installed header declares
+
+  ```c
+  int slog2f(slog2_buffer_t __buffer, int __code, int __severity,
+             const char *__format, ...);
+  ```
+
+  and the header's own `__format__(__printf__, 4, 5)` attribute says so
+  independently: the format string is the **fourth** parameter. **This
+  corrects an earlier note in this project**, which had claimed the
+  format string was the *third*.
+
+- **THE RETRY LIMIT IS OFF BY DEFAULT, AND THAT IS THE SAFETY FACT.**
+  The header says of `slog2_register()`: *"A maximum number of retries
+  when writing to the buffer can be specified via slog2_register() by
+  passing the `SLOG2_LIMIT_RETRIES` flag and setting the number of
+  retries desired via `slog2_buffer_set_config_t.max_retries`. By
+  default, there is no limit."* So the **default is an unbounded retry**
+  — and an unbounded retry inside the supervisor's SCHED_FIFO 63 decision
+  loop is a defect, not a default to accept. The bound has to be
+  **asked for**: `SLOG2_LIMIT_RETRIES` in the flags word **and**
+  `max_retries` set in the config. `SLOG2_LIMIT_RETRIES` is `(1 << 8)`.
+
+- **THE SEVERITIES ARE NUMBERS, AND THE HEADER SPELLS THEM OUT.**
+  `SLOG2_SHUTDOWN 0`, `SLOG2_CRITICAL 1`, `SLOG2_ERROR 2`,
+  `SLOG2_WARNING 3`, `SLOG2_NOTICE 4`, `SLOG2_INFO 5`, `SLOG2_DEBUG1 6`,
+  `SLOG2_DEBUG2 7`. `SLOG2_MAX_BUFFERS` is **4**. The shipped header
+  (`qnx/latch_slog.h`) re-spells the five severities the module uses so
+  the file compiles on a POSIX host, and `qnx/latch_slog.c` carries five
+  `_Static_assert`s that tie the copy to the platform's — **because a
+  copy of a platform constant that is not asserted is a copy that rots
+  into a lie**, and a log line that says CRITICAL and is filed as INFO is
+  exactly that lie.
+
+- **`slog2info -W` IS THE LIVE-FOLLOW MODE, AND THE REVIEW NEVER
+  DEMONSTRATED IT.** The installed `slog2info` binary's own usage text
+  reads: *"-w / -W  Wait mode … [-w] Prints all available older logs
+  prior to live; [-W] Ignores all older logs and starts live
+  streaming"*. It also takes `-e code1,code2,…` and `-b bset1,…`
+  filters. The review of 2026-11-30 found that the project's claims
+  about live diagnostics had never been demonstrated on the target, so
+  the `-W` follow was proved on the QEMU AArch64 `virt` take
+  (N-03) and the transcript is in the verification folder.
+
+- **`slog2info` AND `slogger2` ARE BOTH ALREADY IN THE IFS, AND THE
+  POLICY ALREADY ALLOWS THE CHANNEL.** `dumpifs` on the built image
+  shows `proc/boot/slogger2` and `proc/boot/slog2info` present, and
+  `qnx/latch.secpol` already carries `type slogger2_t;` (`:36`),
+  `allow_attach slogger2_t /dev/slog2*;` (`:190-193`) and
+  `allow latchd_t slogger2_t:channel connect;` (`:235`). **So the
+  A07 work needed NO security-policy change at all** — the channel was
+  already permitted and the module was simply missing.
+
+- **THE HOST SIMULATION HAS NO `slog2`, AND `host-sim` IS BUILT FROM
+  THE SAME SOURCE LIST AS THE TARGET.** `qnx/Makefile` builds `host-sim`
+  from the **same** source list as the supervisor, so
+  `qnx/latch_slog.c` must carry an `#ifdef __QNXNTO__` split, and
+  `-lslog2` must be on the **target's** link line **only**. The
+  Makefile therefore carries a `SLOG2_LDFLAGS` block that is EMPTY for
+  `host-sim` and `native`, and the gate
+  `verify_slog_diagnostics_are_bounded()` reads that block as three
+  **branches** — "empty on the host" and "present on the target" are two
+  different facts about one variable, and a check that only looked for
+  `-lslog2` *somewhere* would be satisfied by a block that put it on the
+  host as well.
+
+- **A DIAGNOSTIC ON THE SAFETY CORE MUST BE AN EVENT, AND THE EDGE HAS
+  TO BE COMPUTED IN THE MODULE.** The supervisor runs at 1 kHz, so a line
+  per tick is 1000 lines a second — which drowns the 8-page buffer and
+  hides the event that matters. The edge needs the **previous** tick's
+  facts, and the call site does not have them: the module keeps them
+  (`g_slog_prev`). So the call site hands the module the tick's facts
+  **unconditionally**, and the module decides. A conditional at the call
+  site would be the policy leaking back out, and a second call site
+  would be a second implementation of it — hence the gate's rules:
+  **exactly one** call, **no `return`** anywhere in the tick's body
+  (the idle path used to `return` early, so a skipped tick would be
+  compared against a tick two ticks old), and the call as the **last
+  statement**.
+
+- **A GATE THAT COMPILES THE PROJECT'S OWN TEST IS CIRCULAR.** "The
+  shipped test says PASS" proves nothing about the property if the test
+  is the thing that can be weakened. So `verify_slog_diagnostics_are_bounded()`
+  writes **its own probe** at run time, compiles it against the shipped
+  module, and states the property in the gate's own terms — three
+  refused ticks produce **EXACTLY ONE** event; a clean tick produces
+  **NONE**; a rung change, a newly latched fault bit, and the **first**
+  lease expiry are each their own event; and a **sustained** lease
+  expiry is **not** re-reported every tick. The project's own host test
+  is run too, because a broken shipped test is still a broken tree — but
+  it is not the proof.
+
 ---
 
 ## 5. What this project must never claim
@@ -3440,8 +3603,8 @@ between "nothing right now", "something went wrong" and "stop".
 - `TARGET.md` is gitignored and must contain **no passwords or private
   keys**. If you need target connection details, ask the user; never guess,
   and never proceed to touch a target before the connection is verified.
-- `latch/qnx/build/` is a build output and is gitignored.
-  `latch/guest/linux-guest.initrd` is the one TRACKED binary: the build
+- `qnx/build/` is a build output and is gitignored.
+  `guest/linux-guest.initrd` is the one TRACKED binary: the build
   writes to `qnx/build/`, and **only** `make guest-initrd-ship` refreshes
   the tracked path — refreshing a shipped artefact is an ACT, not a side
   effect of a build (see §4u). Keep it in sync with

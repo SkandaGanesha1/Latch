@@ -2,7 +2,7 @@
 """attack_a4_deadman.py — Adversarial Attack A4: Standalone Deadman Lease Trip.
 
 Standalone extraction of the guest governor A4 attack sequence from
-latch/guest/latch_guest_init.c:442-512 and latch/tools/verify_governor_qemu.py.
+guest/latch_guest_init.c:442-512 and tools/verify_governor_qemu.py.
 
 Scenario:
   1. 4 warmup heartbeats establish the High Performance (HP) rung.

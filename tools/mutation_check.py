@@ -209,6 +209,113 @@ def _transport_row_duplicated(text):
     return row + row
 
 
+def _asan_line_for_output(output):
+    """The `check-asan` compile line that BUILDS `output`, as it stands.
+
+    **WHY THIS IS DERIVED AND NOT A LITERAL.**  The sanitizer chain's
+    compile lines name every source of the binary they build, and that
+    list **grows** -- `latch_slog.c` joined the supervisor's line in the
+    A07 work, which silently invalidated two CI-EXPANSION-B mutations
+    whose anchors were literal strings spelling out the OLD list.  They
+    went **STALE**, the battery **SKIP**ped them, and a SKIP is a
+    failure of the battery: two properties that used to be proved
+    stopped being proved, and nothing in the tree noticed except the
+    battery itself.
+
+    A literal anchor on a list that is *designed* to grow is an anchor
+    that will go stale again.  So the anchor is FOUND by the property
+    the mutation is actually about -- *the line that builds THIS
+    binary* -- and the mutation removes a source from it.
+
+    The finder selects on the **`-o` target**, not on a source name,
+    because a source can be compiled by MORE THAN ONE line: `latch_slog.c`
+    is compiled both into the supervisor and into its own unit test, and
+    a mutation about the supervisor's chain must not land on the unit
+    test's line.  The `-o` argument is matched as a WHOLE token, so
+    `latchd` cannot match `latchd_test`.
+    """
+    def _fn(text):
+        needle = "-o $(BUILD_DIR)/asan/" + output
+        for line in text.splitlines(keepends=True):
+            if "$$ASAN_CC $$ASAN_FLAGS" not in line:
+                continue
+            idx = line.find(needle)
+            if idx < 0:
+                continue
+            # the `-o` argument must be the WHOLE token
+            tail = line[idx + len(needle):]
+            if tail and not tail[0].isspace():
+                continue
+            return line
+        return None
+    return _fn
+
+
+def _asan_line_without(output, victim):
+    """The `check-asan` compile line for `output`, with `victim` removed.
+
+    This is the MUTATION half of `_asan_line_for_output()`: it removes
+    the victim from that binary's own compile line, so the gate under
+    test sees a binary that is no longer built from that source.
+
+    The removal is done on the **token**, not on a substring, because a
+    substring removal could take `latchd.c` out of a longer name.  The
+    victim is removed together with its separating space, and the
+    function returns `None` when the victim is not on the line -- so a
+    mutation whose subject has left the chain is STALE and is reported
+    as such, rather than silently becoming a no-op that "passes".
+    """
+    def _fn(text):
+        line = _asan_line_for_output(output)(text)
+        if line is None:
+            return None
+        if victim not in line:
+            return None
+        return line.replace(" " + victim, "", 1)
+    return _fn
+
+
+def _asan_entry_for(text):
+    """The CI-EXPANSION-B mutation entry about the SUPERVISOR's source.
+
+    Located by its LABEL -- which is the battery's own table's key -- so
+    the anchor survives a rewrite of the entry's BODY.  The mutation
+    below then replaces the entry's DERIVED anchor with a LITERAL source
+    list, which is the defect that
+    `verify_mutation_anchors_are_not_brittle()` exists to catch.
+    """
+    marker = ("    (\"CI-EXPANSION-B: the supervisor's own source is no "
+              "longer compiled \"\n")
+    idx = text.find(marker)
+    if idx < 0:
+        return None
+    end = text.find("]),", idx)
+    if end < 0:
+        return None
+    return text[idx:end + len("]),")]
+
+
+def _asan_entry_brittle(text):
+    """The same entry, with its DERIVED anchor replaced by a LITERAL list.
+
+    A literal anchor on a source list that is DESIGNED TO GROW goes stale
+    the next time a source joins the chain -- which is exactly what
+    happened on 2026-11-30, when `latch_slog.c` joined the supervisor's
+    line and two CI-EXPANSION-B mutations were SKIPped.
+    """
+    entry = _asan_entry_for(text)
+    if entry is None:
+        return None
+    derived = ("     [(_asan_line_for_output(\"latchd\"),\n"
+               "       _asan_line_without(\"latchd\", \"latchd.c\"))]),")
+    if derived not in entry:
+        return None
+    literal = ("     [(\"$$ASAN_CC $$ASAN_FLAGS latchd.c latch_slog.c "
+               "governor_policy.c gov_gate_precheck.c\",\n"
+               "       \"$$ASAN_CC $$ASAN_FLAGS governor_policy.c\")]),")
+    return entry.replace(derived, literal, 1)
+
+
 d = None
 
 
@@ -2113,7 +2220,7 @@ MUTATIONS = [
      "(the signed datum is replaced by a compiled-in default -- and the "
      "default is the CPU THE SAFETY SUPERVISOR RUNS ON)",
      "qnx/latch_ingest.c",
-     [("    if (!latch_ingest_cpu_in_range(target_cpu, num_cpu)) {\n",
+     [("    if (!latch_cpu_in_range(target_cpu, num_cpu)) {\n",
        "    if (target_cpu >= num_cpu) {\n"
        "        target_cpu = (num_cpu > 1u) ? 1u : 0u;\n"
        "    }\n"
@@ -3259,28 +3366,28 @@ MUTATIONS = [
      "by the sanitizer chain, so a memory error in the file that parses "
      "untrusted frames and drives the plant is invisible to CI",
      "qnx/Makefile",
-     [("$$ASAN_CC $$ASAN_FLAGS latchd.c governor_policy.c",
-       "$$ASAN_CC $$ASAN_FLAGS governor_policy.c")]),
+     [(_asan_line_for_output("latchd"),
+       _asan_line_without("latchd", "latchd.c"))]),
 
     ("CI-EXPANSION-B: the ingest's own source is no longer compiled by "
      "the sanitizer chain, so the frame parser is never sanitized",
      "qnx/Makefile",
-     [("$$ASAN_CC $$ASAN_FLAGS latch_ingest.c governor_wire.c",
-       "$$ASAN_CC $$ASAN_FLAGS governor_wire.c")]),
+     [(_asan_line_for_output("latch-ingest"),
+       _asan_line_without("latch-ingest", "latch_ingest.c"))]),
 
     ("CI-EXPANSION-B: the operator tool's own source is no longer "
      "compiled by the sanitizer chain",
      "qnx/Makefile",
-     [("$$ASAN_CC $$ASAN_FLAGS latchctl.c latch_manifest.c",
-       "$$ASAN_CC $$ASAN_FLAGS latch_manifest.c")]),
+     [(_asan_line_for_output("latchctl"),
+       _asan_line_without("latchctl", "latchctl.c"))]),
 
     ("CI-EXPANSION-B: the IPC layer is no longer compiled by the "
      "sanitizer chain -- the source the supervisor LINKS is a different "
      "file from the ones it NAMES, so the derivation has to follow the "
      "object rules",
      "qnx/Makefile",
-     [("$$ASAN_CC $$ASAN_FLAGS latchd.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c latch_manifest.c latch_ipc.c -o $(BUILD_DIR)/asan/latchd",
-       "$$ASAN_CC $$ASAN_FLAGS latchd.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c latch_manifest.c -o $(BUILD_DIR)/asan/latchd")]),
+     [(_asan_line_for_output("latchd"),
+       _asan_line_without("latchd", "latch_ipc.c"))]),
 
     ("CI-EXPANSION-B: a NEW source file joins the supervisor and the "
      "sanitizer chain does not follow it -- the blind spot comes "
@@ -3476,6 +3583,127 @@ MUTATIONS = [
      "shared/latch_wire.h",
      [("#define LATCH_WIRE_FRAME_BYTES        32u",
        "#define LATCH_WIRE_FRAME_BYTES        36u")]),
+
+    # ===================== JUDGE-COMMANDS: THE JUDGE'S PATH ================
+    #
+    # `README.md`, `docs/DEVPOST_SUBMISSION.md` and `docs/DEMO_VIDEO_SCRIPT.md`
+    # carry the command blocks a judge is told to PASTE.  On 2026-11-30 those
+    # blocks prefixed every repository path with `latch/` -- as if the
+    # repository root directory were itself named `latch/` -- so 15 of the
+    # documented commands failed with exit 2 on a clean clone.
+    #
+    # The repository's own consistency gate could not see it: the text is
+    # well-formed, and a failure that only appears when the command is
+    # EXECUTED is invisible to a gate that only READS.  So the gate now
+    # RESOLVES the text instead, and this mutation puts the real defect
+    # back: the stale prefix, in the real document, at the real place.
+    #
+    # It is the REAL defect rather than a synthetic one on purpose: the
+    # gate exists because this exact text broke, and a mutation that
+    # reproduced a different text would be testing a different rule.
+    ("JUDGE-COMMANDS: the README prefixes a documented command with the "
+     "repository directory's own name, so a judge's paste fails with "
+     "exit 2 on a clean clone",
+     "README.md",
+     [("`python3 tools/consistency_check.py` (`qnx/Makefile` and",
+       "`python3 latch/tools/consistency_check.py` (`qnx/Makefile` and")]),
+
+    # ===================== SHIPPED-FILES: THE DOCUMENTATION SET ===========
+    #
+    # The CI blind-spot gate derives its obligations from the tree's own
+    # documentation, and the documentation set is the SHIPPED set -- the
+    # files git would publish -- and not the working directory's contents.
+    #
+    # The reason is a real, measured defect: the only file in the tree that
+    # mentioned `make clean` was `.agents/skills/aports-patch-creation/
+    # SKILL.md`, a file that is NOT in the repository at all (`.agents/` is
+    # in `.gitignore`).  The gate therefore demanded that CI run `make
+    # clean` -- green in CI, red on the author's workstation.  A gate whose
+    # verdict depends on the working directory is not a gate.
+    #
+    # The mutation forces the gate back onto the plain walk, and the
+    # CANARY that `make_scratch_copy` plants in a git-IGNORED path is the
+    # witness: the walk finds the canary's `make clean`, `clean` becomes
+    # an obligation, and the blind-spot gate fails.  The canary is PLANTED
+    # rather than inherited so the witness is the same on every machine.
+    ("SHIPPED-FILES: the documentation set becomes the working directory "
+     "again, so a local, git-IGNORED file creates a CI obligation that no "
+     "judge would ever see",
+     "tools/consistency_check.py",
+     [("    if proc is not None and proc.returncode == 0 and proc.stdout:",
+       "    if False and proc is not None and proc.returncode == 0 and proc.stdout:")]),
+
+    # ===================== FMEA: THE DERIVED DETECTION COLUMN ============
+    #
+    # `docs/FMEA-LITE.md` v1.0 rated EVERY failure mode as `D = 1`
+    # ("immediately & deterministically intercepted"), which is what put
+    # every RPN under 100 -- and which was not true of the system: a row
+    # detected by an offline hash-chain check is detected AFTER the
+    # incident, and a row detected by a deadline-overrun counter has no
+    # established bound on WHEN the miss occurs.
+    #
+    # The consequence was not a wrong table.  The A-Z checklist in
+    # `docs/plan/01_LATCH_WORKFLOW.md` reported **row L (Safety Engineering)
+    # as `PASS`** on the strength of "ASIL D / SIL 3 / Class C architectural
+    # alignment" and "all RPN < 100" -- a sentence a judge could quote as a
+    # compliance claim, which is exactly what this repository's own rules
+    # forbid.
+    #
+    # v2.0 DERIVES D from four detection classes and REPORTS the real
+    # distribution: seven of nine rows under the project's RPN < 100 goal,
+    # with FM-8 (180) and FM-9 (252) ABOVE it and their risk acceptance
+    # explicitly OPEN.
+    #
+    # Six rules, one mutation each.  Every mutation puts back a REAL
+    # defect -- the wrong bit number, the wrong arithmetic, the wrong
+    # class, the stale count, the compliance claim, the clean PASS -- so
+    # the gate is proved against the texts that actually broke.
+
+    ("FMEA: the CRC fault bit goes back to the number version 1.0 used, so "
+     "the document names a bit the shipped header does not define",
+     "docs/FMEA-LITE.md",
+     [("(`LATCH_FAULT_CRC`, **bit 1**)",
+       "(`LATCH_FAULT_CRC`, **bit 0**)")]),
+
+    ("FMEA: a row's RPN stops being the product of its own S, O and D, so "
+     "the number in the table is one nobody can recompute",
+     "docs/FMEA-LITE.md",
+     [("no established bound on \"when\". | 4 | **252** |",
+       "no established bound on \"when\". | 4 | **250** |"),
+      ("**2 of 9** — **FM-8 (180)**, **FM-9 (252)**",
+       "**2 of 9** — **FM-8 (180)**, **FM-9 (250)**")]),
+
+    ("FMEA: a row's detection class no longer agrees with its D, so the "
+     "Detection column is a rating again instead of a derivation",
+     "docs/FMEA-LITE.md",
+     [("| **O** — the detection is the **offline** hash-chain check",
+       "| **P** — the detection is the **offline** hash-chain check")]),
+
+    ("FMEA: the conclusion's denominator stops being the table's own row "
+     "count, so the reported distribution is about some other table",
+     "docs/FMEA-LITE.md",
+     [("| RPN $\\ge 100$ | **2 of 9** — **FM-8 (180)**, **FM-9 (252)** |",
+       "| RPN $\\ge 100$ | **2 of 7** — **FM-8 (180)**, **FM-9 (252)** |")]),
+
+    ("FMEA: the A-Z checklist puts the compliance-class sentence back, so "
+     "a judge reading the checklist row gets an ASIL/SIL/Class claim",
+     "docs/plan/01_LATCH_WORKFLOW.md",
+     [("**No ASIL, SIL or Class is claimed, assigned or implied.**",
+       "**ASIL D / SIL 3 / Class C architectural alignment.**")]),
+
+    ("FMEA: the A-Z checklist reports Safety Engineering as a clean PASS "
+     "again, over a risk acceptance the FMEA itself leaves OPEN",
+     "docs/plan/01_LATCH_WORKFLOW.md",
+     [("| **PART** | `docs/FMEA-LITE.md` v2.0.",
+       "| **PASS** | `docs/FMEA-LITE.md` v2.0.")]),
+
+    ("FMEA: a document claims that all the RPNs are under the goal again, "
+     "which is the sentence the old checklist quoted",
+     "docs/plan/01_LATCH_WORKFLOW.md",
+     [("**The achieved distribution is 7 of 9 rows under the project's "
+       "RPN < 100 goal;",
+       "**All RPN < 100 (all RPN < 100); the achieved distribution is 7 of "
+       "9 rows under the project's RPN < 100 goal;")]),
     # ===================== PLAIN-CONSOLE: THE CONSOLE DISCIPLINE ==========
     #
     # The plain v1 profile shipped with its nine phase markers printed
@@ -4119,6 +4347,692 @@ MUTATIONS = [
      "guest/latch_action.h",
      [("    uint32_t unit_id;\n} latch_wire_v2_t;",
        "    uint32_t unit_id;\n    uint8_t  padding;\n} latch_wire_v2_t;")]),
+
+    # ===================== FZ-01: THE AXIS SPAN ===========================
+    #
+    # The span is `max - min`, derived from the SIGNED bounds, and two
+    # int32 bounds can be 2^32 - 1 counts apart.  Stored in an int32 and
+    # computed in 32 bits, that subtraction OVERFLOWS a signed integer --
+    # UNDEFINED behaviour, which UBSan traps:
+    #
+    #   runtime error: signed integer overflow:
+    #     2147483647 - -2147483648 cannot be represented in type 'int32_t'
+    #
+    # and which a wrapping build turns into a span that is not the span.
+    #
+    # Three rules, three mutations: the field is 64 bits; the subtraction
+    # is widened on BOTH operands; and an axis whose bounds run the wrong
+    # way is INADMISSIBLE rather than carried as a negative span.
+
+    ("FZ-01: the axis span goes back to 32 bits, so a full-range axis "
+     "overflows a signed integer and the span that survives is not the span",
+     "qnx/latch_manifest.h",
+     [("    int64_t  fullscale_counts_span;", "    int32_t  fullscale_counts_span;")]),
+
+    ("FZ-01: only ONE operand of the span subtraction is widened, so the "
+     "arithmetic is still done in 32 bits -- a 64-bit FIELD alone does not "
+     "fix an overflow in the EXPRESSION",
+     "qnx/latch_manifest.c",
+     [("                        (int64_t)out_m->axes[idx].max - (int64_t)out_m->axes[idx].min;",
+       "                        (int64_t)out_m->axes[idx].max - out_m->axes[idx].min;")]),
+
+    ("FZ-01: an axis with INVERTED bounds is accepted, so the span is "
+     "negative and the actuator's counts-per-unit calibration is derived "
+     "from a number that describes no plant",
+     "qnx/latch_manifest.c",
+     [("            if (m->axes[i].min > m->axes[i].max) {",
+       "            if (0) {")]),
+
+    # ===================== PM-01: THE CPU THE CONTRACT NAMES ===============
+    #
+    # The safety supervisor pins its decision loop to the CPU the SIGNED
+    # contract names.  When that CPU did not exist, the pin answered by
+    # MOVING the supervisor to CPU 0 -- the CPU the safety supervisor runs
+    # on -- and reported SUCCESS.  The unprivileged bridge had the same
+    # shape with a different fallback: CPU 1, or CPU 0 on a single-CPU
+    # platform.
+    #
+    # The rule now lives in ONE shipped header (`qnx/latch_cpu.h`) that
+    # BOTH callers use, because two copies of one rule are two sources of
+    # truth -- and the supervisor's copy had the worse fallback.
+    #
+    # Four rules, four mutations: the supervisor refuses; the bridge calls
+    # the shared rule; there is only ONE copy of the rule; and the rule is
+    # in the regression suite.
+
+    ("PM-01: the supervisor's pin substitutes CPU 0 for the CPU the signed "
+     "contract names, and reports SUCCESS -- and CPU 0 is the CPU the "
+     "safety supervisor runs on",
+     "qnx/latchd.c",
+     [("    if (!latch_cpu_in_range(cpu_index, num_cpu)) {\n        return -EINVAL;\n    }",
+       "    if (!latch_cpu_in_range(cpu_index, num_cpu)) {\n        cpu_index = 0u;\n    }")]),
+
+    ("PM-01: the bridge stops using the SHARED CPU rule and answers the "
+     "question itself, so the two callers can disagree about whether the "
+     "signed CPU exists",
+     "qnx/latch_ingest.c",
+     [("    if (!latch_cpu_in_range(target_cpu, num_cpu)) {",
+       "    if (target_cpu >= num_cpu) {")]),
+
+    ("PM-01: the ingest's header grows its OWN copy of the CPU rule, so "
+     "there are two rules and the supervisor's copy can drift away from "
+     "the bridge's",
+     "qnx/latch_ingest_start.h",
+     [('#include "latch_cpu.h"',
+       '#include "latch_cpu.h"\n\n'
+       'static inline bool latch_ingest_cpu_in_range(unsigned int cpu,\n'
+       '                                             unsigned int num_cpu) {\n'
+       '    return (num_cpu > 0u) && (cpu < num_cpu);\n'
+       '}')]),
+
+    ("PM-01: the CPU rule's host test is out of the regression suite, so "
+     "the rule that decides whether the signed CPU exists is nobody's "
+     "business",
+     "qnx/Makefile",
+     [("\t$(MAKE) --no-print-directory latch-cpu-check\n", "")]),
+
+    # ===================== PM-02: THE CLOCK RATE ==========================
+    #
+    # The supervisor converts a cycle delta into nanoseconds with the
+    # platform's cycle rate.  When the platform reported a rate of ZERO,
+    # the code answered by ASSUMING 1 GHz -- and every latency reported
+    # afterwards was converted with a rate the platform never claimed.  The
+    # error was in the direction that HIDES the miss: a 1 GHz assumption on
+    # a 100 MHz part reports a latency 10x SMALLER than the real one.
+    #
+    # Four rules, four mutations: the zero rate is REFUSED; the decision's
+    # zero value is the refusal; every call site ACTS on the decision; and
+    # the rule is in the regression suite.
+
+    ("PM-02: the platform's zero cycle rate is answered with a 1 GHz "
+     "DEFAULT, so every latency is converted with a rate the platform "
+     "never claimed -- and the error HIDES the miss",
+     "qnx/latchd.c",
+     [("        g_cycles_per_sec = 0;\n        return latch_clock_rate_errno(decision);",
+       "        g_cycles_per_sec = 1000000000ULL;\n        return 0;")]),
+
+    ("PM-02: the decision enum's ZERO value becomes the ALLOW, so a "
+     "decision variable that was never assigned starts the supervisor",
+     "qnx/latch_clock.h",
+     [("    LATCH_CLOCK_RATE_REFUSE_UNKNOWN = 0,\n"
+       "    /* The platform reported a usable cycle rate. */\n"
+       "    LATCH_CLOCK_RATE_OK             = 1,",
+       "    LATCH_CLOCK_RATE_OK             = 0,\n"
+       "    /* The platform reported a usable cycle rate. */\n"
+       "    LATCH_CLOCK_RATE_REFUSE_UNKNOWN = 1,")]),
+
+    ("PM-02: a call site DISCARDS the clock-rate decision, so the daemon "
+     "asks the platform for a rate and ignores the answer",
+     "qnx/latchd.c",
+     [("        const int clock_rc = latch_time_init();\n"
+       "        if (clock_rc != 0) {\n"
+       "            fprintf(stderr,\n"
+       "                    \"latchd: FATAL: the platform did not report a usable \"\n"
+       "                    \"cycle rate (%d), so the supervisor cannot report a \"\n"
+       "                    \"decision latency; refusing to run (Fail-Closed)\\n\",\n"
+       "                    clock_rc);\n"
+       "            return EXIT_FAILURE;\n"
+       "        }",
+       "        (void)latch_time_init();")]),
+
+    ("PM-02: the clock-rate rule's host test is out of the regression "
+     "suite, so the rule that decides whether the platform's rate is "
+     "usable is nobody's business",
+     "qnx/Makefile",
+     [("\t$(MAKE) --no-print-directory latch-clock-check\n", "")]),
+
+    # ===================== FZ-02/FZ-03: THE FUZZ HARNESS ==================
+    #
+    # The old harness counted every non-zero exit as a "fail-closed reject"
+    # -- so an ACCEPT of a manifest that had to be rejected was counted as
+    # a SUCCESS -- and it wrote its mutants WITHOUT the sidecar the loader
+    # requires, so every mutant died at the sidecar gate and the campaign
+    # measured the sidecar gate instead of the parser.
+    #
+    # Six rules, six mutations: the matching sidecar; the positive
+    # control; the wrong-sidecar negative control; the separate counters;
+    # the must-reject refusal; and the MUST_REJECT set's membership.
+
+    ("FZ-02: the harness stops writing the MATCHING sidecar, so every "
+     "mutant dies at the sidecar gate and the campaign measures the "
+     "sidecar gate instead of the parser",
+     "tools/fuzz_manifest.py",
+     [("            # THE SIDECAR MATCHES THE MUTANT, so the parser is reached.\n"
+       "            write_sidecar(tmp_path, hashlib.sha256(fuzzed_bytes).hexdigest())\n",
+       "")]),
+
+    ("FZ-03: the POSITIVE control's verdict is no longer REQUIRED to be an "
+     "accept, so the harness cannot tell an accept from a reject and every "
+     "count it reports is meaningless",
+     "tools/fuzz_manifest.py",
+     [('        if positive_verdict != "accept":', '        if False:')]),
+
+    ("FZ-02: the WRONG-SIDECAR negative control's verdict is no longer "
+     "REQUIRED to be a reject, so the harness cannot prove that the "
+     "sidecar gate is live and the campaign's rejects prove nothing",
+     "tools/fuzz_manifest.py",
+     [('        if negative_verdict != "reject":', '        if False:')]),
+
+    ("FZ-03: the must-reject ACCOUNTING stops consulting the MUST_REJECT "
+     "set, so an ACCEPT of a mutant that had to be rejected is counted as a "
+     "PASS -- which is exactly the confusion the old harness had",
+     "tools/fuzz_manifest.py",
+     [("    if strategy not in MUST_REJECT:\n"
+       "        return None\n",
+       "    if False:\n"
+       "        return None\n")]),
+
+    ("FZ-03: the must-reject ACCOUNTING reports a violation for EVERY "
+     "verdict, so a mutant that was correctly REJECTED is counted as a "
+     "violation -- the harness would fail on CORRECT behaviour",
+     "tools/fuzz_manifest.py",
+     [("    if verdict != \"accept\":\n"
+       "        return None\n",
+       "    if False:\n"
+       "        return None\n")]),
+
+    ("FZ-03: the must-reject ACCOUNTING never reports anything, so an "
+     "ACCEPT of a mutant that had to be rejected is counted as a PASS",
+     "tools/fuzz_manifest.py",
+     [("    if strategy not in MUST_REJECT:\n"
+       "        return None\n",
+       "    if True:\n"
+       "        return None\n")]),
+
+    ("FZ-03: the CAMPAIGN stops calling the must-reject accounting, so the "
+     "function still refuses but nothing ever asks it -- a wired check and "
+     "a dead one look the same in the source",
+     "tools/fuzz_manifest.py",
+     [("                violation = fuzz_must_reject_violation(strategy, verdict)\n"
+       "                if violation is not None:\n",
+       "                violation = None\n"
+       "                if violation is not None:\n")]),
+
+    ("FZ-02: the sidecar is written with the BASE manifest's digest instead "
+     "of the MUTANT's, so the mutant is refused at the sidecar gate and "
+     "the campaign measures the sidecar gate instead of the parser",
+     "tools/fuzz_manifest.py",
+     [("            write_sidecar(tmp_path, hashlib.sha256(fuzzed_bytes).hexdigest())\n"
+       "\n"
+       "            proc = run_verify(latchctl, tmp_path)\n",
+       "            write_sidecar(tmp_path, hashlib.sha256(base_text.encode(\"utf-8\")).hexdigest())\n"
+       "\n"
+       "            proc = run_verify(latchctl, tmp_path)\n")]),
+
+    ("FZ-03: the crash counter stops failing the campaign, so a mutant "
+     "that KILLS the parser is counted as a rejection",
+     "tools/fuzz_manifest.py",
+     [("    if crashes > 0:", "    if False:")]),
+
+    ("FZ-03: `byte_corruption` joins the MUST_REJECT set, so the harness "
+     "fails on a legitimately admissible mutant -- a flipped byte can land "
+     "on whitespace and leave the document perfectly valid",
+     "tools/fuzz_manifest.py",
+     [('    "boundary_values",\n})', '    "boundary_values",\n    "byte_corruption",\n})')]),
+
+    # ===================== A06: THE PRIORITY-CLAIM LINTER =================
+    #
+    # The review's banned-term list includes `first`, and it ALSO says the
+    # list is "not mechanically enforceable" as written: a blanket lint for
+    # the bare token matches 114 shipped occurrences -- "first frame",
+    # "first guest boot" -- and none of them is a priority claim.  So the
+    # linter matches the CLAIM-BEARING shape, and the shapes that are
+    # legitimate carry an exempt marker.
+    #
+    # Eight mutations, one per rule: the naive `first` rule comes back; a
+    # shipped document makes the banned claim; the exemption is looked for
+    # in the MATCH instead of the SENTENCE; the required row is deleted;
+    # the required row's pattern stops matching; a row loses its reason; a
+    # row duplicates another row's id; and a row's pattern stops compiling.
+
+    ("A06: the `first` pattern goes back to the BARE TOKEN, so the linter "
+     "matches 114 ordinary uses of the word and the rule gets switched off "
+     "within a day",
+     "tools/claim_lint.tsv",
+     [("CLM-FIRST-PRIORITY\t\\bfirst\\s+(?:ever\\b|to\\s+(?:be|move|actuate|claim(?:ing)?|ship(?:ping)?|deliver(?:ing)?|offer(?:ing)?|deploy(?:ing)?|bring(?:ing)?)\\b)",
+       "CLM-FIRST-PRIORITY\t\\bfirst\\b")]),
+
+    ("A06: a shipped document makes the over-claiming tagline -- the exact "
+     "defect the linter was written for, and the one that survived the "
+     "first four edits to the tagline",
+     "docs/DEVPOST_SUBMISSION.md",
+     [("## What It Does: \"The AI may propose. Only QNX decides.\"",
+       "## What It Does: \"The AI May Propose. Only QNX May Move.\"")]),
+
+    ("A06: the exemption is looked for in the MATCHED TEXT instead of in "
+     "the SENTENCE that carries it, so a denial can no longer excuse the "
+     "claim it shares a sentence with",
+     "tools/consistency_check.py",
+     [("                sent = _sentence_at(text, m.start()).lower()",
+       "                sent = m.group(0).lower()")]),
+
+    ("A06: the REQUIRED row is deleted from the register, so the project's "
+     "core claim can be satisfied by DELETING it",
+     "tools/claim_lint.tsv",
+     [("CLM-TAGLINE-APPROVED\tThe AI may propose\\. Only QNX decides\\.",
+       "CLM-TAGLINE-DROPPED\tThe AI may propose\\. Only QNX decides\\.")]),
+
+    ("A06: the REQUIRED row's pattern stops matching the approved tagline, "
+     "so the tagline can be reworded into an over-claim without the gate "
+     "noticing",
+     "tools/claim_lint.tsv",
+     [("CLM-TAGLINE-APPROVED\tThe AI may propose\\. Only QNX decides\\.",
+       "CLM-TAGLINE-APPROVED\tThe AI proposes\\. Only QNX acts\\.")]),
+
+    ("A06: a row carries NO PROSE REASON, so a banned claim becomes a "
+     "policy nobody can audit",
+     "tools/claim_lint.tsv",
+     [("# claim_id\tpattern\texempt-markers\treason",
+       "# claim_id\tpattern\texempt-markers\treason\n"
+       "CLM-EMPTY-REASON\t\\bempty\\b\t\t")]),
+
+    ("A06: a row takes another row's id, so two claims are governed by one "
+     "policy and one of them is no longer governed at all",
+     "tools/claim_lint.tsv",
+     [("CLM-NEVER-MISSES\t", "CLM-FIRST-PRIORITY\t")]),
+
+    ("A06: a row's pattern stops compiling, so the claim it governs is "
+     "silently no longer checked",
+     "tools/claim_lint.tsv",
+     [("CLM-NEVER-MISSES\t\\bnever\\s+miss(?:es)?\\b",
+       "CLM-NEVER-MISSES\t\\bnever\\s+miss(?:es)?\\b(")]),
+
+    # ===================== A07: THE SUPERVISOR'S DIAGNOSTICS ================
+    #
+    # The supervisor runs at SCHED_FIFO 63, at 1 kHz, on the CPU the SIGNED
+    # contract names.  Two things about a diagnostic on that thread are
+    # safety facts, and neither was enforced anywhere before this:
+    #
+    #   1. THE WRITE MUST BE BOUNDED.  The installed QNX SDP 8.0
+    #      `sys/slog2.h` says of `slog2_register()`: "A maximum number of
+    #      retries when writing to the buffer can be specified via
+    #      slog2_register() by passing the SLOG2_LIMIT_RETRIES flag and
+    #      setting the number of retries desired ... By default, there is
+    #      no limit."  So the DEFAULT is an unbounded retry -- an unbounded
+    #      spin inside a safety-critical decision loop -- and the bounded
+    #      behaviour has to be ASKED FOR.
+    #
+    #   2. THE DIAGNOSTIC MUST NOT BECOME A FLOOD.  A line per tick is
+    #      1000 lines a second, which drowns the buffer and hides the
+    #      event that matters.
+    #
+    # FOURTEEN mutations, one per rule of the gate
+    # `verify_slog_diagnostics_are_bounded()`:
+    #
+    #   1. the `SLOG2_LIMIT_RETRIES` flag is dropped;
+    #   2. the registration uses the TWO-argument form, which does not
+    #      exist in SDP 8.0;
+    #   3. the handles ARRAY becomes a single handle;
+    #   4. the retry bound becomes a spin;
+    #   5. the named bound is never assigned to the registration;
+    #   6. the severity assertion is removed;
+    #   7. the idle path returns early again;
+    #   8. the call site decides for itself (the policy leaks back out);
+    #   9. a second call site appears;
+    #  10. the target's registration failure becomes fatal;
+    #  11. the host build stops registering the channel;
+    #  12. `-lslog2` lands on the host-simulation link line;
+    #  13. the module leaves the sanitizer chain;
+    #  14. the shipped test's flood assertion is removed or INVERTED.
+
+    ("A07: the `SLOG2_LIMIT_RETRIES` flag is dropped, so the write retries "
+     "WITHOUT LIMIT -- an unbounded spin inside the SCHED_FIFO 63 decision "
+     "loop, which is the platform's documented DEFAULT",
+     "qnx/latch_slog.c",
+     [("    if (slog2_register(&config, handles, SLOG2_LIMIT_RETRIES) != 0) {",
+       "    if (slog2_register(&config, handles, 0u) != 0) {")]),
+
+    ("A07: the registration uses the TWO-argument form, which does not "
+     "exist in the installed SDP 8.0 (`config`, `handles`, `flags`)",
+     "qnx/latch_slog.c",
+     [("    if (slog2_register(&config, handles, SLOG2_LIMIT_RETRIES) != 0) {",
+       "    if (slog2_register(&config) != 0) {")]),
+
+    ("A07: the handles ARRAY becomes a single handle, so the registration is "
+     "not being called with the `slog2_buffer_t[]` its signature requires",
+     "qnx/latch_slog.c",
+     [("    slog2_buffer_t handles[SLOG2_MAX_BUFFERS];",
+       "    slog2_buffer_t handles;")]),
+
+    ("A07: the retry bound becomes a SPIN (64 retries), so the diagnostic's "
+     "worst case on the safety core is no longer a bound",
+     "qnx/latch_slog.c",
+     [("#define LATCH_SLOG_MAX_RETRIES 2u",
+       "#define LATCH_SLOG_MAX_RETRIES 64u")]),
+
+    ("A07: the named bound is never assigned to the registration's "
+     "`max_retries` field, so the named quantity is not the bound in force",
+     "qnx/latch_slog.c",
+     [("    config.max_retries = LATCH_SLOG_MAX_RETRIES;",
+       "    config.max_retries = 0u;")]),
+
+    ("A07: the severity assertion is removed, so the shipped header's copy "
+     "of the platform's severities can rot into a lie -- a line that says "
+     "CRITICAL and is filed as INFO",
+     "qnx/latch_slog.c",
+     [('_Static_assert(LATCH_SLOG_SEV_CRITICAL == SLOG2_CRITICAL,\n'
+       '               "LATCH_SLOG_SEV_CRITICAL must equal SLOG2_CRITICAL");\n',
+       "")]),
+
+    ("A07: the idle path returns early again, so the idle tick never "
+     "reaches the diagnostic and the module's edge detection is computed "
+     "against a tick that is two ticks old",
+     "qnx/latchd.c",
+     [("        slog_snap.rung_after  = (uint8_t)st->gov_ladder.rung;\n"
+       "        goto tick_epilogue;",
+       "        slog_snap.rung_after  = (uint8_t)st->gov_ladder.rung;\n"
+       "        return;\n"
+       "        goto tick_epilogue;")]),
+
+    ("A07: the call site decides for itself (`latch_slog_event_for()` at the "
+     "call site), so the policy is spread across every future call site and "
+     "a new one could forget it",
+     "qnx/latchd.c",
+     [("    slog_snap.tick = st->tick;",
+       "    slog_snap.tick = st->tick;\n"
+       "    if (latch_slog_event_for(&slog_snap, &slog_snap) !=\n"
+       "        LATCH_SLOG_EVENT_NONE) { /* MUTATED: the call site decides */ }")]),
+
+    ("A07: a SECOND call site appears, so the module is called twice per "
+     "tick and every event is counted twice",
+     "qnx/latchd.c",
+     [("    slog_snap.tick = st->tick;",
+       "    slog_snap.tick = st->tick;\n"
+       "    latch_slog_tick(&slog_snap);")]),
+
+    ("A07: the target treats a FAILED registration as FATAL, so a machine "
+     "whose logging is misconfigured refuses to protect the plant -- which "
+     "protects nothing and costs the plant its protection",
+     "qnx/latchd.c",
+     [("    if (latch_slog_init() != 0) {\n"
+       "        fprintf(stderr,\n"
+       "                \"latchd: WARNING: slog2 registration failed; the live \"\n"
+       "                \"diagnostic channel is OFF (the evidence tape and the \"\n"
+       "                \"governor event ring are unaffected)\\n\");\n"
+       "    }",
+       "    if (latch_slog_init() != 0) {\n"
+       "        fprintf(stderr,\n"
+       "                \"latchd: FATAL: slog2 registration failed; refusing to run\\n\");\n"
+       "        return EXIT_FAILURE;\n"
+       "    }")]),
+
+    ("A07: the host-simulation build stops registering the channel, so the "
+     "registration is only exercised on one of the two platforms -- and the "
+     "one it rots on is the one every contributor builds",
+     "qnx/latchd.c",
+     [("    (void)latch_slog_init();",
+       "    /* MUTATED: the host build no longer registers the channel */")]),
+
+    ("A07: `-lslog2` lands on the HOST-SIMULATION link line, so the build "
+     "every contributor runs fails to link -- and the failure would be on "
+     "the host build rather than on the target",
+     "qnx/Makefile",
+     [("ifeq ($(TARGET),host-sim)\n"
+       "    SLOG2_LDFLAGS :=\n"
+       "else ifeq ($(TARGET),native)",
+       "ifeq ($(TARGET),host-sim)\n"
+       "    SLOG2_LDFLAGS := -lslog2\n"
+       "else ifeq ($(TARGET),native)")]),
+
+    ("A07: the module leaves the SANITIZER chain, so a memory error in the "
+     "supervisor's diagnostic sink is not covered by the chain that runs "
+     "the pipeline under ASan/UBSan",
+     "qnx/Makefile",
+     [(_asan_line_for_output("latchd"),
+       _asan_line_without("latchd", "latch_slog.c"))]),
+
+    ("A07: the shipped test's flood assertion is INVERTED, so the tree's own "
+     "suite would pass with a flood and read like a proof of the opposite",
+     "qnx/latch_slog_test.c",
+     [("        check(latch_slog_event_count() == 1ul,",
+       "        check(latch_slog_event_count() != 1ul,")]),
+
+    # ===================== A14: THE PRODUCT SEPARATION ====================
+    #
+    # Five different things are called "QNX".  This project uses two of
+    # them (the STANDARD SDP 8.0 and the STANDARD Hypervisor 8.0) and is
+    # not any of the other three (QNX OS for Safety, QNX Hypervisor for
+    # Safety, and QNX Black Channel Communications Technology).  QNX sells
+    # all five, and the last of them is a **certified Black Channel
+    # product** -- so the fastest way to turn this prototype into a false
+    # claim is to let a reader believe that the repository's own CRC-32 +
+    # sequence + epoch "black channel" IS that product, or that a
+    # non-commercial prototype on the free tier is a safety-qualified
+    # system.
+    #
+    # FOUR mutations, one per rule of the gate
+    # `verify_notice_agrees_with_the_tree()`'s product-separation half:
+    #
+    #   1. a safety product's NAME is dropped from its own row, so the
+    #      denial that remains elsewhere in the NOTICE is no longer a
+    #      DISPOSITION -- it is an omission with a disclaimer attached;
+    #   2. a safety product's disposition is flipped to `USED`;
+    #   3. the statement that the project's own pattern is NOT QBCCT is
+    #      removed;
+    #   4. the TREE conflates the two: a shipped document puts "black
+    #      channel" and a certification claim on the same line.
+
+    ("A14: a safety product's NAME is dropped from its own row, so the "
+     "denial that remains elsewhere in the NOTICE is no longer a "
+     "DISPOSITION -- it is an omission with a disclaimer attached",
+     "NOTICE",
+     [("| **QNX OS for Safety** | a **separate licensed** product, "
+       "pre-certified by TÜV Rheinland to ISO 26262 ASIL D / IEC 61508 "
+       "SIL 3 / IEC 62304 Class C | **NOT USED, NOT LICENSED, NOT "
+       "ASSESSED** |",
+       "| **the safety-certified QNX operating system product** | a "
+       "**separate licensed** product, pre-certified by TÜV Rheinland to "
+       "ISO 26262 ASIL D / IEC 61508 SIL 3 / IEC 62304 Class C | **NOT "
+       "USED, NOT LICENSED, NOT ASSESSED** |")]),
+
+    ("A14: a safety product's disposition is flipped to `USED`, so the "
+     "NOTICE now says this project uses the Black Channel product it "
+     "explicitly does not use",
+     "NOTICE",
+     [("| **QNX Black Channel Communications Technology (QBCCT)** | a "
+       "**separate licensed** BlackBerry QNX product: an ISO 26262 ASIL "
+       "D-certified Black Channel safety layer | **NOT USED, NOT LICENSED, "
+       "NOT ASSESSED** |",
+       "| **QNX Black Channel Communications Technology (QBCCT)** | a "
+       "**separate licensed** BlackBerry QNX product: an ISO 26262 ASIL "
+       "D-certified Black Channel safety layer | **USED** |")]),
+
+    ("A14: the statement that the project's own 'black channel' pattern is "
+     "NOT QBCCT is removed, so a reader who has just been told that QNX "
+     "sells a certified Black Channel product will assume they are the "
+     "same thing",
+     "NOTICE",
+     [('**THE "BLACK CHANNEL" IN THIS REPOSITORY IS LATCH\'S OWN PATTERN, '
+       'AND IT IS\nNOT QBCCT.**',
+       '**THE "BLACK CHANNEL" IN THIS REPOSITORY IS LATCH\'S OWN PATTERN, '
+       'AND IT IS\nA QNX PRODUCT.**')]),
+
+    ("A14: the TREE conflates the two -- a shipped document puts 'black "
+     "channel' and a certification claim on the same line, which is "
+     "exactly the over-claim the product separation exists to prevent",
+     "README.md",
+     [("proposes 32-byte motion frames over an unprivileged virtio-console "
+       "black channel.",
+       "proposes 32-byte motion frames over an unprivileged virtio-console "
+       "black channel, and that channel follows the QBCCT safety layer.")]),
+
+    # ===================== A03: THE EVIDENCE BUNDLE =======================
+    #
+    # The archive under `docs/evidence/` is the project's TARGET PROOF --
+    # a judge without a QNX SDP licence cannot rebuild the IFS -- so the
+    # transcripts are what every on-target claim rests on.  The A03 work
+    # gives every artefact a detached SHA-256 and binds the captures to
+    # the source revision that produced them, and the gate
+    # `verify_evidence_bundle_is_live()` proves the story is LIVE.
+    #
+    # **EVERY MUTATION BELOW IS WRITTEN AGAINST A DEFECT THAT WAS REALLY
+    # MEASURED WHILE THE TOOL WAS BEING WRITTEN**, not against a
+    # hypothetical:
+    #
+    #   1. the tool listed the sidecars as ARTEFACTS, so every sidecar got
+    #      a sidecar OF ITS OWN -- 73 artefacts became 146, and a second
+    #      run would have made it worse.  The archive AMPLIFIED instead of
+    #      converging;
+    #   2. the first build did not PRUNE a stale sidecar, so a sidecar
+    #      whose artefact was gone survived -- a promise the reader cannot
+    #      check;
+    #   3. the derivation's DIGEST rule alone named the newest commit in
+    #      the history -- `dce5514`, written 55 MINUTES AFTER the capture
+    #      it contains -- so the archive was bound to a source state that
+    #      did not exist when the measurement was taken;
+    #   4. the blob index advanced past the header only for NON-BLOBS, so
+    #      every commit's and tree's payload was read as the next
+    #      object's header.  The stream desynchronised at the first
+    #      non-blob and the derivation found "no commit carrying the
+    #      recorded digests" even though two did;
+    #   5. the capture's local timestamp was read in the RUNNING MACHINE's
+    #      zone, so the derivation gave one answer on the author's
+    #      workstation and a different one on a UTC CI runner -- and a
+    #      derivation that only works on the machine that produced the
+    #      evidence is a recollection, not a derivation;
+    #   6. the self-test's restore read the ALREADY-REBOUND scratch path
+    #      and copied the mutated file onto itself
+    #      (`shutil.SameFileError`), and its print statement had a
+    #      `victor2`/`victim2` typo -- two real defects in the thing that
+    #      was supposed to be the proof;
+    #   7. the run manifest's binding is a CLAIM, and a claim that is not
+    #      checked against the history is an assertion.  Here it was
+    #      rewritten to a revision that came AFTER the archive commit --
+    #      which is exactly what the graph constraint exists to forbid;
+    #   8. the derivation's CANDIDATE SET has to be inside the archive
+    #      commit's own history.  This repository HAS other branches
+    #      (`refs/landing/commit6` … `commit9`) whose commits are OLDER
+    #      than the capture and which carry the recorded signed contract,
+    #      so the bound is checkable -- and checking the ANSWER alone is
+    #      not enough, because in this checkout the newest commit at or
+    #      before the capture is ALSO an ancestor of the archive commit,
+    #      so the two constraints MASK each other.
+
+    ("A03: the tool bundles the SIDECARS as artefacts, so every sidecar "
+     "gets a sidecar of its own and the archive amplifies instead of "
+     "converging",
+     "tools/evidence_bundle.py",
+     [("            if fn.endswith(SIDECAR_SUFFIX):\n"
+       "                # the bundle's own output -- see (3) above.\n"
+       "                continue\n",
+       "")]),
+
+    ("A03: the build no longer PRUNES a stale sidecar, so a sidecar whose "
+     "artefact is gone survives -- a promise the reader cannot check",
+     "tools/evidence_bundle.py",
+     [("            os.remove(os.path.join(ARCHIVE_DIR, rel))",
+       "            pass  # MUTATION: the stale-sidecar prune is removed")]),
+
+    ("A03: the derivation's TIMESTAMP constraint is removed, so the archive "
+     "is bound to the newest commit in the history -- which was written 55 "
+     "minutes AFTER the capture it contains",
+     "tools/evidence_bundle.py",
+     [("        if cap_epoch is None or (ce is not None and ce <= cap_epoch):",
+       "        if True:  # MUTATION: the timestamp constraint is removed")]),
+
+    ("A03: the blob index does not skip the object BODY, so the stream "
+     "desynchronises at the first non-blob and the derivation finds "
+     "nothing",
+     "tools/evidence_bundle.py",
+     [("        pos = nl + 1 + size + 1",
+       "        pos = nl + 1  # MUTATION: the body is not skipped")]),
+
+    ("A03: the capture's local timestamp is read in the RUNNING MACHINE's "
+     "zone again, so the derivation gives one answer on the author's "
+     "workstation and a different one on a UTC CI runner",
+     "tools/evidence_bundle.py",
+     [("        return int(calendar.timegm(naive_local.timetuple())) - int(utc_offset)",
+       "        return int(time.mktime(naive_local.timetuple()))  # MUTATION: "
+       "the running machine's zone")]),
+
+    ("A03: the self-test stops MUTATING, so it no longer proves the "
+     "bundle's verifier can fail -- and a test that asserts nothing still "
+     "says PASS",
+     "tools/evidence_bundle.py",
+     [("            off = _mutate_one_byte(os.path.join(scratch, victim))",
+       "            off = -1  # MUTATION: the one-byte mutation is removed")]),
+
+    ("A03: the run manifest's binding is rewritten to a revision that came "
+     "AFTER the commit that added the canonical transcript, so the archive "
+     "claims a source state that did not exist when it was captured",
+     "docs/evidence/bundle/RUN-MANIFEST.md",
+     [("e0216c0bff5893ee74e2ac2b19e06517c8302bff",
+       "49e0b79afa9409c9bc55028e435d4d65c5b933e7", "all")]),
+
+    ("A03: the derivation's CANDIDATE SET leaves the archive commit's own "
+     "history and stops requiring the guest image's digest, so a commit "
+     "from ANOTHER branch can be weighed as the archive's source",
+     "tools/evidence_bundle.py",
+     [('    rc, out = git("rev-list", "--topo-order", "--reverse", ac)',
+       '    rc, out = git("rev-list", "--topo-order", "--reverse", "--all")'),
+      ("    return (seen.get(gpath) in guest_shas) and (seen.get(mpath) in manifest_shas)",
+       "    return (seen.get(mpath) in manifest_shas)  # MUTATION: the guest "
+       "image's digest is not required")]),
+
+    # ===================== BRITTLE-ANCHOR: THE ANCHORS =====================
+    #
+    # On 2026-11-30 the A07 work added `latch_slog.c` to the supervisor's
+    # `check-asan` compile line, and two CI-EXPANSION-B mutations whose
+    # anchors spelled out that line's source list as a LITERAL went
+    # STALE.  The battery SKIPped them -- and a SKIP is a failure of the
+    # battery, not a warning: two properties that used to be proved
+    # stopped being proved, and nothing in the tree noticed except the
+    # battery itself.
+    #
+    # The FIX was to make those anchors DERIVED (`_asan_line_for_output()`
+    # and `_asan_line_without()`), and the gate that keeps them derived
+    # is `verify_mutation_anchors_are_not_brittle()` in
+    # `tools/consistency_check.py`.
+    #
+    # These four mutations take THAT GATE apart, one rule at a time.  A
+    # gate that cannot fail is a gate that proves nothing, and a gate on
+    # a gate is exactly where that rule bites hardest.
+    #
+    #   1. the table grows a LITERAL source-list anchor   -> rule 1
+    #   2. the derived finder stops RESOLVING              -> rule 2
+    #   3. the derived finder resolves the WRONG binary    -> rule 3
+    #   4. the derived MUTATION half stops removing        -> rule 4
+    #
+    # Rule 4 has TWO halves and both are attacked: a removal that
+    # removes NOTHING, and a removal that silently accepts a victim
+    # that is not on the line (which is how a stale mutation turns into
+    # a silent no-op that the battery reports as a proof).
+
+    ("BRITTLE-ANCHOR: a mutation anchors on the sanitizer chain's source "
+     "LIST as a LITERAL string, so it goes STALE the next time a source "
+     "joins the chain -- which is exactly what happened on 2026-11-30",
+     "tools/mutation_check.py",
+     [(_asan_entry_for, _asan_entry_brittle)]),
+
+    ("BRITTLE-ANCHOR: the derived finder stops RESOLVING, so every "
+     "mutation that uses it is STALE and the battery SKIPs them",
+     "tools/mutation_check.py",
+     [('        needle = "-o $(BUILD_DIR)/asan/" + output\n',
+       '        needle = "-o $(BUILD_DIR)/asan/" + output + "-asan"  '
+       '# MUTATION: the binary does not exist\n')]),
+
+    ("BRITTLE-ANCHOR: the derived finder resolves the WRONG binary, so a "
+     "mutation about one binary lands on another's line",
+     "tools/mutation_check.py",
+     [('        needle = "-o $(BUILD_DIR)/asan/" + output\n',
+       '        needle = "-o $(BUILD_DIR)/asan/governor_policy_test"  '
+       '# MUTATION: the wrong binary\n')]),
+
+    ("BRITTLE-ANCHOR: the derived MUTATION half removes NOTHING, so the "
+     "mutation is a silent no-op and the battery reports 'the gate "
+     "noticed' for a mutation that changed nothing",
+     "tools/mutation_check.py",
+     [('        return line.replace(" " + victim, "", 1)\n',
+       '        return line  # MUTATION: the removal removes nothing\n')]),
+
+    ("BRITTLE-ANCHOR: the derived MUTATION half silently accepts a "
+     "victim that is NOT on the line, so a stale mutation becomes a "
+     "no-op instead of being reported as STALE",
+     "tools/mutation_check.py",
+     [("        if victim not in line:\n"
+       "            return None\n",
+       "        if victim not in line:\n"
+       "            return line  # MUTATION: an absent victim is ignored\n")]),
 ]
 
 
@@ -4130,13 +5044,26 @@ def _ignore_build_dirs(directory, names):
     would change the archive's file tree, and therefore the generated
     index.  Only the repository's own build-output trees are skipped: the
     cross-build cache at the root and the QNX build tree under `qnx/`.
+
+    **`.git` IS COPIED, ON PURPOSE.**  The consistency checker derives the
+    tree's SHIPPED file set -- the files git would publish -- with
+    `git ls-files`, and the scratch copy has to answer that question the
+    SAME way the real tree does, or the battery checks a different tree
+    than the gate does.  A scratch tree without `.git` would fall back to
+    a plain walk, and a plain walk sees the author's local, git-IGNORED
+    files: on 2026-11-30 that made the battery's BASELINE red on the
+    author's workstation and green in CI, which is the worst possible
+    shape for a proof.  With `.git` copied, both trees ask git the same
+    question and get the same answer.  The copy is read-only in practice
+    -- the battery never commits, never writes to `.git`, and throws the
+    whole scratch directory away at the end.
     """
     ignored = set()
     rel = os.path.relpath(directory, REPO_ROOT)
     parts = [] if rel == "." else rel.split(os.sep)
     for name in names:
         full = os.path.join(directory, name)
-        if name in {".git", "__pycache__", ".pytest_cache", ".mypy_cache"}:
+        if name in {"__pycache__", ".pytest_cache", ".mypy_cache"}:
             ignored.add(name)
         elif os.path.isdir(full):
             if not parts and name == "build":
@@ -4144,6 +5071,41 @@ def _ignore_build_dirs(directory, names):
             elif parts == ["qnx"] and name == "build":
                 ignored.add(name)          # the QNX build output
     return ignored
+
+
+# The CANARY: a markdown file in a git-IGNORED path, carrying a `make`
+# mention that would create an obligation if the gate read the working
+# directory instead of the shipped file set.
+#
+# It is PLANTED rather than inherited, so the witness is the same on every
+# machine: the author's workstation has a local `.agents/` directory and a
+# fresh CI checkout does not, and a mutation whose witness depends on the
+# machine is a mutation that is caught here and missed there.
+#
+# `make clean` is the target it names, because `clean` is a REAL target of
+# `qnx/Makefile` that the shipped documentation never tells a reader to
+# run: if the gate reads this file, `clean` becomes an obligation, and the
+# CI blind-spot gate demands that CI run `make clean` -- which is exactly
+# the defect the shipped-file rule closes.
+CANARY_REL = os.path.join(".agents", "skills", "_latch_canary", "SKILL.md")
+CANARY_TEXT = (
+    "# CANARY -- planted by tools/mutation_check.py\n"
+    "\n"
+    "This file is in a git-IGNORED path, so it is NOT part of the\n"
+    "repository and a judge never receives it.  It exists so that the\n"
+    "mutation battery can PROVE that the CI blind-spot gate reads the\n"
+    "SHIPPED file set rather than the working directory.\n"
+    "\n"
+    "#   - For Make: make clean && make\n"
+)
+
+
+def plant_canary(dst):
+    """Plant the canary in the scratch copy's ignored path."""
+    path = os.path.join(dst, CANARY_REL)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with io.open(path, "w", encoding="utf-8") as f:
+        f.write(CANARY_TEXT)
 
 
 def make_scratch_copy(dst):
@@ -4156,6 +5118,8 @@ def make_scratch_copy(dst):
         if os.path.isfile(src):
             os.makedirs(os.path.dirname(out), exist_ok=True)
             shutil.copy2(src, out)
+    # The witness for the shipped-file rule.  See `CANARY_REL`.
+    plant_canary(dst)
 
 
 def write_atomic(path, text):
@@ -4279,12 +5243,41 @@ def main():
         shutil.rmtree(scratch, ignore_errors=True)
 
     # The real tree must be untouched.
+    #
+    # NOTE ON THE MESSAGE, BECAUSE IT CHANGED ON 2026-11-30.  The battery
+    # NEVER writes to the real tree: every mutation is applied to the
+    # scratch copy, and the "restore" step reads the real file and writes
+    # the SCRATCH one.  So a digest that changed here means the tree
+    # changed UNDERNEATH the battery -- an outside edit (another agent,
+    # another session, an editor's autosave), not the battery.
+    #
+    # The old message said "the battery must never write to the tree it
+    # checks", which is a HYPOTHESIS dressed as a finding: it accuses the
+    # battery of something it cannot do, and sends the next reader hunting
+    # a defect that is not there.  Worse, the summary line then printed
+    # "the real tree is byte-identical to how it started" UNCONDITIONALLY
+    # -- so the run printed a contradiction: four FAIL lines saying the
+    # tree changed, immediately followed by a line saying it did not.
+    #
+    # A summary that states a falsehood about the very thing it just
+    # measured is worse than no summary, because a reader who reads only
+    # the last line believes the run proved something it did not.
+    changed = []
     for p in real_paths:
         if sha256_file(p) != real_digests[p]:
-            print("[MUTATION][FAIL] %s was modified in the REAL tree -- the "
-                  "battery must never write to the tree it checks" % p)
+            changed.append(p)
+            print("[MUTATION][FAIL] %s changed UNDERNEATH the battery -- the "
+                  "battery itself never writes to the real tree (every "
+                  "mutation is applied to the scratch copy), so something "
+                  "outside it edited this file while the run was in "
+                  "flight.  This run's tree-integrity proof is void; "
+                  "re-run it on a quiescent tree." % p)
             failures += 1
-    print("[MUTATION] the real tree is byte-identical to how it started")
+    if changed:
+        print("[MUTATION] the real tree CHANGED while the battery was "
+              "running -- this run is NOT a proof")
+    else:
+        print("[MUTATION] the real tree is byte-identical to how it started")
 
     if failures:
         print("[MUTATION BATTERY FAILED] %d problem(s)" % failures)
