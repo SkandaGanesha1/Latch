@@ -157,6 +157,25 @@ def prune_stale(directory, suffix):
     tool would leave a trail of stale copies in the archive, and a judge
     would not know which one is current. The archive holds exactly one file
     per kind, and the tool is the only thing that writes it.
+
+    THE SIDECAR GOES WITH THE ARTEFACT.  The evidence bundle writes a
+    detached `.sha256` sidecar BESIDE every artefact it bundles, and a
+    sidecar that names nothing is a promise the reader cannot check --
+    `sha256sum -c` on it fails and the reader cannot say why.  So a
+    capture that replaces an artefact takes its sidecar with it.
+
+    THIS WAS A REAL DEFECT, FOUND ON 2026-12-03.  `make -C qnx evidence`
+    pruned the old host-sim capture and the old build listings, kept their
+    sidecars, and then ran the consistency gate -- which correctly
+    reported four detached sidecars and failed the capture.  The bundle
+    rebuild would have healed them, but the archive is read BETWEEN the
+    capture and the rebuild, and a gate that is right only at the end of a
+    multi-step ritual is a gate that catches the wrong thing at the wrong
+    moment.
+
+    The rule is proved by `verify_a_capture_takes_its_sidecar_with_it()`
+    in `tools/consistency_check.py`, which calls THIS function on a
+    scratch directory and asks what survived.
     """
     if not os.path.isdir(directory):
         return []
@@ -165,9 +184,100 @@ def prune_stale(directory, suffix):
     files.sort()
     removed = []
     for f in files[:-1]:
-        os.remove(os.path.join(directory, f))
+        path = os.path.join(directory, f)
+        os.remove(path)
+        sidecar = path + ".sha256"
+        if os.path.isfile(sidecar):
+            os.remove(sidecar)
         removed.append(f)
     return removed
+
+
+def archive_fingerprint(out):
+    """A fingerprint of EVERY file in the archive: path and content.
+
+    The archive is a whole, and its generated parts -- the index, the
+    bundle's sidecars, the bundle's tables, the run manifest -- each depend
+    on the others: the index NAMES the sidecars, and a sidecar HASHES the
+    index's own output.  So "is the archive coherent?" is a question about
+    a FIXED POINT, and a fixed point is found by iterating until nothing
+    changes.  This fingerprint is how the iteration knows it has arrived.
+    """
+    h = hashlib.sha256()
+    for root, dirs, files in os.walk(out):
+        dirs[:] = sorted(dirs)
+        for fn in sorted(files):
+            path = os.path.join(root, fn)
+            rel = os.path.relpath(path, out).replace(os.sep, "/")
+            h.update(rel.encode("utf-8", "replace"))
+            h.update(b"\0")
+            try:
+                with open(path, "rb") as f:
+                    h.update(hashlib.sha256(f.read()).digest())
+            except OSError:
+                h.update(b"<unreadable>")
+            h.update(b"\n")
+    return h.hexdigest()
+
+
+def refresh_archive_coherence(args, why):
+    """Make the archive COHERENT, so a gate that reads it reads a whole.
+
+    THE ARCHIVE'S THREE RULES, AND WHY THEY PULL AGAINST EACH OTHER:
+
+      1. every artefact has a detached `.sha256` sidecar beside it;
+      2. no sidecar is DETACHED (no sidecar without its artefact); and
+      3. the index's file tree names every file in the archive -- the
+         sidecars and the bundle's own files included.
+
+    Rule 1 is the bundle's output, rule 3 is the index's, and they pull
+    against each other: the index is written by the capture tool and is
+    ITSELF an artefact (the bundle hashes it), while the index has to NAME
+    the sidecars the bundle writes.  So the pair is iterated to a FIXED
+    POINT: bundle, then index, then bundle, then index -- until a whole
+    round changes nothing.
+
+    WHY THE CAPTURE TOOL HAS TO DO THIS.  The consistency gate is run
+    DURING the capture, and the gate checks the archive.  Before this, the
+    capture wrote a fresh artefact, pruned the old one, regenerated the
+    index and ran the gate -- against an archive whose fresh artefact had
+    NO sidecar yet.  The gate was right and the capture was wrong: it
+    failed with "N artefact(s) in the archive have NO detached sidecar", so
+    `make -C qnx evidence` could not refresh the archive at all.
+
+    THE FIX IS THE SAME SHAPE AS THE ONE THE INDEX ALREADY GOT.  The
+    index is regenerated before the gate runs, for exactly this reason
+    ("otherwise the gate sees the capture's OWN fresh output as an
+    orphan and fails").  The bundle needs the same treatment, because the
+    gate's sidecar rules are the same kind of rule.
+
+    The `--out` escape hatch is honoured: the bundle tool owns ONE archive
+    (`docs/evidence/`), so a capture that writes somewhere else is not
+    refreshed, and says so.
+    """
+    if os.path.abspath(args.out) != os.path.abspath(DEFAULT_OUT):
+        print("[ARCHIVE] the coherence refresh is SKIPPED: this capture "
+              "writes to %s, and the bundle tool owns %s." % (args.out, DEFAULT_OUT))
+        return True
+    last = None
+    for attempt in range(1, 4):
+        proc = sh("python3 tools/evidence_bundle.py build", cwd=REPO_ROOT)
+        if proc.returncode != 0:
+            print("[ARCHIVE] the bundle build failed (exit %d):\n%s"
+                  % (proc.returncode, proc.stdout or ""), file=sys.stderr)
+            return False
+        scenario_index(args)
+        fp = archive_fingerprint(args.out)
+        if fp == last:
+            print("[ARCHIVE] coherent after %d round(s) (%s): every artefact "
+                  "has a sidecar, no sidecar is detached, and the index "
+                  "names every file." % (attempt, why))
+            return True
+        last = fp
+    print("[ARCHIVE] the archive did NOT reach a fixed point in 3 rounds "
+          "(%s). The archive is left as it is, and the gate will say why."
+          % why, file=sys.stderr)
+    return False
 
 
 def scratch_cleanup(tmp, succeeded):
@@ -2561,6 +2671,17 @@ def scenario_host_sim(args):
     # not be refreshed at all.
     scenario_index(args)
 
+    # THE BUNDLE IS REBUILT BEFORE THE GATE RUNS, FOR THE SAME REASON.
+    #
+    # The index is only half of the archive's coherence.  The other half
+    # is the bundle's detached sidecars: the gate fails when an artefact
+    # has NO sidecar, and the capture's own fresh artefact had none --
+    # because the sidecars are the BUNDLE's output, and the bundle is
+    # built by a separate target.  So the capture refreshes the bundle
+    # here, and the pair (bundle, index) is iterated to a fixed point
+    # because each depends on the other.  See `refresh_archive_coherence()`.
+    refresh_archive_coherence(args, "before the consistency gate runs")
+
     # The consistency gate is a host-sim gate too.
     cons = sh("python3 tools/consistency_check.py", cwd=REPO_ROOT)
     write(os.path.join(out, "%s-consistency.txt" % ts),
@@ -4199,6 +4320,74 @@ def _read_section(path, start, end):
     return data
 
 
+def capture_host_cpus():
+    """The host CPUs the capture's QEMU process is pinned to, as a taskset list.
+
+    WHY THE PIN EXISTS AT ALL.  The capture is a MEASUREMENT: the guest's
+    frames have to reach the supervisor faster than the supervisor's
+    dead-man window, or the watchdog fires, retracts the plant, and the
+    guest's later frames come back as spurious RATE vetoes.  The
+    canonical session's signature (84 / 12 / 7) is only reproducible on a
+    host that can carry the traffic, so the capture pins QEMU to a SET
+    OF CORES IT CAN COUNT ON -- it cannot count on "the scheduler will
+    probably leave me alone" while a browser is running.
+
+    WHY THE SET IS DERIVED AND NOT WRITTEN DOWN.  A literal list is a
+    list of one machine's cores.  `tools/verify_qemu_aarch64.py` -- the
+    SHIPPED verifier -- recommends `taskset -c 3,4,6,7,9,11` for a
+    twelve-core host, i.e. "the cores that are NOT the host's
+    housekeeping", and a judge with a different core count must not be
+    handed a list that names cores this machine does not have.  So the
+    set is derived from the CPUs this process is actually allowed to run
+    on (`sched_getaffinity`), minus the LOWEST TWO.
+
+    THE LOWEST TWO ARE LEFT ALONE ON PURPOSE.  On Linux, CPU 0 carries
+    the interrupt handling and the kernel's own housekeeping, and CPU 1
+    carries most of the rest; a measurement that pins its emulator onto
+    those two cores is asking the kernel's busiest paths to share the
+    measurement's cores with the measurement.
+
+    **THIS WAS A REAL DEFECT, MEASURED ON 2026-12-03.**  The capture
+    pinned QEMU to `-c 0,1` -- TWO cores -- while QEMU runs one TCG
+    thread per emulated CPU (four, for the QNX host's four CPUs) plus
+    its I/O threads.  The result on a twelve-core host with 7.5 GiB
+    available was the STARVED signature: the session came back
+    **84 / 8 / 74** instead of the designed **84 / 12 / 7**, with a
+    proposal backlog of 35 frames (the cover was working) and a worst
+    decision latency of 1 453 696 ns -- INSIDE the signed 2 000 000 ns
+    dead-man window, so the harness's own starvation diagnosis could
+    not attribute it.  The archived canonical session, captured with
+    QEMU UNPINNED, holds 84 / 12 / 7 on the same code.
+
+    `LATCH_CAPTURE_CPUS` overrides the derivation (e.g. `0-11`, or
+    `3,4,6`), so a reader can reproduce a run on a machine whose
+    housekeeping cores matter.
+    """
+    override = os.environ.get("LATCH_CAPTURE_CPUS", "").strip()
+    if override:
+        return override
+    try:
+        allowed = sorted(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        allowed = list(range(os.cpu_count() or 1))
+    if len(allowed) > 3:
+        allowed = allowed[2:]
+    if not allowed:
+        allowed = [0]
+    # taskset's list syntax: a contiguous run becomes "a-b", the rest are
+    # comma-separated.  A single CPU is "n".
+    parts = []
+    start = prev = allowed[0]
+    for cpu in allowed[1:]:
+        if cpu == prev + 1:
+            prev = cpu
+            continue
+        parts.append(str(start) if start == prev else "%d-%d" % (start, prev))
+        start = prev = cpu
+    parts.append(str(start) if start == prev else "%d-%d" % (start, prev))
+    return ",".join(parts)
+
+
 def scenario_on_target(args):
     out = os.path.join(args.out, "on-target")
     os.makedirs(out, exist_ok=True)
@@ -4230,8 +4419,11 @@ def scenario_on_target(args):
 
     suite_frames = guest_suite_frames()
 
+    cpus = capture_host_cpus()
+    print("[ON-TARGET] the QEMU process is pinned to host CPUs %s (derived; "
+          "override with LATCH_CAPTURE_CPUS)" % cpus)
     cmd = [
-        "taskset", "-c", "0,1",
+        "taskset", "-c", cpus,
         "qemu-system-aarch64",
         "-M", "virt,virtualization=on,gic-version=2",
         "-cpu", "cortex-a76",
@@ -4740,6 +4932,17 @@ def main():
     except Exception as e:
         print("[ERROR] %s" % e, file=sys.stderr)
         rc = 1
+
+    # THE ARCHIVE IS LEFT COHERENT.
+    #
+    # Every scenario above writes artefacts, and an artefact without a
+    # sidecar is a hole in the archive.  The bundle is what writes the
+    # sidecars, so the capture refreshes it on the way out -- the same
+    # fixed-point dance the in-capture gate needs, and the reason a
+    # capture that is interrupted half-way leaves an archive that
+    # `evidence_bundle.py verify` can still explain.
+    if not refresh_archive_coherence(args, "at the end of the refresh"):
+        rc |= 1
     return rc
 
 

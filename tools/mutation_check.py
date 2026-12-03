@@ -534,6 +534,30 @@ def _lat_samples_wrong(text):
 _BAD_HOME = "/home/" + "skanda"
 
 
+# THE FRAMEWORK IMPORT, ASSEMBLED RATHER THAN WRITTEN DOWN.
+#
+# The same trap as the home-directory prefix above, for the same reason: the
+# consistency gate scans every dependency-bearing file in the tree for an
+# import of an agent framework, and this battery is one of those files.  If
+# the import were spelled out HERE, the gate would (correctly) fail on the
+# BATTERY and the BASELINE would be red.  So it is built at RUN TIME, and
+# the defective text exists in this repository only as a VALUE.
+_GAP_LANGGRAPH_IMPORT = "import " + "lang" + "graph\n"
+
+
+def _register_line(text, prefix):
+    """The whole line of a TSV register that starts with `prefix`.
+
+    FIND rather than type in: the register's rows carry long prose
+    reasons, and a literal anchor on prose goes stale the moment the prose
+    is reworded -- and a stale mutation is a hole in the proof.
+    """
+    for raw in text.splitlines(True):
+        if raw.startswith(prefix + "\t"):
+            return raw
+    return None
+
+
 MUTATIONS = [
     # ===================== W4: THE TRANSPORT ==============================
     ("W4: the verdict file is opened GUEST-WRITABLE (the guest could forge "
@@ -1562,6 +1586,138 @@ MUTATIONS = [
        "    || die \"the provenance stamp could not be written\"\n"
        "chmod 0644 \"$TMP/root/latch_provenance.txt\"\n",
        "# (the provenance stamp is no longer installed in the image)\n")]),
+
+    # ===================== GAP-1: THE DOCUMENTED GAPS =====================
+    #
+    # A gap that is written down is a limitation a reader can plan around; a
+    # gap that only the team knows about is a defect waiting for a judge.
+    # The register `tools/documented_gaps.tsv` is the authority, and the
+    # gate `verify_documented_gaps_are_stated()` checks four things: the
+    # REGISTER is well formed; the register, the implementation document
+    # and the README name the SAME matrix rows; every declared gap CARRIES
+    # its statement, with the numbers filled in from the shipped source;
+    # and the CODE behaves the way the declaration says.
+    #
+    # Eleven mutations, one per rule:
+    #
+    #   * the declaration loses its required phrase -- once for a
+    #     LIMITATION and once for a NO-GO's revisit criterion;
+    #   * the declared NUMBER drifts away from the source it is derived
+    #     from;
+    #   * a shipped image starts `slogger2` with the physical-memory
+    #     `-D`/`-d` backing;
+    #   * the supervisor's fail-closed real-time path is removed;
+    #   * cross-process shared memory appears on the supervisor's path;
+    #   * an agent framework becomes a dependency;
+    #   * the README stops pointing at the gap;
+    #   * a register row is deleted;
+    #   * the document's subsection is deleted;
+    #   * a NO-GO row stops requiring a revisit criterion.
+
+    ("GAP-1: the power-loss declaration loses the phrase the register "
+     "requires, so the gap is reduced to a heading",
+     "docs/LATCH-implementation.md",
+     [("**What this does not cover.** **Power loss is not covered.**",
+       "**What this does not cover.** **Power loss is out of scope.**")]),
+
+    ("GAP-1: a NO-GO row's REVISIT CRITERION is removed from the document, so "
+     "a decision that can never be reopened is indistinguishable from an "
+     "omission",
+     "docs/LATCH-implementation.md",
+     [("**Revisit criterion.** `H-R12` reopens",
+       "**Opening it again.** `H-R12` reopens")]),
+
+    ("GAP-1: the declared buffer size drifts away from the source it is "
+     "derived from, so the gap quotes a number the code no longer has",
+     "qnx/latch_slog.c",
+     [("#define LATCH_SLOG_BUFFER_PAGES 8",
+       "#define LATCH_SLOG_BUFFER_PAGES 16")]),
+
+    ("GAP-1: a shipped image starts slogger2 with the PHYSICAL-MEMORY "
+     "backing, so the power-loss gap's warm-reset mechanism has quietly "
+     "become a shipped configuration",
+     "qnx/latch_qemu_governor.build",
+     [("    on -T slogger2_t -C 1 /proc/boot/slogger2 &",
+       "    on -T slogger2_t -D latchd -C 1 /proc/boot/slogger2 &")]),
+
+    ("GAP-1: the supervisor's fail-closed real-time path is removed, so a "
+     "refused SCHED_FIFO setup would no longer stop the control loop",
+     "qnx/latchd.c",
+     [("        fflush(stderr);\n        g_running = 0;\n        return NULL;\n    }",
+       "        fflush(stderr);\n    }")]),
+
+    ("GAP-1: cross-process shared memory appears on the supervisor's path, "
+     "so the H-R12 gap is no longer true",
+     "qnx/latch_slog.c",
+     [("#include <sys/slog2.h>\n",
+       "#include <sys/slog2.h>\n#include <sys/mman.h>\n#include <fcntl.h>\n"),
+      ("    memset(&config, 0, sizeof(config));\n"
+       "    memset(handles, 0, sizeof(handles));\n",
+       "    memset(&config, 0, sizeof(config));\n"
+       "    memset(handles, 0, sizeof(handles));\n\n"
+       "    /* MUTATION: a cross-process shared-memory segment. */\n"
+       "    int gap_probe_fd = shm_open(\"/latch_gap_probe\", O_RDWR, 0600);\n")]),
+
+    ("GAP-1: an agent framework becomes a DEPENDENCY of the host-side agent "
+     "loop, so the G-10 gap's claim that no framework is shipped is no "
+     "longer true",
+     "tools/agent_loop.py",
+     [("import argparse\n", "import argparse\n" + _GAP_LANGGRAPH_IMPORT)]),
+
+    ("GAP-1: the README stops pointing at the gap, so the limitation is "
+     "documented somewhere a reader is not sent",
+     "README.md",
+     [("| The diagnostic tape and the hash chain do not survive power loss — "
+       "the ring and the live `slog2` buffer set are RAM, and the chain is "
+       "computed at dump time over what was in RAM | `H-R07` | Documented "
+       "limitation (§8.1) |\n", "")]),
+
+    ("GAP-1: a row is deleted from the documented-gaps register, so a gap "
+     "the document still declares is no longer the register's business",
+     "tools/documented_gaps.tsv",
+     [(lambda t: _register_line(t, "G-10"), "")]),
+
+    ("GAP-1: the document's subsection is deleted, so a gap the register "
+     "still declares has nowhere left to be read",
+     "docs/LATCH-implementation.md",
+     [("### 8.4 The agent loop is an API fallback and a scripted replay "
+       "(`G-10`)\n", "")]),
+
+    ("GAP-1: a NO-GO row stops requiring a revisit criterion, so a decision "
+     "that can never be reopened is indistinguishable from an omission",
+     "tools/documented_gaps.tsv",
+     [("NO-GO|mlockall|no-op|Revisit criterion|QNX SDP 8.0",
+       "NO-GO|mlockall|no-op|QNX SDP 8.0")]),
+
+    # ===================== EVD-1: THE EVIDENCE ARCHIVE =====================
+    #
+    # A capture that replaces an artefact takes the artefact's DETACHED
+    # SIDECAR with it.
+    #
+    # THE DEFECT WAS REAL, AND IT WAS FOUND BY THE GATE.  On 2026-12-03
+    # `make -C qnx evidence` pruned the previous host-sim capture and the
+    # previous build listings, kept their sidecars, and then failed its own
+    # consistency gate with FOUR detached sidecars -- "a sidecar that names
+    # nothing is a promise the reader cannot check".  The bundle rebuild
+    # would have healed them a step later, but the archive is read BETWEEN
+    # the capture and the rebuild.
+    #
+    # Two mutations, one per rule: the sidecar is left behind, and the
+    # NEWEST capture is deleted along with the old one.
+
+    ("EVD-1: a capture that replaces an artefact leaves the artefact's "
+     "detached sidecar behind, so the archive carries a sidecar that names "
+     "nothing",
+     "tools/capture_evidence.py",
+     [("        sidecar = path + \".sha256\"\n"
+       "        if os.path.isfile(sidecar):\n"
+       "            os.remove(sidecar)\n",
+       "        # MUTATION: the detached sidecar is left behind.\n")]),
+
+    ("EVD-1: a capture that replaces an artefact deletes the NEWEST capture "
+     "as well, so every run would delete the evidence it had just written",
+     "tools/capture_evidence.py",
+     [("    for f in files[:-1]:", "    for f in files:")]),
 
     ("D-4: a SECOND video storyboard appears (two storyboards are two "
      "scripts, one of them stale, and an operator filming from the wrong "
@@ -5199,6 +5355,161 @@ MUTATIONS = [
      [("\\b(?:is|are|was|were|be|being|been|remains?|requires?|needs?)\\s+(?:only\\s+possible|possible\\s+only)\\s+on\\s+QNX\\b",
        "\\bonly\\s+possible\\s+on\\s+QNX\\b")]),
 
+    # --- N-22: THE UNSCOPED AND THE UNNUMBERED CLAIM SHAPES -------------
+    #
+    # The three banned-term rows (H-R22 / G-12) shipped with a PROJECT
+    # SCOPE, and the WCET rule shipped with a NUMBER.  Both limits were
+    # holes in the guard, and both were found by MEASURING the rule
+    # against the claim the proposal actually makes:
+    #
+    #   * "Certification-ready by construction" names no project, so the
+    #     SCOPED alternative could never reach it;
+    #   * "the safety domain's code is the kind that PASSES ISO 26262 /
+    #     IEC 62304 review" names no project either, so the SCOPED
+    #     alternative could never reach it;
+    #   * "WCET-measured" carries NO NUMBER, so every one of the five
+    #     NUMBERED WCET families missed it; and
+    #   * "certification path" is a THIRD claim -- neither "this is
+    #     ready" nor "this is certified" -- and it had no row at all.
+    #
+    # Each mutation below removes one of those shapes.  Each one is
+    # caught by the PROBES, which is the point: the probes are what make
+    # the extended rows non-vacuous, and a shape with no probe of its
+    # own is a shape nobody measured.
+    ("N-22: the readiness row loses its unscoped `by construction` "
+     "alternative, so the claim the proposal actually makes -- "
+     "\"Certification-ready by construction\" -- is no longer checked",
+     "tools/claim_lint.tsv",
+     [("\\b[^.\\n]{0,80}\\bcertification[-\\s]ready\\b|"
+       "\\bcertification[-\\s]ready\\s+by\\s+construction\\b\t"
+       "not certification-ready",
+       "\\b[^.\\n]{0,80}\\bcertification[-\\s]ready\\b\t"
+       "not certification-ready")]),
+
+    ("N-22: the safety-standard row loses its unscoped, VERB-ANCHORED "
+     "alternative, so a conformity claim that names no project -- "
+     "\"the kind of code that passes ISO 26262 review\" -- is no longer "
+     "checked",
+     "tools/claim_lint.tsv",
+     [("\\b(?:ISO\\s*26262|IEC\\s*62304|UL\\s*4600)\\b|"
+       "\\b(?:pass(?:es|ed|ing)?|satisf(?:ies|ied)|meet(?:s|ing)?"
+       "|compl(?:y|ies|iant)\\b|conform(?:s|ant)?\\b"
+       "|qualif(?:y|ied|iable)\\b)[^.\\n]{0,40}?"
+       "\\b(?:ISO\\s*26262|IEC\\s*62304|UL\\s*4600)\\b\tnot certified",
+       "\\b(?:ISO\\s*26262|IEC\\s*62304|UL\\s*4600)\\b\tnot certified")]),
+
+    ("N-22: the certification-path row loses the `certification path` "
+     "phrase, so the shape a pitch actually uses is no longer checked",
+     "tools/claim_lint.tsv",
+     [("CLM-CERTIFICATION-PATH\t"
+       "\\bcertification[-\\s]path\\b|"
+       "\\bpath\\s+to\\s+(?:a\\s+)?certification\\b|"
+       "\\bcertification\\s+(?:roadmap|route)\\b\tno certification",
+       "CLM-CERTIFICATION-PATH\t"
+       "\\bpath\\s+to\\s+(?:a\\s+)?certification\\b|"
+       "\\bcertification\\s+(?:roadmap|route)\\b\tno certification")]),
+
+    ("N-22: the certification-path row is RENAMED, so the claim it "
+     "governs is no longer governed by anything -- a path to a "
+     "certification is neither readiness nor certification, and losing "
+     "the row loses the third claim entirely",
+     "tools/claim_lint.tsv",
+     [("CLM-CERTIFICATION-PATH\t\\bcertification",
+       "CLM-CERTIFICATION-ROADMAP\t\\bcertification")]),
+
+    ("N-22: the WCET rule loses its UNNUMBERED `WCET-measured` shape, so "
+     "the claim the review found -- a WCET with no figure attached -- is "
+     "no longer checked at all",
+     "tools/consistency_check.py",
+     [("        r\"|\\bwcet[-\\s]measured\\b\"                              "
+       "# \"WCET-measured\"\n"
+       "        r\"|\\bmeasured\\s+wcet\\b\"                                "
+       "# \"measured WCET\"\n"
+       "        r\"|\\bwcet\\b[^.|\\n]{0,30}?\\b(?:has\\s+been|have\\s+been"
+       "|is|are|was|were)\\s+measured\\b\"\n", "")]),
+
+    ("N-22: the WCET rule loses its `WCET analysis` shape, so a document "
+     "can claim that the analysis was PERFORMED -- which is the claim a "
+     "proposal makes when it says the design is \"WCET-measured\" -- "
+     "without naming a single bound",
+     "tools/consistency_check.py",
+     [("        r\"|\\bwcet\\s+(?:analysis|analyses|characterisation"
+       "|characterization)\\b\",",
+       "        r\"|\\bwcet\\s+(?:never\\s+analysed)\\b\",")]),
+
+    # --- THE BATTERY'S OWN FALSE-PASS DEFECT (B-07) ---------------------
+    #
+    # A non-zero exit used to be counted as a catch.  That is a FALSE PASS:
+    # a checker that CRASHED on a mutated tree was reported as having
+    # "noticed" the mutation, so the battery's own proof was missing and
+    # the transcript looked green.  The defect was found for real on
+    # 2026-12-03, when the battery crashed at mutation 278 and the non-zero
+    # exit was read as a catch.
+    #
+    # The fix keeps THREE outcomes apart (`caught` / `not-caught` /
+    # `crashed`), and each mutation below removes one of the three ways the
+    # distinction can be lost.
+    ("B-07: the battery's classifier stops recognising the gate's OWN "
+     "diagnostic, so a checker that DID detect the defect is classified "
+     "as a crash -- the catch is thrown away and the proof is reported as "
+     "missing",
+     "tools/mutation_check.py",
+     [("    if \"[CONSISTENCY ERROR]\" in out:\n"
+       "        return \"caught\"\n", "")]),
+
+    ("B-07: the battery's classifier treats ANY non-zero exit as a catch, "
+     "so the false pass is back and a crashed checker still looks like a "
+     "proof",
+     "tools/mutation_check.py",
+     [("    if \"[CONSISTENCY ERROR]\" in out:\n"
+       "        return \"caught\"\n"
+       "    # A non-zero exit with NEITHER a diagnostic NOR a traceback: the\n"
+       "    # checker said nothing that can be read as a detection, so it is a\n"
+       "    # crash.  A Python traceback is the commonest way to get here, but\n"
+       "    # it is not the only one.\n"
+       "    return \"crashed\"\n",
+       "    return \"caught\"\n")]),
+
+    ("B-07: the battery's decision reports a CRASH as caught, so a missing "
+     "proof is printed as a proof",
+     "tools/mutation_check.py",
+     [("    tail = \"\\n\".join(out.splitlines()[-8:])[:400]\n"
+       "    return False, (\"[MUTATION][FAIL] the gate CRASHED instead of "
+       "noticing: %s\"\n"
+       "                   % label), (\"%s\\n             checker output "
+       "tail:\\n%s\"\n"
+       "                              % (CRASH_EXPLANATION, tail))\n",
+       "    tail = \"\\n\".join(out.splitlines()[-8:])[:400]\n"
+       "    return True, (\"[MUTATION][ok] the gate noticed: %s\"\n"
+       "                  % label), (\"%s\\n             checker output "
+       "tail:\\n%s\"\n"
+       "                             % (CRASH_EXPLANATION, tail))\n")]),
+
+    ("B-07: the battery's decision reports a MISS as caught, so a mutation "
+     "the gate did not notice is printed as a proof",
+     "tools/mutation_check.py",
+     [("    if kind == \"not-caught\":\n"
+       "        return False, \"[MUTATION][FAIL] the gate did NOT notice: "
+       "%s\" % label, \"\"\n",
+       "    if kind == \"not-caught\":\n"
+       "        return True, \"[MUTATION][ok] the gate noticed: %s\" % label, \"\"\n")]),
+
+    ("B-07: the battery's crash report loses its EXPLANATION, so a reader "
+     "of a red battery is told that the proof is missing but not why",
+     "tools/mutation_check.py",
+     [("CRASH_EXPLANATION = (\n"
+       "    \"A non-zero exit is NOT a catch.  The checker must DETECT the "
+       "defect \"\n"
+       "    \"and say so in a [CONSISTENCY ERROR] line; a traceback is a "
+       "crash, and \"\n"
+       "    \"a crash proves nothing about the mutation -- it proves only "
+       "that the \"\n"
+       "    \"checker cannot survive it.  A mutation whose proof is missing "
+       "is a \"\n"
+       "    \"hole in the proof.\")\n",
+       "CRASH_EXPLANATION = (\n"
+       "    \"the checker failed\")\n")]),
+
     # ===================== A07: THE SUPERVISOR'S DIAGNOSTICS ================
     #
     # The supervisor runs at SCHED_FIFO 63, at 1 kHz, on the CPU the SIGNED
@@ -5704,6 +6015,108 @@ def run_checker(copy_root):
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
+def classify_checker_result(rc, out):
+    """Decide what ONE checker run means.
+
+    **A NON-ZERO EXIT IS NOT A CATCH.**  The checker can exit non-zero
+    for two very different reasons:
+
+      * it DETECTED the defect and said so -- a `[CONSISTENCY ERROR]`
+        line, which is the gate's own diagnostic; or
+      * it FELL OVER -- a Python traceback, an unhandled exception, a
+        file it could not read.  That is a CRASH, not a detection.
+
+    The second case is the one that matters, because a mutation that
+    makes the checker CRASH is exactly the mutation that would have
+    been hardest to notice -- and a battery that calls it a catch has
+    proved nothing about that mutation at all.  It has proved that the
+    checker cannot survive the mutation, which is a different claim.
+
+    So the three outcomes are kept APART:
+
+      rc == 0                       -> ``not-caught``  (the gate missed it)
+      ``[CONSISTENCY ERROR]`` seen  -> ``caught``      (the gate saw it)
+      anything else                 -> ``crashed``     (the gate fell over)
+
+    A crash is a FAILURE of the battery, not a warning: it means the
+    mutation's proof is missing, and a proof that is missing is a hole.
+
+    **THE DETECTION WINS OVER A CRASH THAT CAME AFTER IT.**  A checker
+    that prints its diagnostic and THEN falls over has still noticed the
+    defect -- the mutation's proof is present, and the crash is a
+    separate defect in the checker.  So the diagnostic is read FIRST.
+    The order matters in the other direction too: a checker that falls
+    over BEFORE reaching the relevant gate prints no diagnostic at all,
+    and that is a crash, which is exactly the case the battery must not
+    report as a catch.
+
+    **THE CRASH BRANCH IS THE FALLBACK, NOT A SPECIAL CASE.**  A Python
+    traceback is the commonest way to reach it, but it is not the only
+    one: a checker that exits non-zero without saying anything at all
+    has also failed to detect the defect, and reading it as a catch is
+    the false pass this whole change exists to remove.  So the rule is
+    "a non-zero exit that carried NO diagnostic is a crash", and the
+    traceback is one instance of it rather than a special case.
+
+    This is the same rule the rest of this repository uses about a SKIP:
+    "a skip is not a pass" becomes "a crash is not a catch".
+    """
+    if rc == 0:
+        return "not-caught"
+    if "[CONSISTENCY ERROR]" in out:
+        return "caught"
+    # A non-zero exit with NEITHER a diagnostic NOR a traceback: the
+    # checker said nothing that can be read as a detection, so it is a
+    # crash.  A Python traceback is the commonest way to get here, but
+    # it is not the only one.
+    return "crashed"
+
+
+# The explanation the battery prints when the checker CRASHED.  It is a
+# MODULE CONSTANT, not a string inside the function, so the consistency
+# checker can read the SHIPPED wording and prove that the battery still
+# says what it promises.
+CRASH_EXPLANATION = (
+    "A non-zero exit is NOT a catch.  The checker must DETECT the defect "
+    "and say so in a [CONSISTENCY ERROR] line; a traceback is a crash, and "
+    "a crash proves nothing about the mutation -- it proves only that the "
+    "checker cannot survive it.  A mutation whose proof is missing is a "
+    "hole in the proof.")
+
+
+def judge_mutation(label, rc, out):
+    """Decide what ONE mutated-tree checker run means.
+
+    Returns ``(caught, headline, detail)``.
+
+    ``caught`` is True ONLY when the checker DETECTED the defect.  A
+    missed mutation and a crashed checker are both failures, and they
+    are reported differently because they mean different things: the
+    first says the gate is blind, the second says the gate cannot be
+    run at all on the mutated tree.
+
+    This function is the battery's DECISION, and it is a shipped
+    function rather than a line inside `main()` so that
+    `tools/consistency_check.py` can import it and exercise every branch
+    -- a decision that can only be made inside a loop is a decision
+    nobody can test.
+    """
+    kind = classify_checker_result(rc, out)
+    if kind == "caught":
+        line = [ln for ln in out.splitlines() if "CONSISTENCY ERROR" in ln]
+        detail = line[0][:190] if line else ""
+        return True, "[MUTATION][ok] the gate noticed: %s" % label, detail
+    if kind == "not-caught":
+        return False, "[MUTATION][FAIL] the gate did NOT notice: %s" % label, ""
+    # A CRASH keeps the checker's own output, because the reader has to be
+    # able to see WHAT the checker fell over on.  The explanation says why
+    # a crash is not a catch; the tail says what happened.
+    tail = "\n".join(out.splitlines()[-8:])[:400]
+    return False, ("[MUTATION][FAIL] the gate CRASHED instead of noticing: %s"
+                   % label), ("%s\n             checker output tail:\n%s"
+                              % (CRASH_EXPLANATION, tail))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -5791,14 +6204,12 @@ def main():
             write_atomic(path, text)
 
             rc, out = run_checker(copy_root)
-            if rc == 0:
-                print("[MUTATION][FAIL] the gate did NOT notice: %s" % label)
+            caught, headline, detail = judge_mutation(label, rc, out)
+            print(headline)
+            if detail:
+                print("             %s" % detail)
+            if not caught:
                 failures += 1
-            else:
-                line = [ln for ln in out.splitlines() if "CONSISTENCY ERROR" in ln]
-                print("[MUTATION][ok] the gate noticed: %s" % label)
-                if line:
-                    print("             %s" % line[0][:190])
 
             # restore this file from the pristine source
             with io.open(os.path.join(REPO_ROOT, rel), encoding="utf-8") as f:

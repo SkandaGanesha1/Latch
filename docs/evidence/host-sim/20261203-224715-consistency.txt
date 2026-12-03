@@ -28,13 +28,13 @@ exit status: 0
 [CONSISTENCY PASS] Manifest protocol 'LATH' version 1 verified
 [CONSISTENCY PASS] Manifest envelope bounds [-1000, 1000], home 0, and 1 keepout intervals valid
 [CONSISTENCY PASS] C protocol header constants, devctls & paths aligned
-[CONSISTENCY PASS] qnx/latch_qemu.build: all 11 vdev/shared-library payloads exist in the installed SDP aarch64le sysroot
+[CONSISTENCY SKIP] qnx/latch_qemu.build did not run: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] QEMU virt buildfile EL2 flags, vdev DLLs, secpolpush, qvm unconstrained runmask, pipe/slogger2 & guest image/initrd verified
-[CONSISTENCY PASS] qnx/latch_qemu_governor.build: all 11 vdev/shared-library payloads exist in the installed SDP aarch64le sysroot
+[CONSISTENCY SKIP] qnx/latch_qemu_governor.build did not run: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] Opt-in GOVERNOR QEMU profile selects one schema-3 contract for latchd/latchlog/ingest and packages v2 guest initrd
-[CONSISTENCY PASS] qnx/latch_qemu_infer.build: all 12 vdev/shared-library payloads exist in the installed SDP aarch64le sysroot
+[CONSISTENCY SKIP] qnx/latch_qemu_infer.build did not run: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] Experimental in-guest inference profile: same signed contract, read-only asset disk, typed guest launch, heartbeat below the deadman lease
-[CONSISTENCY PASS] qnx/latch_qemu_fbprobe.build: all 11 vdev/shared-library payloads exist in the installed SDP aarch64le sysroot
+[CONSISTENCY SKIP] qnx/latch_qemu_fbprobe.build did not run: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] C-2b notification-list locking: every resource manager that touches an iofunc notification list (latch_fb_sink.c) reaches it only through the locked wrappers -- the library's trigger walks and unlinks the armed list and its remove walks and frees it with no mutex of its own, so the notify call runs with the list locked, a lock that cannot be taken refuses the operation, and the two lock families are never held together
 [CONSISTENCY PASS] C-2 resource manager locking: every resource manager (latch_fb_sink.c, latch_guestd.c, latchd.c) reaches the iofunc library only through the locked wrappers -- the iofunc call runs with the device's shared attribute locked, a lock that cannot be taken refuses the operation, and the lock is released on the error path too
 [CONSISTENCY PASS] C-1 first reader: the decision is shared, host-tested and atomic -- a probe and a refused open do not consume the first-reader slot, the first GRANTED reader is the first reader, and the decision and the backlog discard are one critical section
@@ -82,7 +82,7 @@ exit status: 0
 [CONSISTENCY PASS] U-4 report: the archived LATENCY.md states N >= 10^6, the machine, p50/p99/max, the TCG caveat, and disclaims the WCET reading
 [CONSISTENCY PASS] U-4 report: the archived LATENCY.md is byte-for-byte what the generator produces from the raw target report it carries (the summary cannot drift away from the measurement)
 [CONSISTENCY PASS] U-4 plan: the row is VERIFIED and quotes the archive's own sample count (2124938), so the plan cannot claim a measurement the evidence does not carry
-[CONSISTENCY PASS] qnx/latch_rpi4.build: all 11 vdev/shared-library payloads exist in the installed SDP aarch64le sysroot
+[CONSISTENCY SKIP] qnx/latch_rpi4.build did not run: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] RPi4 buildfile el1-host, BCM2711 I2C IRQ 149, secpolpush, qvm unconstrained runmask, pipe/slogger2, guest image/initrd verified
 [CONSISTENCY PASS] Security policy QNX 8.0 secpolcompile grammar & least-privilege rules verified
 [CONSISTENCY PASS] Guest-lifecycle privilege boundary verified: latch_guestd_t owns only spawn + settypeid:qvm_host_t, the guest-control channel is its own type, and the operator shell still cannot actuate
@@ -98,6 +98,7 @@ exit status: 0
 [CONSISTENCY PASS] No document credits `mlockall` as a determinism technique (it is a no-op on SDP 8.0)
 [CONSISTENCY PASS] No document asserts a bounded WCET; the accepted latency statement is a TCG observation labelled 'not a WCET'
 [CONSISTENCY PASS] Every attestation document carries the current digest of all 5 signed contract(s), and quotes no digest that no file in the repository has
+[CONSISTENCY PASS] the evidence index and the archived fuzz summary describe the SAME campaign run: the index's row states **300 mutants**, **0 crashes / 4 accepts / 296 rejects / 0 timeout(s) / 0 stderr-reported defect(s) / 0 must-reject violation(s)** and **25 unit suites**, every one of them read back out of fuzz-summary-20261202.txt -- so a generator bug in either file cannot produce a faithfully-derived and wrong index
 [CONSISTENCY PASS] Every file in the evidence archive is named in the archive index's file tree (no orphans)
 [CONSISTENCY PASS] The evidence index and the run-output manifest are byte-identical to what tools/capture_evidence.py generates (no hand-edits to generated files)
 [CONSISTENCY PASS] The LFBK feedback-transport family is present and carries both verifiers' PASS lines, the guest's own clean correlation census (foreign/stale/dup = 0) and its 'what this does not prove' section
@@ -116,7 +117,7 @@ exit status: 0
 [CONSISTENCY PASS] The evidence README embeds the run index as it stands (27 line(s))
 [CONSISTENCY PASS] The derived on-target numbers agree with the raw capture they were derived from (20261129-231342-status.txt)
 [CONSISTENCY PASS] README.md and docs/LATCH-implementation.md quote the archived on-target decision latency, each figure bound to its label (last 161 cyc / 2576 ns, max 82119 cyc / 1313904 ns)
-[CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/host-sim/ instead of quoting its load-dependent latency (1734 ns across 1 archived capture(s))
+[CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/host-sim/ instead of quoting its load-dependent latency (2504 ns across 1 archived capture(s))
 [CONSISTENCY PASS] README.md and docs/LATCH-implementation.md point at docs/evidence/governor/LATENCY.md instead of quoting its figures (the U-4 measurement is regenerated, so a copied number would rot silently)
 [CONSISTENCY PASS] README.md's reproducibility card names every QSC package id + version the SBOM declares (8 package(s))
 [CONSISTENCY PASS] Every QSC package id + version the SBOM declares is installed on this workstation (checked against /home/skanda/qnx800/.packages/metadata)
@@ -124,20 +125,22 @@ exit status: 0
 [CONSISTENCY PASS] Every figure from the withdrawn benchmark family that appears outside the quarantine does so only in a sentence that declares it invalid (11 figure(s) checked)
 [CONSISTENCY PASS] No document describes the Linux baseline as a 'Linux GPOS' measurement -- the label belonged to the withdrawn artefact
 [CONSISTENCY PASS] Every terminal-output line quoted by the demo script exists in the source that produces it (8 quoted line(s))
-[CONSISTENCY PASS] Every count the demo script states matches the code (attack suite and replay sub-tests)
-[CONSISTENCY PASS] The demo narration fits the submission's hard limit: 358 words = 165 s at 130 wpm, inside the 180 s cap (storyboard 155 s)
+[CONSISTENCY PASS] Every count the demo script states matches the code (attack suite, replay sub-tests, and the wire-conformance sweep's case count, which is DERIVED from the canonical wire contract)
+[CONSISTENCY PASS] The demo narration fits the project's target: 274 words = 126 s at 130 wpm, inside 180 s (storyboard 179 s)
 [CONSISTENCY PASS] Evidence archive complete and self-consistent; exactly one canonical on-target family, the derived numbers agree with the session they name, and nothing in the archive is git-ignored
+[CONSISTENCY PASS] A capture that replaces an artefact takes the artefact's detached sidecar with it (the shipped prune_stale() was asked on a scratch directory: the old artefact AND its sidecar are gone, and the newest capture survives)
 [CONSISTENCY PASS] The evidence capture declares the build it needs: `make -C qnx evidence` depends on `check` (which depends on `host-sim`), and the Makefile can produce every host-sim artefact the capture uses (build/host-sim/gov_homeostat_test, build/host-sim/latch-ingest, build/host-sim/latch_feedback_test, build/host-sim/latch_manifest_test, build/host-sim/latchctl, build/host-sim/latchd, build/host-sim/suite_tape.csv)
 [CONSISTENCY PASS] the archived on-target session (20261129-231342) records the guest binary it ran (1db472e7978eadd9), and it is the tree's current guest
 [CONSISTENCY PASS] the on-target capture boots the typed-launcher image, hands the exclusive writer over under observation, triggers the verifier as latch_verify_t, and checks the session's derived signature BEFORE it prunes the archived family
-[CONSISTENCY PASS] a build never overwrites a SHIPPED artefact: the guest initramfs is built into $(BUILD_DIR)/guest-linux-guest.initrd and only `guest-initrd-ship` writes the tracked path (../guest/linux-guest.initrd), and `check-guest-initrd` compares the two TOOLCHAIN-AWARE (same compiler + different bytes = stale = FAIL; different compiler = reported, not failed)
+[CONSISTENCY PASS] a build never overwrites a SHIPPED artefact: the guest initramfs is built into $(BUILD_DIR)/guest-linux-guest.initrd and only `guest-initrd-ship` writes the tracked path (../guest/linux-guest.initrd), and `check-guest-initrd` compares distinct inputs with compiler identification; matching identifiers do not prove identical build inputs, and comparing a file with itself skips freshness
 [CONSISTENCY PASS] Every document states the LFBK verdict frame's size as the 28 bytes the header defines
 [CONSISTENCY PASS] HOMEOSTAT is visible in the README, the Devpost submission and the video script, and each says it is off unless the signed contract enables it
 [CONSISTENCY PASS] There is exactly ONE canonical video storyboard (DEMO_VIDEO_SCRIPT.md); every other video document is a SUPERSEDED banner naming it
 [CONSISTENCY PASS] Every `latchctl` verb a document names is a verb the CLI actually has (11 verb(s) derived from qnx/latchctl.c)
 [CONSISTENCY PASS] Every quarantined artefact carries the inline 'WITHDRAWN -- NOT EVIDENCE' banner in its own first lines, and the archival tool writes it
-[CONSISTENCY PASS] NEW-DOC-6: no shipped file names ONE person's home directory (203 files scanned; `docs/evidence/` excluded because it is the RECORD of where the measurement happened), and the three build inputs -- llama.cpp, the language model and the guest kernel Image -- DERIVE their defaults from the user's own home directory so the environment can override them
-[CONSISTENCY PASS] CI reaches every check and every documented measurement this tree ships that the runner can run -- 66 obligation(s) derived from qnx/Makefile and the documentation, 40 reached by .github/workflows/ci.yml, 26 exempt with a stated reason; the external tool classes the CI runner provides are CROSS. The derived table:
+[CONSISTENCY PASS] NEW-DOC-6: no shipped file names ONE person's home directory (285 files scanned; `docs/evidence/` excluded because it is the RECORD of where the measurement happened), and the three build inputs -- llama.cpp, the language model and the guest kernel Image -- DERIVE their defaults from the user's own home directory so the environment can override them
+[CONSISTENCY PASS] CI reaches every check and every documented measurement this tree ships that the runner can run -- 81 obligation(s) derived from qnx/Makefile and the documentation, 47 reached by .github/workflows/ci.yml, 34 exempt with a stated reason; the external tool classes the CI runner provides are CROSS. The derived table:
+    all                              reached          needs nothing
     check                            reached          needs nothing
     check-asan                       reached          needs nothing
     check-governor                   reached          needs nothing
@@ -150,6 +153,7 @@ exit status: 0
     demo-syringe                     reached          needs nothing
     evidence                         EXEMPT (RECORD)  needs RECORD
     evidence-check                   reached          needs RECORD
+    evidence-governor                EXEMPT (RECORD)  needs RECORD
     evidence-governor-feedback       EXEMPT (RECORD)  needs CROSS, IMAGE, RECORD, SDP
     evidence-governor-infer          EXEMPT (RECORD)  needs CROSS, IMAGE, MODEL, RECORD, SDP
     evidence-governor-latency        EXEMPT (RECORD)  needs CROSS, IMAGE, RECORD, SDP
@@ -158,7 +162,9 @@ exit status: 0
     evidence-index                   EXEMPT (RECORD)  needs RECORD
     evidence-on-target               EXEMPT (RECORD)  needs CROSS, IMAGE, RECORD, SDP
     evidence-secpol-audit            EXEMPT (RECORD)  needs CROSS, IMAGE, RECORD, SDP
+    evidence-trace                   EXEMPT (RECORD)  needs CROSS, IMAGE, RECORD, SDP
     fuzz                             reached          needs nothing
+    fuzz-summary-capture             EXEMPT (RECORD)  needs RECORD
     gov-replay-check                 reached          needs nothing
     governor-e2e-check               reached          needs nothing
     governor-gate-check              reached          needs nothing
@@ -173,9 +179,15 @@ exit status: 0
     ifs-qemu-aarch64                 EXEMPT (SDP)     needs CROSS, IMAGE, RECORD, SDP
     ifs-qemu-governor                EXEMPT (SDP)     needs CROSS, IMAGE, SDP
     ifs-qemu-infer                   EXEMPT (SDP)     needs CROSS, IMAGE, MODEL, SDP
+    ifs-qemu-legacy-verify           EXEMPT (SDP)     needs CROSS, IMAGE, RECORD, SDP
+    ifs-qemu-trace                   EXEMPT (SDP)     needs CROSS, IMAGE, SDP
     ifs-qemu-writer-test             EXEMPT (SDP)     needs CROSS, IMAGE, SDP
+    judge-commands-check             reached          needs IMAGE
     latch-action-check               reached          needs nothing
+    latch-actuator-handoff-check     reached          needs nothing
+    latch-clock-check                reached          needs nothing
     latch-console-follow-check       reached          needs nothing
+    latch-cpu-check                  reached          needs nothing
     latch-fb-decode-check            reached          needs nothing
     latch-fb-reader-check            reached          needs nothing
     latch-feedback-check             reached          needs nothing
@@ -192,10 +204,13 @@ exit status: 0
     latch-rm-attr-check              reached          needs nothing
     latch-rm-notify-check            reached          needs nothing
     latch-rt-health-check            reached          needs nothing
+    latch-slog-check                 reached          needs nothing
     latch-soak-pace-check            reached          needs nothing
     latch-wire-conformance-check     reached          needs nothing
     mutation-check                   reached          needs CROSS, MODEL, RECORD, SDP
+    secpol-trace                     EXEMPT (SDP)     needs SDP
     stack-usage                      reached          needs nothing
+    verify-evidence-bundle           reached          needs nothing
     verify-fb-qemu                   EXEMPT (SDP)     needs CROSS, IMAGE, QEMU, SDP
     verify-fbverdict-qemu            EXEMPT (SDP)     needs CROSS, IMAGE, QEMU, SDP
     verify-governor-qemu             EXEMPT (SDP)     needs CROSS, IMAGE, QEMU, SDP
@@ -204,12 +219,15 @@ exit status: 0
     verify-infer-qemu-attack         EXEMPT (SDP)     needs CROSS, IMAGE, MODEL, QEMU, SDP
     verify-latency-qemu              EXEMPT (SDP)     needs CROSS, IMAGE, QEMU, SDP
     verify-qemu                      EXEMPT (QEMU)    needs IMAGE, QEMU
+    verify-slog2-qemu                EXEMPT (SDP)     needs CROSS, IMAGE, QEMU, RECORD, SDP
+    verify-tracelogger-qemu          EXEMPT (SDP)     needs CROSS, IMAGE, QEMU, SDP
 [CONSISTENCY PASS] CI does not REACH a target that rewrites a tracked artefact: the only such target is guest-initrd-ship, and the pipeline never runs it -- a CI job must leave the checkout holding the artefact the repository ships, because a cross-compiled binary's bytes are a function of the compiler as well as of the source
-[CONSISTENCY PASS] the ON-TARGET pipeline (a self-hosted runner with the QNX SDP, QEMU and the Linux guest Image) reaches every check the HOSTED pipeline does not reach and the self-hosted runner can -- 26 obligation(s) the hosted pipeline does not reach, 10 reached by .github/workflows/on-target.yml, 16 exempt with a stated reason; the external tool classes the self-hosted runner provides are CROSS, IMAGE, QEMU, SDP. It is triggered by schedule, workflow_dispatch (never by a push), and the local CI mirror SKIPS it and says so. The derived table:
+[CONSISTENCY PASS] the ON-TARGET pipeline (a self-hosted runner with the QNX SDP, QEMU and the Linux guest Image) reaches every check the HOSTED pipeline does not reach and the self-hosted runner can -- 34 obligation(s) the hosted pipeline does not reach, 15 reached by .github/workflows/on-target.yml, 19 exempt with a stated reason; the external tool classes the self-hosted runner provides are CROSS, IMAGE, QEMU, SDP. It is triggered by schedule, workflow_dispatch (never by a push), and the local CI mirror SKIPS it and says so. The derived table:
     check-guest-disk                 EXEMPT           needs IMAGE, MODEL
     check-guest-disk-attack          EXEMPT           needs IMAGE, MODEL
     check-guest-image                reached          needs IMAGE
     evidence                         EXEMPT           needs RECORD
+    evidence-governor                EXEMPT           needs RECORD
     evidence-governor-feedback       EXEMPT           needs CROSS, IMAGE, RECORD, SDP
     evidence-governor-infer          EXEMPT           needs CROSS, IMAGE, MODEL, RECORD, SDP
     evidence-governor-latency        EXEMPT           needs CROSS, IMAGE, RECORD, SDP
@@ -218,12 +236,17 @@ exit status: 0
     evidence-index                   EXEMPT           needs RECORD
     evidence-on-target               EXEMPT           needs CROSS, IMAGE, RECORD, SDP
     evidence-secpol-audit            EXEMPT           needs CROSS, IMAGE, RECORD, SDP
+    evidence-trace                   EXEMPT           needs CROSS, IMAGE, RECORD, SDP
+    fuzz-summary-capture             EXEMPT           needs RECORD
     guest-disk-image                 EXEMPT           needs IMAGE, MODEL
     guest-initrd-ship                EXEMPT           needs CROSS, IMAGE, RECORD, SDP
     ifs-qemu-aarch64                 reached          needs CROSS, IMAGE, RECORD, SDP
     ifs-qemu-governor                reached          needs CROSS, IMAGE, SDP
     ifs-qemu-infer                   EXEMPT           needs CROSS, IMAGE, MODEL, SDP
+    ifs-qemu-legacy-verify           reached          needs CROSS, IMAGE, RECORD, SDP
+    ifs-qemu-trace                   reached          needs CROSS, IMAGE, SDP
     ifs-qemu-writer-test             reached          needs CROSS, IMAGE, SDP
+    secpol-trace                     reached          needs SDP
     verify-fb-qemu                   reached          needs CROSS, IMAGE, QEMU, SDP
     verify-fbverdict-qemu            reached          needs CROSS, IMAGE, QEMU, SDP
     verify-governor-qemu             reached          needs CROSS, IMAGE, QEMU, SDP
@@ -232,14 +255,39 @@ exit status: 0
     verify-infer-qemu-attack         EXEMPT           needs CROSS, IMAGE, MODEL, QEMU, SDP
     verify-latency-qemu              reached          needs CROSS, IMAGE, QEMU, SDP
     verify-qemu                      reached          needs IMAGE, QEMU
-[CONSISTENCY PASS] the sanitizer chain covers the WHOLE host-sim pipeline -- 3 pipeline binary/binaries derived from the `check` recipe (latch-ingest, latchctl, latchd), made of 11 source file(s), ALL of which the `check-asan` recipe compiles with the sanitizer compiler IN THE BINARY THAT RUNS THE PIPELINE; the chain RUNS the pipeline with the instrumented binaries in the same mode the canonical pipeline uses (--csv, --manifest, --pipe-in, --raw-stdout), runs it AGAIN with the plain binaries and COMPARES the two tapes on every behaviour column, and depends on host-sim so the plain tape cannot be a stale one. The pipeline's sources:
+    verify-slog2-qemu                reached          needs CROSS, IMAGE, QEMU, RECORD, SDP
+    verify-tracelogger-qemu          reached          needs CROSS, IMAGE, QEMU, SDP
+[CONSISTENCY PASS] the sanitizer chain covers the WHOLE host-sim pipeline -- 3 pipeline binary/binaries derived from the `check` recipe (latch-ingest, latchctl, latchd), made of 12 source file(s), ALL of which the `check-asan` recipe compiles with the sanitizer compiler IN THE BINARY THAT RUNS THE PIPELINE; the chain RUNS the pipeline with the instrumented binaries in the same mode the canonical pipeline uses (--csv, --manifest, --pipe-in, --raw-stdout), runs it AGAIN with the plain binaries and COMPARES the two tapes on every behaviour column, and depends on host-sim so the plain tape cannot be a stale one. The pipeline's sources:
     latch-ingest     governor_wire.c, latch_ingest.c, latch_manifest.c
     latchctl         latch_manifest.c, latchctl.c
-    latchd           gov_gate_precheck.c, gov_homeostat.c, governor_policy.c, latch_feedback.c, latch_feedback_pub.c, latch_ipc.c, latch_manifest.c, latchd.c
+    latchd           gov_gate_precheck.c, gov_homeostat.c, governor_policy.c, latch_feedback.c, latch_feedback_pub.c, latch_ipc.c, latch_manifest.c, latch_slog.c, latchd.c
 
-[CONSISTENCY SUMMARY] 0 check(s) skipped: every check that could run on this machine ran.
+[CONSISTENCY SUMMARY] 5 check(s) SKIPPED. A SKIP IS NOT A PASS: it is a check that did not run on this machine. Each one is declared in tools/consistency_skips.tsv, with the reason it could not run.
+    - qnx/latch_qemu.build: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+    - qnx/latch_qemu_governor.build: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+    - qnx/latch_qemu_infer.build: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+    - qnx/latch_qemu_fbprobe.build: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
+    - qnx/latch_rpi4.build: the payload-existence check resolves every vdev and shared library this build file ships against $QNX_TARGET/aarch64le, the QNX SDP's sysroot; the SDP is a licensed product this machine has not sourced, so the check cannot run here
 [CONSISTENCY PASS] the codelab a judge follows quotes the system's REAL numbers -- 17 claim(s), every one of them DERIVED from the signed manifest, the governor contract, the shipped headers, the code or the evidence archive: the ingest's CPU, the supervisor's CPU, the envelope's lookahead horizon, the PCA9685's I2C address, the evidence tape's capacity, the recovery hysteresis, the hold-to-home delay, the watchdog's trip time, the dead-man lease, the coherence window, the flight recorder's ring, the flight recorder's page size, the wire frame's size, the GOVERNOR v2 frame's size, the v2 CRC's coverage, the coherence counter's modulus, the bring-up story's envelope-veto counts
 [CONSISTENCY PASS] the wire contract is defined ONCE, in shared/latch_wire.h, and both sides of the trust boundary use it: 30 wire constant(s) are defined there, 10 alias(es) elsewhere refer to them, 0 C/C++ literal copy/copies exist (none), 12 Python copy/copies carry the contract's value, and the guest's packed `latch_wire_v2_t` (32 bytes) agrees with the contract's field offsets -- the CRC's HEAD coverage ends where the CRC field begins, and its TAIL coverage ends where the frame ends
-[CONSISTENCY PASS] no live document quotes the mutation battery's TOTAL count, and every document that describes the battery points at `python3 tools/mutation_check.py --list` instead (29 hand-written document(s) scanned; CHANGELOG.md is exempt because a changelog records what was true at that release)
+[CONSISTENCY PASS] no live document quotes the mutation battery's TOTAL count, and every document that describes the battery points at `python3 tools/mutation_check.py --list` instead (33 hand-written document(s) scanned; CHANGELOG.md is exempt because a changelog records what was true at that release)
+[CONSISTENCY PASS] every path, anchor and command in the 6 judge-facing document(s) resolves in the repository (314 path token(s), 19 anchor(s), 57 command(s))
+[CONSISTENCY PASS] the FMEA's Detection column is derived from its own 4 detection class(es) B, O, P, U, every row's RPN equals S x O x D, the §4.2 distribution (7 under the goal, 2 at or above it) matches the table, 12 quoted fault-bit number(s) match qnx/latch_protocol.h, and no shipped document claims that all the RPNs are under the goal
+[CONSISTENCY PASS] FZ-01 axis span: the field is 64 bits, the subtraction is widened on BOTH operands before it is taken, an axis with inverted bounds is INADMISSIBLE, an axis with a ZERO span is INADMISSIBLE TOO (and the two refusals are distinguished), and the shipped host test proves the full-range span (4294967295) and both refusals
+[CONSISTENCY PASS] PM-01/PM-02: the CPU the signed contract names and the platform's clock rate are both REFUSED when they are absent and never SUBSTITUTED; each rule lives in ONE shipped header that both callers use, the clock decision fails closed at every call site, and the shipped host tests prove both
+[CONSISTENCY PASS] FZ-02/FZ-03 fuzz harness: every mutant gets a MATCHING SHA-256 sidecar, the POSITIVE control must be ACCEPTED, the WRONG-SIDECAR negative control must be REJECTED, crashes / accepts / rejects / timeouts / stderr-reported defects / must-reject violations are counted SEPARATELY, the campaign is BOUNDED (a hang is a RESULT, not the end of the run), the STDERR is SCANNED so a sanitizer diagnostic with a zero exit status is a DEFECT rather than an accept, an accept-when-must-reject is a FAILURE, the harness's own classifier and must-reject accounting are EXERCISED, and a stub-driven campaign proves that every mutant really is verified with a matching sidecar
+[CONSISTENCY PASS] N-07 producer tag: `-t` is range-checked by a shipped decision (latch_ingest_tag_decide) against the wire format's own field -- the RESERVED 0, a value that does not fit in the uint16_t, and a text that is not a whole number are all REFUSALS, and a refused tag is reported UN-NARROWED, so `-t 65537` can no longer become the production tag 1
+[CONSISTENCY PASS] N-01 self-diagnosis: a failed verification ATTRIBUTES its failure -- the harness calls the tree's own starvation_diagnosis(), every failure path that has a transcript goes through it, and the attribution is proved on BOTH sides of the signed dead-man window: a latency longer than the window is an ENVIRONMENT condition, and a latency inside it is a real defect in the GUEST
+[CONSISTENCY PASS] N-06 the fuzz claim matches the tool: the workflow plan states the campaign's REAL property (0 crashes, 0 must-reject violations, accepts and rejects counted SEPARATELY) instead of a "300/300 fail-closed" split the tool's own output contradicts, and the `make check` / `check-governor` step counts and the fuzz iteration count are DERIVED from qnx/Makefile
+[CONSISTENCY PASS] N-20 the archived fuzz summary is what the generator produces: docs/evidence/derived holds exactly ONE campaign log (fuzz-campaign-20261202.log) and ONE summary (fuzz-summary-20261202.txt), their dates agree with the log's own header, the summary is BYTE-FOR-BYTE what tools/fuzz_summary.py's `summary_from_log()` re-derives from that log, the log carries the fuzz PASS, the sanitizer PASS and the sanitized-pipeline AGREEMENT markers, the log's 25 suite names equal the list DERIVED from qnx/Makefile's `check-asan` recipe, the summary states its own input, and the summary carries NO "N/N fail-closed" claim
+[CONSISTENCY PASS] the priority-claim linter is qualifier-sensitive and live: 14 banned claim pattern(s) over 32 shipped Markdown document(s) (18753 sentence(s) scanned, 10 raw hit(s), every hit judged against the SENTENCE it appears in), the approved tagline is stated in its approved spelling, and the `first` pattern matches `first to ...` but NOT `first frame` -- so the naive rule the review warned about cannot come back
+[CONSISTENCY PASS] A07 diagnostics: the slog2 write is BOUNDED (the `SLOG2_LIMIT_RETRIES` flag, a named bound of 2 retries, the SDP 8.0 three-argument registration with a handles array), the severities are asserted against the platform's, the call site is EXACTLY ONE unconditional call at the END of the tick with NO `return` in the tick's body (so the idle path cannot skip it), both platforms register the channel and the target's registration failure is NON-FATAL, only the supervisor links `-lslog2`, the module is in the sanitizer chain, and the gate's OWN probe -- compiled against the shipped module, and independent of the project's own test -- proves that THREE refused ticks produce EXACTLY ONE event and that a sustained lease expiry is NOT re-reported every tick -- so the diagnostic is an EVENT and not a flood
+[CONSISTENCY PASS] The guest asset disk is checked for FRESHNESS, not for EXISTENCE: the disk carries a provenance stamp INSIDE the image, the shipped tool refuses a disk built from a different model, a different inference binary or different inference sources, a malformed stamp is a refusal rather than a best-effort read, and qnx/Makefile's two disk recipes actually ask the question
+[CONSISTENCY PASS] The root NOTICE agrees with the tree: the GPL-2.0 `drivers/pps/pps.c` attribution is NAMED and its measured count (53 banners, 53 API lines, across 17 archived file(s)) matches the archive, the tracked initramfs's SHA-256 (1db472e7978eadd9) is the file's real digest, the other build inputs (llama.cpp, the SmolLM2 model, the Linux kernel) are named WITH their licences and are confirmed NOT tracked here, and the root LICENSE is the MIT one the NOTICE points at
+[CONSISTENCY PASS] The root NOTICE separates the FIVE products this project is talked about: QNX SDP 8.0 and QNX Hypervisor 8.0 carry a USED disposition, and QNX OS for Safety, QNX Hypervisor for Safety and QNX Black Channel Communications Technology each carry a NOT-USED disposition on the same line as their name; the project's own 'black channel' pattern is stated to be NOT QBCCT; and no shipped document puts 'black channel' and a certification or conformity claim on the same line
+[CONSISTENCY PASS] The evidence archive's integrity story is LIVE: 74 artefact(s), each with exactly one detached SHA-256 sidecar and no stale one; the bundle's table lists every artefact; and the run manifest's binding to e0216c0bff58 is DERIVED -- an ancestor of the commit that added the canonical transcript (dce5514ec518), committed at or before the capture, and carrying the capture's own recorded digests at their tracked paths -- the same answer the bundle tool derives right now, the same answer in any time zone, every candidate it weighed inside the archive commit's own history, and a self-test that EARNED its failure on a one-byte and a one-counter mutation
+[CONSISTENCY PASS] The mutation battery's anchors are not BRITTLE: no mutation spells out the sanitizer chain's source list as a literal (the list is designed to grow, and a literal anchor on it goes stale -- which happened on 2026-11-30 and SKIPped two CI-EXPANSION-B mutations), the derived anchors resolve against the shipped Makefile to the lines that build the binaries they are about, and the derived MUTATION half actually removes what it claims to remove and refuses a victim that is not there -- so a stale mutation is reported as stale instead of silently passing
+[CONSISTENCY PASS] The mutation battery tells a CRASH from a CATCH: the shipped decision judge_mutation() classifies all six checker outcomes -- a zero exit, a detection, a detection followed by a crash, a bare traceback, and a non-zero exit that says nothing -- and a crash is reported as a MISSING PROOF with its own explanation, never as a catch.  This is the defect the 2026-12-03 run exposed: a non-zero exit used to be counted as a catch, so a checker that fell over was reported as a proof.
+[CONSISTENCY PASS] Every declared gap is STATED (the register tools/documented_gaps.tsv names it, docs/LATCH-implementation.md carries its phrases -- with the numbers filled in from the shipped source -- and README.md's table points at it) and HONOURED by the code (no shipped image starts slogger2 with the physical-memory `-D`/`-d` backing, no cross-process shared memory appears on the supervisor's path, the real-time setup still fails closed after reading the priority back, and no agent framework is a dependency)
 
 [SUCCESS] All architectural consistency checks PASSED with 0 errors.

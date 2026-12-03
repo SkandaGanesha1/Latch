@@ -440,3 +440,67 @@ The full on-target evidence is archived in `docs/evidence/`, indexed by `docs/ev
 **The U-4 decision-latency measurement.** The `last`/`max` pair above is a **snapshot**, not a distribution, and it cannot say how the supervisor behaves over a long run. The project therefore also carries a **measured distribution**: the trusted supervisor's own per-tick decision latency, sampled **once per tick** for more than a million ticks and aggregated in a histogram **on the target**, read back through the output-only devctl `latchctl latency`. It lives in `docs/evidence/governor/LATENCY.md`, it is **generated** by `make -C qnx evidence-governor-latency` (so no figure in it is typed in by hand), and it replaces a **withdrawn** claim — the old "61 µs WCET", whose generator inserted fixed values. The archive also carries the **achieved** rate of the producer that drove it, measured over the streaming window and **checked** against the rate the workload declares — because a distribution measured under a producer running at two thirds of the declared rate is a distribution of a different experiment, and the rate is a **result**, not an input.
 
 The caveats are the same as the snapshot's, and one is stronger: under TCG the supervisor shares host cores with the guest and with QEMU itself, so the distribution's maxima are the **host's** scheduling noise rather than the supervisor's own worst case. Its percentiles are **bucket ranges**, not exact values, and its workload is **one** workload — a HOLD at 100 mrad. **It is not a WCET, and it must never be quoted as one.**
+
+---
+
+## 8. Documented Gaps — what this tree does NOT do
+
+A gap that is written down is a limitation a reader can plan around. A gap that only the team knows about is a defect waiting for a judge. This section is the register of the gaps the sprint matrix left open: for each one, what the tree actually does, what it deliberately does **not** do, the decision that closed it, and the condition that would reopen it.
+
+| Gap | Matrix row | Status |
+|---|---|---|
+| The diagnostic tape and the hash chain do not survive power loss | `H-R07` | Documented limitation (§8.1) |
+| Typed memory, `mlockall()` and cross-process sharing are not used | `H-R12` | **NO-GO for code** — documented gap (§8.2) |
+| The timing figures are QEMU/TCG observations, and the real-time setup fails closed | `H-R14` | Documented limitation (§8.3) |
+| The agent loop is an API fallback and a scripted replay | `G-10` | **NO-GO for a new framework** — documented gap (§8.4) |
+
+The two **NO-GO** rows are decisions, not omissions: in both cases the mechanism is available on the platform, and in both cases adopting it would have added surface without adding a safety property. The revisit criteria below are what would change that answer.
+
+### 8.1 The diagnostic tape and the hash chain do not survive power loss (`H-R07`)
+
+**What the tree ships.** Two diagnostics, both bounded, both RAM-backed:
+
+* the **flight-recorder ring** — a 4096-entry circular event ring in the supervisor's `.bss`, dumped out of band with devctl `0x44`; and
+* the **`slog2` live channel** — one 8-page buffer set registered by `qnx/latch_slog.c`, written on **edges** only (a latched fault, the first lease expiry, a rung change, a rejected frame whose reason changed), with the write retry **explicitly bounded** (`SLOG2_LIMIT_RETRIES`, `max_retries = 2`) so a full buffer cannot spin inside the 1 kHz decision loop. It is followed live with `slog2info -W`.
+
+The SHA-256 rolling hash chain is computed **at dump time** by `tools/gov_replay.py`, over the records that were in RAM at that moment.
+
+**What this does not cover.** **Power loss is not covered.** The ring lives in the supervisor's RAM, the `slog2` buffer set is a shared-memory object in RAM, and the hash chain is a function of what was in RAM when the dump happened. A power cut destroys all three: the ring is gone before it can be dumped, the buffer set goes with it, and a chain computed afterwards over nothing is a chain over an empty record. The chain therefore proves *continuity of what was exported*, not *completeness of what happened* — the same limit §5.2 states, and the reason a completeness claim needs an **independently retained trusted checkpoint**.
+
+**The warm-reset case is different, and it is why the wording is precise.** QNX's own `slogger2` offers `-D`/`-d`, which back a buffer set with "a known range of physical memory, for possible recovery after a warm reset", and which save the pre-reset state under `/dev/shmem` "if the pre-reset state of the logs is determined to be intact". That is a **warm reset** guarantee: physical RAM is retained across a reset and is lost when the power goes. The shipped images start `slogger2` with **no** `-D` and no `-d`, and the physical-memory-backed flight-data-recorder configuration stays on this project's **do-not-build** list: it needs a physical-memory region reserved in the system page, it adds platform configuration the tree does not otherwise use, and it still would not cover a power loss.
+
+**What would change this.** A power-loss-survivable record needs a medium that is not RAM — a persistent filesystem write, a separate recorder with its own power domain, or an external log shipper. None of those is in this project's scope, and each changes the trust story rather than the safety envelope.
+
+### 8.2 Typed memory, `mlockall()` and cross-process sharing are not used (`H-R12`)
+
+**Decision: NO-GO for code. This row is a documented gap.**
+
+QNX SDP 8.0 has everything a cross-process design would need: POSIX typed memory, `shm_open()`, `mmap(MAP_SHARED)` and `mlockall()`. None of it is used on the supervisor's data path, and the reasons are specific.
+
+**`mlockall()` is a no-op on SDP 8.0.** The platform documents that "all memory is locked for the entire duration of the process", so the call `qnx/latchd.c` makes in `main()` buys no determinism and is **not** credited as a determinism technique anywhere in this tree.
+
+**The sharing that exists is same-process.** The proposal ring, the actuator target and the publish path are **same-process** structures published with C11 atomics, explicit fences, a whole-tick guard and a session flush epoch. They are tested that way, and they are the only readers there are.
+
+**There is no acceptance criterion that requires a second process.** Nothing in the envelope, the wire contract or the signed contract asks a separate process to consume the ring. Adopting typed memory for a consumer that does not exist would add a physical-memory pool to configure, a security-policy and boot-configuration surface, and a new failure mode (a pool that is not there, a mapping that is stale) — **without increasing any safety invariant**. That is a speculative rewrite, and this tree does not do speculative rewrites in a freeze window.
+
+**Revisit criterion.** `H-R12` reopens when a **named, separately tested cross-process consumer** is required, with its failure and ownership semantics specified: who owns the buffer, what happens when the consumer dies, and what the supervisor does about a partial read. At that point the comparison is against the C11-atomic path this tree already has — not against a straw man.
+
+### 8.3 The timing figures are QEMU/TCG observations, and the real-time setup fails closed (`H-R14`)
+
+**Every latency number this project publishes is a QEMU/TCG observation.** The demonstrated target is QEMU AArch64 `virt` under **TCG** — software emulation of AArch64 on an x86_64 host — so the supervisor shares host cores with the guest and with QEMU itself. What is reported is the **last** and the **max** decision latency (and, for the long run, an observed distribution whose percentiles are **bucket ranges**), measured against the contract's `timing.wcet_budget_us` and named as a measurement on a named machine. **None of them is a WCET**, and the repository enforces that: `tools/consistency_check.py` fails the build if a shipped document asserts a bounded worst-case execution time in microseconds. The figures themselves live in the archive — `docs/evidence/governor/LATENCY.md` for the distribution and `docs/evidence/derived/on-target-numbers.txt` for the snapshot — and they are **pointed at** rather than copied into prose, because a copied figure rots the moment the archive is refreshed.
+
+**The real-time setup is contract-governed and it fails closed.** The signed contract names the decision loop's CPU (`decision.cpu`) and its priority (`decision.priority`); every shipped contract names `SCHED_FIFO 63` on CPU 0. The supervisor asks for exactly that, and then **reads the priority back** with `pthread_getschedparam()` — because `pthread_setschedparam()` returning 0 is the platform's word that the priority was set, and a thread that was set to 63 and is running at 40 has not got what the contract names. A refusal to pin, a refusal to set the priority, or a readback that shows the wrong priority is **fatal to the decision loop**: the supervisor prints `FATAL: … refusing to run the control loop (Fail-Closed)` and stops, rather than controlling the plant from a loop that is not running at the priority the contract names. That is the same failure mode as the other four refusals in that function (`ChannelCreate`, `ConnectAttach`, `timer_create`, `timer_settime`), and it is deliberate: **no hard-real-time bound is claimed** for this tree, and the setup it does perform is checked, read back and enforced rather than assumed.
+
+**What is not claimed.** The priority is a scheduling guarantee, not a timing guarantee: it reduces the chance that the safety loop is preempted, and it does not bound the loop's execution time. Under TCG the host's own scheduling noise dominates the maxima, which is exactly why the distribution is archived as an observation and not as a bound.
+
+### 8.4 The agent loop is an API fallback and a scripted replay (`G-10`)
+
+**Decision: NO-GO for a new framework before the freeze. The existing API-fallback + scripted-replay story ships, and the limitation is recorded here.**
+
+**What ships.** A bounded, host-side "plan → propose → observe" loop (`tools/agent_loop.py`) that proposes through the governor SDK (`tools/governor_client.py`), a grammar-constrained local LLM agent (`tools/llama_governor_agent.py`) that emits wire-v2 frames, the in-guest llama.cpp inference program whose proposals are relayed by the policy, and a scripted replay path (`tools/gov_replay.py`, `tools/governor_host_replay.py`) that re-runs a recorded tape against the supervisor and checks the hash chain.
+
+**What does not ship.** There is **no** LangGraph-style closed observe loop and **no** on-target agent framework. The repository carries no LangGraph dependency, and the loop it does carry is **open-loop with respect to the supervisor's verdict**: the agent proposes, the supervisor decides, and the host-side harness observes — but there is no wired path that feeds the supervisor's verdict back into the agent's next planning step on the target. The consequence is stated plainly: **the agent cannot learn from a veto in flight**, and the replay path is the only way this tree demonstrates observe-then-adjust behaviour today.
+
+**Why NO-GO.** Official LangGraph material describes stateful tool loops with explicit control-flow and termination boundaries; "plan→tool→observe" is a useful *description* of that shape, not evidence that adding the framework improves this system's safety case. A new framework in the final sprint window would add dependencies, failure modes and review surface while the **trusted control path stays exactly as it is** — and this project has one architecture, one guest policy, one plant, and no second framework.
+
+**Revisit criterion.** `G-10` reopens when a closed observe loop has a **concrete acceptance test**: the supervisor's verdict must reach the agent's next planning step on the target, the loop must have a termination boundary that is enforced rather than hoped for, and the safety envelope must remain enforced solely by the supervisor (the agent may not be given any actuator path). Until then the honest statement is the one above.

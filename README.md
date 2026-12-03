@@ -72,7 +72,7 @@ Modern physical AI systems combine untrusted neural network reasoning with direc
 2. **Railway Dead Man's Switch → `deadman` Liveness & Coherence Lease**:
    Steam and electric locomotives required the driver to continuously depress a spring-loaded pedal or handle; if the driver lost consciousness, brakes deployed automatically. GOVERNOR implements an advancing 24-bit coherence lease ($\Delta c = (c_k - c_{k-1}) \pmod{2^{24}}$). If the AI agent crashes, hangs in an infinite loop, or stops providing forward progress within `lease_ticks` (100 ms), authority is revoked and the system cascades down a 6-rung degradation ladder to fail-closed `LATCH` (`HOLD`).
 3. **Aviation Flight Data Recorder → `blackbox` Hash-Chained Telemetry**:
-   Following aircraft incidents, the flight recorder preserves immutable telemetry for accident investigation. GOVERNOR integrates a 4096-entry circular memory event ring in `.bss` memory; on dump (devctl `0x44`), `gov_replay.py` seals the records into a manifest-bound rolling SHA-256 hash chain ($H_k = \text{SHA-256}(H_{k-1} \mathbin{\Vert} E_k)$) and checks continuity after sealing; this cannot detect changes before sealing or prove completeness without an independently retained checkpoint. The ring is RAM-backed (volatile on this target) — no warm-reset persistence is claimed — and the chain is computed at dump/verify time, never inside the decision tick.
+   Following aircraft incidents, the flight recorder preserves immutable telemetry for accident investigation. GOVERNOR integrates a 4096-entry circular memory event ring in `.bss` memory; on dump (devctl `0x44`), `gov_replay.py` seals the records into a manifest-bound rolling SHA-256 hash chain ($H_k = \text{SHA-256}(H_{k-1} \mathbin{\Vert} E_k)$) and checks continuity after sealing; this cannot detect changes before sealing or prove completeness without an independently retained checkpoint. The ring is RAM-backed (volatile on this target) — no warm-reset persistence is claimed — and the chain is computed at dump/verify time, never inside the decision tick. **Power loss is not covered:** the ring and the live `slog2` buffer set are RAM, so a power cut destroys both before they can be dumped (`docs/LATCH-implementation.md` §8.1).
 
 ---
 
@@ -861,6 +861,21 @@ host-sim binaries: `CCACHE_DISABLE=1 make -C qnx host-sim`**. Every capture is
 written **only when its run passes**: a failed run exits non-zero **without**
 touching `docs/evidence/`, so a broken build can never replace good evidence
 with a partial transcript.
+
+---
+
+## 5b. Documented Gaps — what this tree does NOT do
+
+A gap that is written down is a limitation a reader can plan around. The four below are the ones the sprint matrix left open; each is stated in full, with the decision that closed it and the condition that would reopen it, in **`docs/LATCH-implementation.md` §8**.
+
+| Gap | Matrix row | Status |
+|---|---|---|
+| The diagnostic tape and the hash chain do not survive power loss — the ring and the live `slog2` buffer set are RAM, and the chain is computed at dump time over what was in RAM | `H-R07` | Documented limitation (§8.1) |
+| Typed memory, `mlockall()` and cross-process sharing are not used: `mlockall()` is a **no-op on SDP 8.0**, the sharing that exists is same-process C11 atomics, and no acceptance criterion requires a second process | `H-R12` | **NO-GO for code** — documented gap (§8.2) |
+| Every latency figure is a **QEMU/TCG observation** and **none of them is a WCET**; the real-time setup is contract-governed (`SCHED_FIFO 63` on CPU 0), is **read back**, and a refusal to pin or to set the priority is **fatal to the decision loop** (fail-closed) | `H-R14` | Documented limitation (§8.3) |
+| The agent loop is an **API fallback plus scripted replay** — there is no LangGraph-style closed observe loop, so the agent cannot learn from a veto in flight | `G-10` | **NO-GO for a new framework** — documented gap (§8.4) |
+
+The two **NO-GO** rows are decisions, not omissions: in both cases the mechanism is available on the platform, and adopting it would have added surface without adding a safety property.
 
 ---
 

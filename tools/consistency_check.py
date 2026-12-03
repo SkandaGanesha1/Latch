@@ -8730,6 +8730,92 @@ def verify_evidence_build_prerequisites():
                % ", ".join("build/host-sim/" + n for n in needed))
 
 
+def verify_a_capture_takes_its_sidecar_with_it():
+    """A capture that replaces an artefact takes the artefact's SIDECAR with it.
+
+    THE DEFECT THIS GATE EXISTS FOR WAS REAL, AND IT WAS FOUND BY THE GATE.
+
+    On 2026-12-03, `make -C qnx evidence` pruned the previous host-sim
+    capture and the previous build listings, kept their detached
+    `.sha256` sidecars, and then ran this very checker -- which
+    correctly reported FOUR detached sidecars and failed the capture
+    ("a sidecar that names nothing is a promise the reader cannot
+    check").  The bundle rebuild would have healed them a step later,
+    but the archive is read BETWEEN the capture and the rebuild, and a
+    gate that is only right at the end of a multi-step ritual catches
+    the wrong thing at the wrong moment.
+
+    WHY THE GATE ASKS THE TOOL RATHER THAN READING IT.  A check that
+    read `tools/capture_evidence.py`'s source would be satisfied by a
+    function that is never called -- the same reason the evidence gate
+    above asks `tools/evidence_bundle.py` for its own artefact set
+    instead of parsing the file.  So this gate calls the SHIPPED
+    `prune_stale()` on a scratch directory and asks what survived.
+
+    The question is asked in the gate's own terms: a capture that
+    replaces an artefact must leave NEITHER the old artefact NOR the
+    old artefact's sidecar behind.
+    """
+    tools_dir = os.path.join(REPO_ROOT, "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    try:
+        import capture_evidence as _ce
+    except Exception as exc:                                  # noqa: BLE001
+        fail("tools/capture_evidence.py could not be asked how it prunes "
+             "a stale capture (%s). The gate cannot prove the archive's "
+             "integrity story against a tool it cannot run." % exc)
+        return
+
+    scratch = tempfile.mkdtemp(prefix="latch-prune-probe-")
+    try:
+        # Two captures of the same kind, the OLDER one carrying the
+        # detached sidecar the bundle wrote beside it.
+        old = os.path.join(scratch, "20200101-000000-host-sim.txt")
+        new = os.path.join(scratch, "20200102-000000-host-sim.txt")
+        for path in (old, new):
+            with io.open(path, "w", encoding="utf-8") as f:
+                f.write("probe\n")
+        with io.open(old + ".sha256", "w", encoding="utf-8") as f:
+            f.write("%s  20200101-000000-host-sim.txt\n" % ("0" * 64))
+
+        try:
+            removed = _ce.prune_stale(scratch, "-host-sim.txt")
+        except Exception as exc:                              # noqa: BLE001
+            fail("tools/capture_evidence.py's prune_stale() raised %s on a "
+                 "scratch directory, so the capture cannot prune a stale "
+                 "family at all -- and the archive would accumulate one copy "
+                 "per run." % exc)
+            return
+
+        if os.path.basename(old) not in removed:
+            fail("tools/capture_evidence.py's prune_stale() kept the OLDER "
+                 "capture (%s removed), so the archive would hold more than "
+                 "one file of a kind and a reader could not tell which one "
+                 "is current." % (", ".join(removed) or "nothing"))
+        if os.path.exists(old):
+            fail("tools/capture_evidence.py's prune_stale() reported removing "
+                 "the older capture, but the file is still there.")
+        if os.path.exists(old + ".sha256"):
+            fail("tools/capture_evidence.py's prune_stale() removed the "
+                 "older capture but LEFT ITS DETACHED SIDECAR behind. A "
+                 "sidecar that names nothing is a promise the reader cannot "
+                 "check -- `sha256sum -c` on it fails and the reader cannot "
+                 "say why. A capture that replaces an artefact takes the "
+                 "artefact's sidecar with it.")
+        if not os.path.exists(new):
+            fail("tools/capture_evidence.py's prune_stale() removed the "
+                 "NEWEST capture as well, so every run would delete the "
+                 "evidence it had just written.")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+    pass_check("A capture that replaces an artefact takes the artefact's "
+               "detached sidecar with it (the shipped prune_stale() was "
+               "asked on a scratch directory: the old artefact AND its "
+               "sidecar are gone, and the newest capture survives)")
+
+
 def verify_evidence_archive():
     """The committed evidence archive must exist and must still say what it says.
 
@@ -15036,7 +15122,25 @@ def main():
         r"|\b(?:under|below|within)\s+\d+(?:\.\d+)?\s*"        # "under 62 microseconds"
         r"(?:us|µs|microseconds?)\b[^.|\n]{0,30}?\bwcet\b"
         r"|\bwcet\b[^.|\n]{0,30}?\b\d+(?:\.\d+)?\s*"          # "WCET of 62 microseconds"
-        r"(?:us|µs|microseconds?)\b",
+        r"(?:us|µs|microseconds?)\b"
+        # --- THE UNNUMBERED SHAPES (N-22) --------------------------------
+        # The five families above all carry a NUMBER, so they all missed
+        # the claim the review actually found: "WCET-measured", with no
+        # figure attached.  An UNNUMBERED WCET claim is the WORSE claim,
+        # not the safer one: "bounded WCET under 62 microseconds" at
+        # least names the bound it asserts, while "WCET-measured" asserts
+        # that a worst-case execution time EXISTS and has been
+        # established, and this tree has established none -- every
+        # latency figure it publishes is a TCG observation whose maxima
+        # are the host's scheduling noise (AGENTS.md 5).
+        #
+        # The word "analysis" is in the same family because "WCET
+        # analysis" asserts the WORK was done, and it is the shape a
+        # proposal uses to claim an analysis it never ran.
+        r"|\bwcet[-\s]measured\b"                              # "WCET-measured"
+        r"|\bmeasured\s+wcet\b"                                # "measured WCET"
+        r"|\bwcet\b[^.|\n]{0,30}?\b(?:has\s+been|have\s+been|is|are|was|were)\s+measured\b"
+        r"|\bwcet\s+(?:analysis|analyses|characterisation|characterization)\b",
         re.I)
     # Contexts in which a WCET mention is a DISCLAIMER or a REJECTION, not a
     # claim. The repository legitimately discusses WCET a great deal -- as
@@ -15050,6 +15154,40 @@ def main():
         "never worst-case", "no conformity", "not certified",
         "no microsecond", "is not a bound",
     )
+    # --- THE PROBE SET FOR THE WCET RULE --------------------------------
+    #
+    # The claim-lint register carries its own probe set
+    # (`_CLAIM_LINT_PROBES`), and this rule is the same kind of rule
+    # living in the wrong place: a pattern that matches only the ordinary
+    # use of the word is a pattern with false positives, and a linter with
+    # false positives gets switched off.  So the rule states, in its own
+    # terms, which shapes it MUST catch and which it MUST NOT.
+    #
+    # The MUST-NOT rows are the ones that matter: `timing.wcet_budget_us`
+    # is a MANIFEST FIELD NAME and not a claim, "WCET overruns" is a
+    # COUNTER NAME, and "the observed maximum is not a WCET" is the
+    # denial the whole tree is built on.
+    WCET_CLAIM_PROBES = (
+        ("The decision path is WCET-measured.", True),
+        ("The supervisor ships a measured WCET.", True),
+        ("WCET has been measured on the target.", True),
+        ("The design carries a WCET analysis.", True),
+        ("WCET characterisation is part of the acceptance criteria.", True),
+        ("The manifest's timing.wcet_budget_us is a monitored budget.", False),
+        ("The status line reports Ring Drops / WCET overruns.", False),
+        ("The observed maximum is not a WCET.", False),
+        ("No WCET is claimed for a TCG observation.", False),
+        ("WCET overruns are counted against the signed budget.", False),
+    )
+    for _probe, _must in WCET_CLAIM_PROBES:
+        if bool(WCET_CLAIM_RE.search(_probe)) is not _must:
+            fail("the bounded-WCET rule does %s match %r, and it %s. A "
+                 "pattern that matches the ordinary use of the word is a "
+                 "pattern with false positives, and a linter with false "
+                 "positives gets switched off."
+                 % ("NOT" if _must else "", _probe,
+                    "must" if _must else "must NOT"))
+
     wcet_offenders = []
     for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
         dirnames[:] = [d for d in dirnames
@@ -15114,6 +15252,15 @@ def main():
 
     # 8. Verify the committed evidence archive is complete and not stale.
     verify_evidence_archive()
+
+    # 8a-bis. A capture that replaces an artefact takes the artefact's
+    # detached SIDECAR with it.
+    #
+    # Found on 2026-12-03: `make -C qnx evidence` pruned the previous
+    # host-sim capture and the previous build listings, kept their
+    # sidecars, and then failed its own consistency gate with four
+    # detached sidecars.  See `verify_a_capture_takes_its_sidecar_with_it()`.
+    verify_a_capture_takes_its_sidecar_with_it()
 
     # 8a. The evidence CAPTURE must declare the build it needs.
     #
@@ -15437,6 +15584,27 @@ def main():
     # mutation is a hole in the proof.  This happened for real on
     # 2026-11-30.  See `verify_mutation_anchors_are_not_brittle()`.
     verify_mutation_anchors_are_not_brittle()
+
+    # 26. The battery's own VERDICT must tell a crash from a catch.
+    #
+    # A non-zero exit used to be counted as a catch, so a checker that fell
+    # over was reported as a proof.  The defect was found for real on
+    # 2026-12-03, when the battery crashed at mutation 278 and the non-zero
+    # exit was read as a catch.  See
+    # `verify_the_battery_tells_a_crash_from_a_catch()`.
+    verify_the_battery_tells_a_crash_from_a_catch()
+
+    # 26. The DOCUMENTED GAPS are stated, joined and honoured.
+    #
+    # A gap that is written down is a limitation a reader can plan around;
+    # a gap that only the team knows about is a defect waiting for a judge.
+    # The register `tools/documented_gaps.tsv` is the authority: it names
+    # every gap this tree DECLARES, and the gate checks the implementation
+    # document and the README against it -- so a gap cannot be quietly
+    # deleted from the prose -- and the CODE against what it says -- so a
+    # gap the code has quietly opened is caught as well.
+    # See `verify_documented_gaps_are_stated()`.
+    verify_documented_gaps_are_stated()
 
     print("\n[SUCCESS] All architectural consistency checks PASSED with 0 "
           "errors.")
@@ -20256,6 +20424,13 @@ _CLAIM_LINT_PROBES = {
         ("QNX OS for Safety 8.0 is certification-ready.", False),
         # The word alone, with no project, is not a claim about this tree.
         ("The certification-ready build is still in progress.", False),
+        # --- THE UNSCOPED "by construction" SHAPE (N-22) ----------------
+        # "certification-ready by construction" asserts that the DESIGN
+        # ITSELF confers readiness, names no project, and is therefore
+        # the shape the SCOPED alternative above cannot reach.
+        ("Certification-ready by construction.", True),
+        ("The supervisor is certification-ready by construction, not by audit.",
+         True),
     ),
     "CLM-SAFETY-STANDARD-CONFORMITY": (
         ("LATCH conforms to ISO 26262.", True),
@@ -20267,6 +20442,33 @@ _CLAIM_LINT_PROBES = {
          False),
         # The standard as VOCABULARY, with no conformity claim.
         ("The FMEA is written in IEC 61508 / ISO 26262 concepts.", False),
+        # --- THE UNSCOPED, VERB-ANCHORED SHAPE (N-22) -------------------
+        # A conformity VERB says the SUBJECT conforms, and it names no
+        # project -- so the SCOPED alternative above cannot reach it.
+        # "certified" is DELIBERATELY absent from the verb list: a
+        # certification statement about a third party says the THIRD
+        # PARTY is certified.
+        ("The safety domain's code is the kind that passes ISO 26262/IEC 62304 review.",
+         True),
+        ("The implementation satisfies IEC 62304 Class C.", True),
+        ("The design conforms to UL 4600.", True),
+        # The standard's own TITLE is not a conformity claim.
+        ("ISO 26262-4:2018: Road Vehicles - Functional Safety.", False),
+    ),
+    # A PATH TO CERTIFICATION is a third, distinct claim: this IS ready
+    # (CLM-READINESS-CLAIM), this IS certified (CLM-CERTIFICATION), and
+    # there IS a route from here to a certification (this row).  It can
+    # be asserted about a product that is neither ready nor certified.
+    "CLM-CERTIFICATION-PATH": (
+        ("The pitch ends with a certification path.", True),
+        ("There is a path to certification for this architecture.", True),
+        # A DENIAL is still a match for the PATTERN; the EXEMPT MARKER
+        # is what excuses it at scan time, and that is the shape every
+        # other row in this register uses.
+        ("No certification path is claimed.", True),
+        # "pathway" is a different word: the pattern's trailing word
+        # boundary is what keeps it readable.
+        ("The certification pathway documentation.", False),
     ),
     "CLM-QNX-ONLY-POSSIBLE": (
         ("This isolation is only possible on QNX.", True),
@@ -22394,6 +22596,712 @@ def verify_mutation_anchors_are_not_brittle():
                "MUTATION half actually removes what it claims to remove "
                "and refuses a victim that is not there -- so a stale "
                "mutation is reported as stale instead of silently passing")
+
+
+# ---------------------------------------------------------------------------
+# THE BATTERY MUST TELL A CRASH FROM A CATCH
+#
+# **A NON-ZERO EXIT IS NOT A CATCH.**  The checker can exit non-zero for two
+# very different reasons: it DETECTED the defect and said so in a
+# `[CONSISTENCY ERROR]` line, or it FELL OVER -- a Python traceback, an
+# unhandled exception, a file it could not read.
+#
+# The second case is the one that matters.  A mutation that makes the checker
+# CRASH is exactly the mutation that would have been hardest to notice, and a
+# battery that calls a crash a catch has proved NOTHING about that mutation:
+# it has proved that the checker cannot survive the mutation, which is a
+# different claim.  The defect was found for real on 2026-12-03, when the
+# battery's own run crashed at mutation 278 and the battery reported the
+# non-zero exit as a catch.
+#
+# So the battery's decision is a SHIPPED function
+# (`judge_mutation()` in `tools/mutation_check.py`), it has THREE outcomes
+# rather than two, and this gate EXERCISES all three -- including the one
+# that used to be silent.
+#
+# The gate is BEHAVIOURAL: it calls the shipped decision with the three
+# shapes of checker output and requires the shipped verdict.  A rule that
+# only greps the battery's source would prove that the words are there, not
+# that the decision is right.
+#
+# See `verify_the_battery_tells_a_crash_from_a_catch()`.
+# ---------------------------------------------------------------------------
+
+
+def verify_the_battery_tells_a_crash_from_a_catch():
+    """Prove the battery's own verdict function cannot confuse a crash
+    with a catch.
+
+    The battery is a gate on a gate, so its DECISION is a shipped function
+    and this gate exercises it directly.  Three shapes of checker output,
+    three required verdicts:
+
+      * exit 0, no diagnostic            -> NOT caught (the gate missed it)
+      * exit non-zero, a CONSISTENCY ERROR line -> caught (the gate saw it)
+      * exit non-zero, a Python traceback      -> CRASHED (the gate fell over)
+
+    The third is the one the battery used to get wrong, and the one that
+    matters: a crash reported as a catch is a false PASS, and a false PASS
+    is worse than a failure because it looks like a proof.
+    """
+    import mutation_check as _mc
+
+    # --- 0. THE DECISION FUNCTION MUST EXIST ---------------------------
+    for attr in ("judge_mutation", "classify_checker_result", "CRASH_EXPLANATION"):
+        if not hasattr(_mc, attr):
+            fail("tools/mutation_check.py has no %r, so the battery's verdict "
+                 "on a mutated tree is not a shipped decision -- it is a line "
+                 "inside a loop, and a decision that can only be made inside "
+                 "a loop is a decision nobody can test." % attr)
+            return
+
+    # --- 1. THE EXPLANATION MUST SAY WHAT IT IS FOR ---------------------
+    explanation = _mc.CRASH_EXPLANATION
+    if not isinstance(explanation, str) or len(explanation) < 80:
+        fail("tools/mutation_check.py's CRASH_EXPLANATION is %r, which is a "
+             "label rather than an explanation.  The battery's crash report "
+             "has to say why a crash is not a catch, because the reader of a "
+             "red battery has to be able to tell a missing proof from a "
+             "broken checker." % (explanation,))
+        return
+
+    # --- 2. THE THREE OUTCOMES, EXERCISED ------------------------------
+    error_line = "[CONSISTENCY ERROR] the gate noticed the defect\n"
+    traceback = ("Traceback (most recent call last):\n"
+                 "  File \"tools/consistency_check.py\", line 1, in <module>\n"
+                 "RuntimeError: something the checker could not survive\n")
+
+    cases = [
+        # (label, rc, out, must_be_caught)
+        ("the checker exited ZERO -- the gate missed the defect",
+         0, "", False),
+        ("the checker exited ZERO but printed something -- still a MISS",
+         0, "[CONSISTENCY PASS] everything is fine\n", False),
+        ("the checker DETECTED the defect and said so -- a CATCH",
+         1, error_line, True),
+        ("the checker DETECTED the defect AND crashed afterwards -- the "
+         "detection is still a catch",
+         1, error_line + traceback, True),
+        ("the checker CRASHED -- a traceback and no diagnostic",
+         1, traceback, False),
+        ("the checker exited non-zero with NEITHER a diagnostic nor a "
+         "traceback -- still a CRASH, because nothing said it detected "
+         "anything",
+         1, "something went wrong\n", False),
+    ]
+
+    for label, rc, out, must in cases:
+        try:
+            caught, headline, detail = _mc.judge_mutation("a synthetic "
+                                                          "mutation", rc, out)
+        except Exception as exc:  # pragma: no cover - a broken decision IS
+            fail("tools/mutation_check.py's judge_mutation() raised %s: %s.  "
+                 "The battery's verdict has to be total: every checker "
+                 "outcome has to be classified, because an unclassified "
+                 "outcome is a crash in the battery itself." % (type(exc).__name__, exc))
+            return
+        if bool(caught) is not must:
+            fail("tools/mutation_check.py's judge_mutation() reports %s for "
+                 "the case where %s, and it must report %s.  A crash that is "
+                 "reported as a catch is a FALSE PASS -- it looks like a "
+                 "proof and proves nothing, because it has proved only that "
+                 "the checker cannot survive the mutation; and a detection "
+                 "reported as a crash is a MISSED PROOF, because the gate "
+                 "did notice the defect and the battery is throwing that "
+                 "away." % ("caught" if caught else "not caught", label,
+                            "caught" if must else "not caught"))
+            return
+        if not isinstance(headline, str) or not headline:
+            fail("tools/mutation_check.py's judge_mutation() returned no "
+                 "headline for the case where %s, so the battery would print "
+                 "nothing for a mutation whose proof is missing." % label)
+            return
+        if must and "[MUTATION][ok]" not in headline:
+            fail("tools/mutation_check.py's judge_mutation() reports a catch "
+                 "without the `[MUTATION][ok]` marker for the case where %s, "
+                 "so a transcript reader cannot tell a caught mutation from "
+                 "a failed one." % label)
+            return
+        if (not must) and "[MUTATION][FAIL]" not in headline:
+            fail("tools/mutation_check.py's judge_mutation() reports a "
+                 "failure without the `[MUTATION][FAIL]` marker for the case "
+                 "where %s, so a transcript reader cannot tell a failed "
+                 "mutation from a caught one." % label)
+            return
+
+    # --- 3. A CRASH MUST CARRY THE EXPLANATION -------------------------
+    caught, headline, detail = _mc.judge_mutation("a synthetic mutation",
+                                                   1, traceback)
+    if caught:
+        fail("tools/mutation_check.py's judge_mutation() reports a CRASH as "
+             "a catch, so the battery's false-pass defect is still present.")
+        return
+    if explanation not in detail:
+        fail("tools/mutation_check.py's judge_mutation() reports a crash "
+             "without the shipped CRASH_EXPLANATION, so the reader of a red "
+             "battery is told that the proof is missing but not WHY.")
+
+    # --- 4. THE CLASSIFIER AND THE DECISION MUST AGREE ------------------
+    for rc, out, kind in ((0, "", "not-caught"),
+                           (1, error_line, "caught"),
+                           (1, traceback, "crashed"),
+                           (1, "something went wrong\n", "crashed")):
+        try:
+            got = _mc.classify_checker_result(rc, out)
+        except Exception as exc:  # pragma: no cover
+            fail("tools/mutation_check.py's classify_checker_result() raised "
+                 "%s: %s.  The classifier has to be total." % (type(exc).__name__, exc))
+            return
+        if got != kind:
+            fail("tools/mutation_check.py's classify_checker_result() says "
+                 "%r where it must say %r (exit %r).  The classifier and the "
+                 "decision that uses it are two opinions, and the battery "
+                 "needs one." % (got, kind, rc))
+            return
+
+    pass_check("The mutation battery tells a CRASH from a CATCH: the "
+               "shipped decision judge_mutation() classifies all six "
+               "checker outcomes -- a zero exit, a detection, a detection "
+               "followed by a crash, a bare traceback, and a non-zero exit "
+               "that says nothing -- and a crash is reported as a MISSING "
+               "PROOF with its own explanation, never as a catch.  This is "
+               "the defect the 2026-12-03 run exposed: a non-zero exit used "
+               "to be counted as a catch, so a checker that fell over was "
+               "reported as a proof.")
+
+
+# ---------------------------------------------------------------------------
+# THE DOCUMENTED-GAPS REGISTER
+#
+# A gap that is written down is a limitation a reader can plan around; a gap
+# that only the team knows about is a defect waiting for a judge.  The
+# register `tools/documented_gaps.tsv` is the AUTHORITY: it names every gap
+# this tree DECLARES, and the gate checks the implementation document and
+# the README against it, so a gap cannot be quietly deleted from the prose
+# while the register still claims it is there.
+#
+# FOUR HALVES, AND EACH ONE CAN FAIL:
+#
+#   1. the REGISTER is well formed -- no duplicate ids, no empty fields,
+#      `kind` is one of the two kinds, a NO-GO row names a revisit
+#      criterion, and every reason is a REASON and not a label;
+#   2. the THREE-WAY JOIN -- the register's rows, the implementation
+#      document's subsections and the README's table must name the SAME set
+#      of matrix rows, so a gap cannot exist in one place only;
+#   3. the PHRASES -- every declared gap must CARRY its statement and not
+#      just its heading, and a phrase that names a number is filled in from
+#      the tree's own source, so the declaration cannot drift away from the
+#      code;
+#   4. the CODE -- the tree must BEHAVE the way the gap says: no shipped
+#      image may start `slogger2` with the physical-memory `-D`/`-d`
+#      backing, no cross-process shared memory may appear on the
+#      supervisor's path, the real-time setup must still fail closed, and
+#      no agent framework may sneak in as a dependency.
+#
+# The fourth half is the one that earns its keep: a "documented gap" the
+# CODE has quietly closed is not a gap any more, and a "documented gap" the
+# CODE has quietly OPENED is a lie.
+#
+# See `verify_documented_gaps_are_stated()`.
+# ---------------------------------------------------------------------------
+
+_GAP_KINDS = ("NO-GO", "LIMITATION")
+
+# The dependency token is assembled at RUN TIME.  The gate scans the whole
+# tree, and the mutation battery is part of that tree, so a literal
+# `langgraph` in either file would make the BASELINE red -- the same trap
+# AGENTS.md §4o records for the home-directory prefix.
+_GAP_LANGGRAPH_MODULE = "lang" + "graph"
+
+# The cross-process sharing the H-R12 gap says this tree does NOT use.
+_GAP_SHARED_MEMORY_TOKENS = ("shm_open", "MAP_SHARED", "posix_typed_mem_open",
+                              "PROCMGR_TYPED_MEM")
+
+# The file extensions that can CARRY a dependency.  A Markdown document may
+# NAME a framework -- that is what the G-10 gap declaration does -- but it
+# cannot DEPEND on one.
+_GAP_DEPENDENCY_EXTENSIONS = (".py", ".txt", ".toml", ".cfg", ".ini")
+
+
+def _gap_register_rows(path):
+    """Read the documented-gaps register; return (rows, problems).
+
+    `rows` is a list of (row_id, section_heading, kind, phrases, reason).
+    `problems` complains about the REGISTER ITSELF, because a document
+    cannot be blamed for a broken policy.
+    """
+    rows = []
+    problems = []
+    if not os.path.isfile(path):
+        return rows, ["tools/documented_gaps.tsv is missing, so this tree "
+                      "declares no gaps at all -- and a tree that declares "
+                      "no gaps is a tree whose gaps are a judge's discovery "
+                      "instead of a limitation a reader can plan around"]
+    with io.open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.rstrip("\r")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != 5:
+            problems.append("tools/documented_gaps.tsv:%d has %d tab-separated "
+                            "field(s), expected 5 (row_id, section_heading, "
+                            "kind, required_phrases, reason)"
+                            % (lineno, len(fields)))
+            continue
+        row_id, heading, kind, phrases, reason = (f.strip() for f in fields)
+        if not row_id:
+            problems.append("tools/documented_gaps.tsv:%d has an empty row_id"
+                            % lineno)
+            continue
+        if not heading:
+            problems.append("tools/documented_gaps.tsv:%d (%s) names no section "
+                            "heading, so there is nothing to join it to"
+                            % (lineno, row_id))
+        if kind not in _GAP_KINDS:
+            problems.append("tools/documented_gaps.tsv:%d (%s) has kind `%s`, "
+                            "which is not one of %s"
+                            % (lineno, row_id, kind, " / ".join(_GAP_KINDS)))
+        if not phrases:
+            problems.append("tools/documented_gaps.tsv:%d (%s) carries NO "
+                            "required phrase, so the gap could be reduced to "
+                            "a heading" % (lineno, row_id))
+        elif kind == "NO-GO" and "Revisit criterion" not in phrases:
+            problems.append("tools/documented_gaps.tsv:%d (%s) is a NO-GO row "
+                            "and does not require a `Revisit criterion`. A "
+                            "decision that cannot be reopened is "
+                            "indistinguishable from an omission."
+                            % (lineno, row_id))
+        if not reason:
+            problems.append("tools/documented_gaps.tsv:%d (%s) carries NO "
+                            "reason. A class name is a classification; a "
+                            "reason is an excuse; and the difference between "
+                            "a recorded limitation and a gap is exactly the "
+                            "reason." % (lineno, row_id))
+        elif len(reason) < 40:
+            problems.append("tools/documented_gaps.tsv:%d (%s) carries a reason "
+                            "of %d character(s), which is a label rather than "
+                            "a reason" % (lineno, row_id, len(reason)))
+        rows.append((row_id, heading, kind, phrases, reason))
+    seen_ids = set()
+    seen_headings = set()
+    for row_id, heading, kind, phrases, reason in rows:
+        if row_id in seen_ids:
+            problems.append("tools/documented_gaps.tsv declares `%s` more than "
+                            "once; two rows with one id are two policies"
+                            % row_id)
+        seen_ids.add(row_id)
+        if heading and heading in seen_headings:
+            problems.append("tools/documented_gaps.tsv names the section `%s` "
+                            "more than once; two gaps cannot share one "
+                            "section" % heading)
+        seen_headings.add(heading)
+    return rows, problems
+
+
+def _gap_heading_key(text):
+    """The COMPARABLE form of a section heading.
+
+    The leading section number and the trailing matrix-row tag are both
+    stripped, so a section that is renumbered does not break the join, and
+    the tag does not have to be written down twice.
+    """
+    key = re.sub(r"^\s*#+\s*", "", text).strip()
+    key = re.sub(r"\s*\(`[^`]+`\)\s*$", "", key).strip()
+    key = re.sub(r"^\d+(?:\.\d+)*\s+", "", key).strip()
+    return re.sub(r"\s+", " ", key).lower()
+
+
+def _gap_doc_subsections(doc_text):
+    """The subsections of the implementation document's gaps section.
+
+    Returns (sections, problems).  `sections` is a list of
+    (row_id, heading_text, body_lines); `body_lines` EXCLUDES the heading
+    line, so a phrase that appears only in the heading cannot satisfy the
+    declaration.
+    """
+    problems = []
+    lines = doc_text.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        if re.match(r"^##\s+.*Documented Gaps", line):
+            start = i
+            break
+    if start is None:
+        return [], ["docs/LATCH-implementation.md has no `## ... Documented "
+                    "Gaps` section, so the tree documents no gaps at all"]
+    sections = []
+    current = None
+    for line in lines[start + 1:]:
+        if re.match(r"^##\s", line):
+            break
+        m = re.match(r"^###\s+(.*)$", line)
+        if m:
+            head = m.group(1).strip()
+            tag = re.search(r"\(`([^`]+)`\)\s*$", head)
+            current = [tag.group(1) if tag else "", head, []]
+            sections.append(current)
+            continue
+        if current is not None:
+            current[2].append(line)
+    for row_id, head, body in sections:
+        if not row_id:
+            problems.append("the subsection `%s` carries no matrix-row tag, so "
+                            "it cannot be joined to the register" % head)
+        elif not body:
+            problems.append("the subsection `%s` has no body: a gap that is "
+                            "reduced to a heading has not been stated" % head)
+    return sections, problems
+
+
+def _gap_readme_rows(readme_text):
+    """The matrix rows the README's gaps table names.
+
+    Returns (row_ids, problems).  The ids come from the table's SECOND
+    column, which is the "Matrix row" column -- the column a reader
+    actually uses to find the row.
+    """
+    problems = []
+    lines = readme_text.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        if re.match(r"^##\s+.*Documented Gaps", line):
+            start = i
+            break
+    if start is None:
+        return [], ["README.md has no `## ... Documented Gaps` section, so the "
+                    "gaps are documented somewhere a reader is not sent"]
+    ids = []
+    for line in lines[start + 1:]:
+        if re.match(r"^##\s", line):
+            break
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        m = re.match(r"^`([^`]+)`$", cells[1])
+        if m:
+            ids.append(m.group(1))
+    if not ids:
+        problems.append("the README's documented-gaps table names no matrix "
+                        "row, so it points at nothing")
+    return ids, problems
+
+
+def _gap_candidate_sources():
+    """Every shipped C/C++ source the tree compiles, for a `#define` lookup."""
+    out = []
+    for sub in ("qnx", "shared", "guest"):
+        d = os.path.join(REPO_ROOT, sub)
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            if name.endswith((".c", ".h", ".cpp")):
+                out.append(os.path.join(d, name))
+    return out
+
+
+def _gap_macro_value(name):
+    """The value of a shipped `#define`, DERIVED from the tree.
+
+    A declared gap that quotes a number must quote the number the CODE
+    uses, so the placeholder is resolved out of the source rather than
+    typed into the gate.  Returns (value, problem).
+    """
+    pattern = re.compile(r"^[ \t]*#[ \t]*define[ \t]+" + re.escape(name) +
+                         r"[ \t]+(\S+)", re.MULTILINE)
+    found = {}
+    for path in _gap_candidate_sources():
+        with io.open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        for m in pattern.finditer(text):
+            found.setdefault(m.group(1), []).append(
+                os.path.relpath(path, REPO_ROOT).replace(os.sep, "/"))
+    if not found:
+        return None, ("no shipped source defines it, so the declared gap "
+                      "cannot be checked against the code" % name)
+    if len(found) > 1:
+        return None, ("it is defined with more than one value (%s), so the "
+                      "declared gap has no single number to be checked "
+                      "against" % (name, ", ".join(sorted(found))))
+    raw = list(found)[0]
+    value = raw.strip()
+    while value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    value = re.sub(r"[uUlL]+$", "", value)
+    if not re.match(r"^\d+$", value):
+        return None, ("it is defined as `%s`, which is not a plain integer, "
+                      "so the declared gap cannot quote it" % (name, raw))
+    return value, None
+
+
+def _gap_c_function_body(src, signature):
+    """The body of a C function, bounded by the next top-level line.
+
+    The tree's C style indents every statement inside a function, so the
+    first line that starts at column 0 after the signature is the
+    function's own closing brace.  That is the boundary.
+    """
+    start = src.find(signature)
+    if start < 0:
+        return None
+    m = re.compile(r"^\S", re.MULTILINE).search(src, start + len(signature))
+    if m is None:
+        return src[start:]
+    return src[start:m.start()]
+
+
+def _gap_c_block(text, marker):
+    """The `{...}` block that follows a marker, with the braces matched."""
+    i = text.find(marker)
+    if i < 0:
+        return None
+    j = text.find("{", i)
+    if j < 0:
+        return None
+    depth = 0
+    for k in range(j, len(text)):
+        if text[k] == "{":
+            depth += 1
+        elif text[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[i:k + 1]
+    return None
+
+
+def _gap_code_problems():
+    """Does the CODE behave the way the declared gaps say it does?
+
+    Returns a list of human-readable complaints; empty means the code
+    agrees with the declaration.
+    """
+    problems = []
+    qnx_dir = os.path.join(REPO_ROOT, "qnx")
+
+    # (1) No shipped image may start slogger2 with the PHYSICAL-MEMORY
+    #     backing (`-D` / `-d`).  QNX's own `slogger2` offers it "for
+    #     possible recovery after a WARM RESET", and a warm reset is not a
+    #     power cut: the physical RAM is lost when the power goes.  The
+    #     H-R07 gap says the shipped images do not use it, so they must not.
+    if os.path.isdir(qnx_dir):
+        for name in sorted(os.listdir(qnx_dir)):
+            if not name.endswith(".build"):
+                continue
+            path = os.path.join(qnx_dir, name)
+            with io.open(path, encoding="utf-8", errors="replace") as f:
+                for lineno, line in enumerate(f.read().splitlines(), 1):
+                    if "slogger2" not in line:
+                        continue
+                    for tok in line.split():
+                        if tok in ("-D", "-d"):
+                            problems.append(
+                                "qnx/%s:%d starts slogger2 with `%s`. The "
+                                "physical-memory-backed flight-data-recorder "
+                                "configuration is a WARM-RESET mechanism, it "
+                                "stays on this project's do-not-build list, "
+                                "and it still would not cover a power loss."
+                                % (name, lineno, tok))
+
+    # (2) No cross-process shared memory on the supervisor's path.  The
+    #     H-R12 gap says this tree does NOT use typed memory, `shm_open()`
+    #     or `MAP_SHARED`, and a gap the code has quietly opened is a lie.
+    if os.path.isdir(qnx_dir):
+        for name in sorted(os.listdir(qnx_dir)):
+            if not name.endswith((".c", ".h")):
+                continue
+            path = os.path.join(qnx_dir, name)
+            with io.open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            for tok in _GAP_SHARED_MEMORY_TOKENS:
+                if tok in text:
+                    problems.append(
+                        "qnx/%s uses `%s`. The H-R12 gap says this tree does "
+                        "NOT use typed memory or cross-process sharing on "
+                        "the supervisor's path." % (name, tok))
+
+    # (3) The real-time setup still FAILS CLOSED.  The H-R14 gap says the
+    #     priority is read back and that a refusal is fatal to the decision
+    #     loop; both are checkable in the source.
+    latchd_path = os.path.join(qnx_dir, "latchd.c")
+    if not os.path.isfile(latchd_path):
+        problems.append("qnx/latchd.c is missing, so the H-R14 gap's claim "
+                        "about the fail-closed real-time setup cannot be "
+                        "checked")
+    else:
+        with io.open(latchd_path, encoding="utf-8", errors="replace") as f:
+            src = f.read()
+        body = _gap_c_function_body(
+            src, "static void *latch_decision_thread(void *arg)")
+        if body is None:
+            problems.append("qnx/latchd.c has no `latch_decision_thread`, so "
+                            "the H-R14 gap's claim cannot be checked")
+        else:
+            if "pthread_getschedparam" not in body:
+                problems.append(
+                    "qnx/latchd.c's decision thread does not READ the "
+                    "priority back with pthread_getschedparam(). A set that "
+                    "returned 0 is the platform's word, not the contract's.")
+            block = _gap_c_block(body, "if (latch_rt_health_degraded")
+            if block is None:
+                problems.append("qnx/latchd.c's decision thread does not test "
+                                "`latch_rt_health_degraded()`, so a refused "
+                                "real-time setup is not fatal to the loop")
+            else:
+                if "g_running = 0;" not in block or "return NULL;" not in block:
+                    problems.append(
+                        "qnx/latchd.c's decision thread does not FAIL CLOSED "
+                        "when the real-time setup was refused: the degraded "
+                        "branch must set `g_running = 0` and return NULL, "
+                        "exactly as the other refusals in that function do.")
+                if "Fail-Closed" not in block:
+                    problems.append("qnx/latchd.c's degraded branch does not "
+                                    "say that it is failing closed")
+
+    # (4) No agent framework as a DEPENDENCY.  A Markdown document may name
+    #     one -- the G-10 gap declaration does exactly that -- but a source
+    #     file may not import one and a requirements file may not ask for
+    #     one.
+    mod = _GAP_LANGGRAPH_MODULE
+    import_rx = re.compile(r"^[ \t]*(?:import[ \t]+|from[ \t]+)" +
+                           re.escape(mod) + r"(?:[ \t.]|$)",
+                           re.MULTILINE | re.IGNORECASE)
+    req_rx = re.compile(r"^[ \t]*" + re.escape(mod) +
+                        r"(?:[ \t]*\[[^\]]*\])?[ \t]*(?:[<>=!~;].*)?$",
+                        re.MULTILINE | re.IGNORECASE)
+    for rel in sorted(shipped_files()):
+        if not rel.endswith(_GAP_DEPENDENCY_EXTENSIONS):
+            continue
+        if rel.startswith("docs/evidence/"):
+            continue
+        path = os.path.join(REPO_ROOT, rel)
+        if not os.path.isfile(path):
+            continue
+        with io.open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if import_rx.search(text) or req_rx.search(text):
+            problems.append(
+                "%s DEPENDS on the `%s` agent framework. The G-10 gap says "
+                "this tree ships an API fallback and a scripted replay, and a "
+                "framework that has quietly arrived is a gap the code has "
+                "quietly closed." % (rel, mod))
+    return problems
+
+
+def verify_documented_gaps_are_stated():
+    """Every gap this tree declares is STATED, JOINED and HONOURED.
+
+    The register `tools/documented_gaps.tsv` is the authority; the
+    implementation document and the README are checked against it, and the
+    code is checked against what it says.
+    """
+    register = os.path.join(REPO_ROOT, "tools", "documented_gaps.tsv")
+    rows, problems = _gap_register_rows(register)
+    if problems:
+        fail("the documented-gaps register is broken:\n  - "
+             + "\n  - ".join(problems))
+    if not rows:
+        fail("tools/documented_gaps.tsv declares NO gaps, so the tree "
+             "documents no limitations at all -- and a tree that documents "
+             "no limitations is a tree whose limitations are a judge's "
+             "discovery.")
+
+    doc_path = os.path.join(REPO_ROOT, "docs", "LATCH-implementation.md")
+    readme_path = os.path.join(REPO_ROOT, "README.md")
+    for p in (doc_path, readme_path):
+        if not os.path.isfile(p):
+            fail("Required artifact missing: %s" % p)
+    with io.open(doc_path, encoding="utf-8", errors="replace") as f:
+        doc_text = f.read()
+    with io.open(readme_path, encoding="utf-8", errors="replace") as f:
+        readme_text = f.read()
+
+    sections, doc_problems = _gap_doc_subsections(doc_text)
+    if doc_problems:
+        fail("the documented-gaps section of docs/LATCH-implementation.md is "
+             "broken:\n  - " + "\n  - ".join(doc_problems))
+    readme_ids, readme_problems = _gap_readme_rows(readme_text)
+    if readme_problems:
+        fail("the documented-gaps table in README.md is broken:\n  - "
+             + "\n  - ".join(readme_problems))
+
+    # --- THE THREE-WAY JOIN ----------------------------------------------
+    # register ids == the document's subsections == the README's table.
+    register_ids = {r[0] for r in rows}
+    doc_by_id = {}
+    for row_id, head, body in sections:
+        if row_id in doc_by_id:
+            fail("docs/LATCH-implementation.md declares the matrix row `%s` in "
+                 "TWO subsections; two gaps cannot share one row." % row_id)
+        doc_by_id[row_id] = (head, body)
+    doc_ids = set(doc_by_id)
+    if register_ids != doc_ids:
+        missing = sorted(register_ids - doc_ids)
+        extra = sorted(doc_ids - register_ids)
+        if missing:
+            fail("tools/documented_gaps.tsv declares %s and "
+                 "docs/LATCH-implementation.md has no subsection for it. A gap "
+                 "that is registered but not documented is a gap nobody is "
+                 "told about."
+                 % ", ".join("`%s`" % m for m in missing))
+        fail("docs/LATCH-implementation.md documents %s and "
+             "tools/documented_gaps.tsv has no row for it. A gap that is "
+             "documented but not registered is a gap the gate cannot keep "
+             "honest." % ", ".join("`%s`" % e for e in extra))
+    readme_set = set(readme_ids)
+    if readme_set != register_ids:
+        missing = sorted(register_ids - readme_set)
+        extra = sorted(readme_set - register_ids)
+        if missing:
+            fail("README.md's documented-gaps table does not name %s, so the "
+                 "gap is documented somewhere a reader is not sent."
+                 % ", ".join("`%s`" % m for m in missing))
+        fail("README.md's documented-gaps table names %s, and "
+             "tools/documented_gaps.tsv has no row for it."
+             % ", ".join("`%s`" % e for e in extra))
+
+    # --- THE PHRASES, WITH THE PLACEHOLDERS FILLED FROM THE SOURCE ------
+    for row_id, heading, kind, phrases, reason in rows:
+        doc_head, body = doc_by_id[row_id]
+        if _gap_heading_key(heading) != _gap_heading_key(doc_head):
+            fail("tools/documented_gaps.tsv names the section `%s` for `%s`, "
+                 "but docs/LATCH-implementation.md calls it `%s`. The register "
+                 "and the document must name the same section."
+                 % (heading, row_id, doc_head))
+        body_text = "\n".join(body)
+        for phrase in [p.strip() for p in phrases.split("|") if p.strip()]:
+            filled = phrase
+            for name in re.findall(r"@([A-Za-z_][A-Za-z0-9_]*)", phrase):
+                value, problem = _gap_macro_value(name)
+                if problem:
+                    fail("the declared gap `%s` quotes the placeholder `@%s`, "
+                         "and %s." % (row_id, name, problem))
+                filled = filled.replace("@" + name, value)
+            if filled.lower() not in body_text.lower():
+                fail("the declared gap `%s` requires the phrase `%s`, and "
+                     "docs/LATCH-implementation.md's subsection does not carry "
+                     "it. A gap reduced to a heading has not been stated."
+                     % (row_id, filled))
+
+    # --- THE CODE MUST HONOUR THE DECLARATION ----------------------------
+    code_problems = _gap_code_problems()
+    if code_problems:
+        fail("the tree's code does not honour the gaps it declares:\n  - "
+             + "\n  - ".join(code_problems))
+
+    pass_check("Every declared gap is STATED (the register "
+               "tools/documented_gaps.tsv names it, "
+               "docs/LATCH-implementation.md carries its phrases -- with the "
+               "numbers filled in from the shipped source -- and README.md's "
+               "table points at it) and HONOURED by the code (no shipped "
+               "image starts slogger2 with the physical-memory `-D`/`-d` "
+               "backing, no cross-process shared memory appears on the "
+               "supervisor's path, the real-time setup still fails closed "
+               "after reading the priority back, and no agent framework is a "
+               "dependency)")
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ judge-facing observability artifact:
 | Evidence bound to HEAD `2c36bc7` | Reproducible archive |
 
 **Non-goals:** `TraceEvent()` emission in `latchd.c` (deferred — kernel
-events only for this integration); WCET analysis; production
+events only for this integration); no WCET analysis; no production
 certification claims.
 
 ## 3. Stop-and-Ask Conditions (must resolve before proceeding)

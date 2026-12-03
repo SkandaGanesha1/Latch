@@ -94,7 +94,7 @@ derivation, it is a recollection.
 | `e0216c0bff58` | 2026-11-29 10:40:12 +0530 | fix(guest): print the plain v1 profile's plan BEFORE the session opens | **THIS IS THE BINDING** |
 | `dce5514ec518` | 2026-11-30 00:06:25 +0530 | fix(evidence): make the on-target capture honest, and refresh the archive | excluded — committed AFTER the capture, so it cannot have produced it |
 
-For reference, this checkout's `HEAD` is `2c36bc79b56b6cf7fb7618e60f59643c46469a0a`.  The archive is a
+For reference, this checkout's `HEAD` is `6d13dc091035882c7cdaa3385744f836f95820ef`.  The archive is a
 **HISTORICAL RECORD**: it was captured at the revision above, and the
 tree has moved on since.  That is the point of a record.
 
@@ -175,8 +175,8 @@ table is `bundle/EVIDENCE-BUNDLE.tsv`; the `sha256sum -c` form is
 | 1 | `baseline/README.md` | 1634 | `c8d98fc04088a3d471d73d911c3af6bbf7efec10c0007c7ef601259af8d624b0` |
 | 2 | `baseline/linux_baseline_metrics.txt` | 3508 | `7f020724a9bb97e98c14a8dac215deec839f06aa7703fbe03a8a41c36c859361` |
 | 3 | `baseline/linux_baseline_tape.csv` | 34219 | `810ccea1a7e8c8bd9da3fcc4ca2c24aff1fbf8a4e8223e4eafb2b788638971cb` |
-| 4 | `build/20261130-092419-ifs.txt` | 40631 | `607b1616e7854581bec73bb7c16d1480ccab16533b10b9c076b5944587b41969` |
-| 5 | `build/20261130-092419-initrd.txt` | 696 | `b429469467bc49e5ac623433f226073479fc82bad38a1e63cda895b38979b86d` |
+| 4 | `build/20261203-224730-ifs.txt` | 40631 | `85e9ab1730dbaa9093875897c02a13797c7593fb43e0bf1a4c800abe353ddf0b` |
+| 5 | `build/20261203-224730-initrd.txt` | 700 | `17afeb54c1a475772895ed709003db4d2b983310bf2f1f3037ee1d4d69688bc1` |
 | 6 | `derived/RUN-OUTPUT-MANIFEST.md` | 20775 | `e76b585b90c370bb50210d7d0d3cd62392b6728b2d158ae8fe56b08aab7fdf51` |
 | 7 | `derived/fuzz-campaign-20261202.log` | 9108 | `8c13f2dae91e5f17e10fad807ee8fd3436c587f29faffcbe5a103082bcaef833` |
 | 8 | `derived/fuzz-summary-20261202.txt` | 3361 | `53716efbe3e35f03980fc612b55331f51173d7435ff8da7769e59896e1b210de` |
@@ -190,22 +190,22 @@ table is `bundle/EVIDENCE-BUNDLE.tsv`; the `sha256sum -c` form is
 | 16 | `governor/feedback-transport-console.txt` | 220265 | `f305a141e0dcea0c76e1da62c1a3699cbcb864f2086d1211dc23d5b40e6e7203` |
 | 17 | `governor/feedback-transport.txt` | 4804 | `ec1d4e88f6aa62b57cc9244b3279ba68b42833d8d4a54e7b3babd67880b2bca8` |
 | 18 | `governor/feedback-verdict-console.txt` | 186259 | `f0911df3e1ddc037540d9a5567a4bc76ecdfd59c64d43b32a5cfabf55858c665` |
-| 19 | `governor/governor-host-sim.txt` | 8831 | `556b1294f9440eebaa8f51d43960a464aa08e1572639667490dfbbc5086ad90b` |
+| 19 | `governor/governor-host-sim.txt` | 9131 | `73c27cf837df02b3e8e5957890f035cee0b6c20be5e588a54450726e9228b3ab` |
 | 20 | `governor/governor-latency-benchmark.txt` | 706 | `67dd8cb66b6dd0ce885f6f7286ce6734b352b1f05ca6f3d0400a865229e37799` |
-| 21 | `governor/governor-manifest-verify.txt` | 1314 | `a032495fb8263559625a009ace36dc7185dd6ea01151b560639cdb530c68b591` |
-| 22 | `governor/governor-metrics.txt` | 4952 | `48b73c28b471b4e10ddb8365bff57d960d1ceefe861ef583d6a7070bd32645b6` |
+| 21 | `governor/governor-manifest-verify.txt` | 1314 | `332618745b24d4d1255972ce3c744b7c37691499eb4e8e7c93ba1bf269b4bef4` |
+| 22 | `governor/governor-metrics.txt` | 4952 | `16733487ca065c76d208746bfcc6766c54abbb078187b412151cd1ac96d2c94f` |
 | 23 | `governor/governor-qemu-console.txt` | 329883 | `503f5fa4610c4a4b6cc1ac70d9313d8b1c94605c7e60b6ec792a6543eeb83ec2` |
 | 24 | `governor/governor-qemu-verify.txt` | 28331 | `3c9bcaaa3b38a03ea4349670cd4347b20c3954847f6e867482be98b28ac909d3` |
 | 25 | `governor/governor-status-transition.txt` | 48317 | `86b022501a28817007d9855f1109a894659c988afef8a2b9e8a7c1266e8a0331` |
-| 26 | `governor/governor-tape.csv` | 8298 | `a4651bb28e8c8e8d9273dc74cb839a8144efa0ec2fe6418a36b86cd17de0205d` |
+| 26 | `governor/governor-tape.csv` | 8566 | `6825c059bb705add7ce44221590e4afeffef21fe7128b27aa1c5ef512e512410` |
 | 27 | `governor/governor-vm-kill-resume.txt` | 20780 | `73395ff4554b63e40b66030d90dc187bf559b1ea01ccff311fba52d6fd85ce5b` |
-| 28 | `governor/homeostat-runtime-proof.txt` | 1981 | `2d4873bf62a23bfd98619f37b05b9593d856e3297fcadc633c5ab1f2ec1980b1` |
+| 28 | `governor/homeostat-runtime-proof.txt` | 2303 | `4dbf9cf8cdd2591cca08d987c8609641af80daf9546af4928537782f4486d9b9` |
 | 29 | `governor/infer-qemu-console.txt` | 256155 | `609be9ed317131239f195e605619ac594ba116993aa8401173e9a80efbb1de67` |
 | 30 | `governor/infer-qemu.txt` | 18254 | `bb6372060a845d74771dce86dcb796fe8699ff4337a029f10c1afa522d1cf56d` |
 | 31 | `governor/latency-console.txt` | 179731 | `e96f47e96bfb1870b29a841d0c9883cd8cca7a024ae7e764bb16ad06ec37a405` |
 | 32 | `governor/secpol-audit.txt` | 13165 | `09acbe50582eed10514eecb584766d0ad56c0ed76bdd14f5975e3667631a660f` |
-| 33 | `host-sim/20261130-092415-consistency.txt` | 34190 | `c3dc11450474d565ab7d24b33d50bddcd983a7c8727ad300e21b3e9fda0b9ba3` |
-| 34 | `host-sim/20261130-092415-host-sim.txt` | 3474 | `f45086cc26186643b77e782557b1ceb34eb5183c0ae57b37291980e9b2ca232f` |
+| 33 | `host-sim/20261203-224715-consistency.txt` | 47419 | `15c06ccac01a38c685675842f846233c7668767ae36f3748c8bbc155cf9ab631` |
+| 34 | `host-sim/20261203-224715-host-sim.txt` | 3475 | `1088fbd005e90fc93aa8a41593f2c37372db27c081c44aed133c68de6ed50bcc` |
 | 35 | `on-target/01-guest-boot-console.txt` | 24511 | `625574a225d8991fcce1455b4dda2e88ff6bc4df21cf282ed21f1f2013c3ba79` |
 | 36 | `on-target/02-run1-51-envelope-vetoes.txt` | 36935 | `61253b2153afeb8a1b810723c776f2e98cd61b6fd70edb27d434752700683055` |
 | 37 | `on-target/03-run2-48-envelope-vetoes.txt` | 36831 | `739dc4678b955b6722fbd82e2115bd51a14c44c9653854862226393d2aee0f67` |

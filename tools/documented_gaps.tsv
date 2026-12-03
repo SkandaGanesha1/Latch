@@ -1,0 +1,54 @@
+# THE DOCUMENTED-GAPS REGISTER
+#
+# Every gap this tree DECLARES -- the things it deliberately does NOT do --
+# is listed here, so the declaration is DATA rather than prose somebody can
+# quietly delete.
+#
+# The gate `verify_documented_gaps_are_stated()` in
+# `tools/consistency_check.py` reads this file and fails if:
+#
+#   * a row here has no matching subsection in
+#     `docs/LATCH-implementation.md`'s "Documented Gaps" section, or the
+#     subsection does not carry the row's REQUIRED PHRASES -- so a gap
+#     cannot be reduced to a heading;
+#   * a required phrase names a NUMBER that the tree's own source has
+#     changed, so the declaration cannot drift away from the code;
+#   * a NO-GO row has no revisit criterion, so a decision that cannot be
+#     reopened is indistinguishable from an omission;
+#   * the register names a row the implementation document does not carry,
+#     so the register keeps a name that no longer means anything; or
+#   * the README stops pointing at the section, so the gap is documented
+#     somewhere a reader is not sent.
+#
+# A GAP THAT IS NOT WRITTEN DOWN IS A DEFECT WAITING FOR A JUDGE.  A GAP
+# THAT IS WRITTEN DOWN AND THEN QUIETLY DELETED IS WORSE, because the
+# register would still say it was there -- which is why the register is
+# the authority and the document is checked against it.
+#
+# FORMAT: row_id <TAB> section_heading <TAB> kind <TAB> required_phrases
+#         <TAB> reason
+#
+#   row_id           the traceability-matrix row this gap closes.  The
+#                    section heading carries it in brackets, so a reader
+#                    can find the matrix row from the document.
+#   section_heading  the heading of the subsection in
+#                    `docs/LATCH-implementation.md`, without the leading
+#                    "### " and without the trailing "(row_id)".
+#   kind             NO-GO (a decision that closed the question) or
+#                    LIMITATION (a property of what is shipped).
+#   required_phrases a '|'-separated list of phrases that must ALL appear
+#                    in that subsection.  A gap that is reduced to a
+#                    heading has not been stated.  A phrase may carry an
+#                    @NAME PLACEHOLDER, where NAME is a macro the tree
+#                    DEFINES: the gate fills the placeholder in from the
+#                    shipped source before it looks, so a gap that quotes
+#                    a number cannot drift away from the code.
+#   reason           why the gap is closed the way it is.  A class name is
+#                    a classification; a reason is an excuse; and the
+#                    difference between a recorded limitation and a gap is
+#                    exactly the reason.
+
+H-R07	8.1 The diagnostic tape and the hash chain do not survive power loss	LIMITATION	power loss is not covered|warm reset|slog2|@LATCH_SLOG_BUFFER_PAGES-page buffer set|`max_retries = @LATCH_SLOG_MAX_RETRIES`	The flight-recorder ring and the live slog2 buffer set are both RAM in the supervisor's address space, and the SHA-256 chain is computed at dump time over what was in RAM. A power cut destroys all three before a dump can happen, so the chain proves continuity of what was exported and not completeness of what happened. QNX's own slogger2 -D/-d physical-memory backing is a WARM-RESET mechanism, not a power-loss one, and it stays on this project's do-not-build list because it needs a reserved physical-memory region in the system page and would still not cover a power cut.
+H-R12	8.2 Typed memory, `mlockall()` and cross-process sharing are not used	NO-GO	NO-GO|mlockall|no-op|Revisit criterion|QNX SDP 8.0	mlockall() is documented by the platform as a no-op on SDP 8.0, so it buys no determinism and is not credited as one anywhere in this tree. The sharing that exists is same-process C11 atomics with explicit fences, and no acceptance criterion requires a separate process to consume the ring. Typed memory would add a physical-memory pool to configure, a boot- and security-policy surface, and a new failure mode, without increasing any safety invariant.
+H-R14	8.3 The timing figures are QEMU/TCG observations, and the real-time setup fails closed	LIMITATION	QEMU/TCG observation|None of them is a WCET|Fail-Closed|SCHED_FIFO 63|pthread_getschedparam|wcet_budget_us	Every latency figure this tree publishes was measured on QEMU AArch64 virt under TCG, where the supervisor shares host cores with the guest and with QEMU itself, so none of them is a WCET. The real-time setup the signed contract names (SCHED_FIFO 63 on CPU 0) is requested, read back with pthread_getschedparam(), and a refusal to pin or to set the priority is fatal to the decision loop, so the supervisor never controls the plant from a loop that is not running at the priority the contract names.
+G-10	8.4 The agent loop is an API fallback and a scripted replay	NO-GO	NO-GO|API-fallback|scripted replay|Revisit criterion|LangGraph	There is no LangGraph dependency in this repository and no on-target closed observe loop, so the agent cannot learn from a veto in flight; the shipped story is a bounded host-side plan/propose/observe loop through the governor SDK plus a scripted replay path. A new framework in the final sprint window would add dependencies, failure modes and review surface while the trusted control path stayed exactly as it is.
