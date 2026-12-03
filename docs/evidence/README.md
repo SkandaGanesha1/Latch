@@ -128,7 +128,6 @@ docs/evidence/
       20261203-224715-host-sim.txt
       20261203-224715-host-sim.txt.sha256
   on-target/
-      FAILED/
       01-guest-boot-console.txt
       01-guest-boot-console.txt.sha256
       02-run1-51-envelope-vetoes.txt

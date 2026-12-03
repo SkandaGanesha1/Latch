@@ -5906,6 +5906,60 @@ MUTATIONS = [
        "            return None\n",
        "        if victim not in line:\n"
        "            return line  # MUTATION: an absent victim is ignored\n")]),
+
+    # ===================== EMPTY-DIR: THE ARCHIVE'S TREE =================
+    #
+    # GIT CARRIES FILES, NOT DIRECTORIES.  An empty directory is invisible
+    # to `git archive`, so a GENERATED index that NAMES one describes an
+    # archive that a clone does not have -- and the index gate, which
+    # regenerates the index and DIFFs it against the committed copy, then
+    # fails on every clone and on CI while it PASSES on the workstation
+    # that still held the directory.
+    #
+    # THAT IS NOT HYPOTHETICAL: IT IS WHAT COMMIT 90cda33 CARRIED.  A
+    # quarantined on-target capture had left
+    # `docs/evidence/on-target/FAILED/` EMPTY, the committed index named
+    # it, and the commit's own mutation battery reported a RED BASELINE
+    # against a clean `git archive` of that very commit.  The general
+    # shape is worth stating, because it is easy to repeat: **THE GATE
+    # COMPARED THE COMMITTED INDEX AGAINST THE WORKING TREE'S ARCHIVE,
+    # AND THE WORKING TREE CARRIED SOMETHING THE COMMIT COULD NOT.**
+    #
+    # There are TWO rules and BOTH are needed:
+    #
+    #   1. the index NAMES only what the commit can carry -- a directory
+    #      that carries no file is not named (the generator's rule); and
+    #   2. the archive KEEPS only what the commit can carry -- an empty
+    #      directory is removed (the capture tool's rule).
+    #
+    # Rule 1 alone makes the index reproducible from a clone; rule 2 alone
+    # stops the archive from accumulating something the commit cannot
+    # carry.  ONE MUTATION EACH, and each attacks ONE half of the gate --
+    # so a gate that quietly lost a half is caught rather than reported
+    # as a pass.
+
+    ("EMPTY-DIR: the capture tool's cleanup does not REMOVE the empty "
+     "directory, so the working tree keeps something the commit cannot "
+     "carry and the two disagree about what the archive contains",
+     "tools/capture_evidence.py",
+     [("        try:\n"
+       "            os.rmdir(root)\n"
+       "        except OSError:\n"
+       "            continue\n",
+       "        try:\n"
+       "            pass  # MUTATION: the empty directory is not removed\n"
+       "        except OSError:\n"
+       "            continue\n")]),
+
+    ("EMPTY-DIR: the index's tree generator NAMES a directory that carries "
+     "no file, so the committed index describes an archive that a judge "
+     "who clones the repository does not have -- and the index gate fails "
+     "on every clone while passing on the workstation that held it",
+     "tools/capture_evidence.py",
+     [("        if not sub:\n"
+       "            continue\n"
+       "        lines.append(\"%s%s/\" % (prefix, n))\n",
+       "        lines.append(\"%s%s/\" % (prefix, n))\n")]),
 ]
 
 

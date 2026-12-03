@@ -1014,11 +1014,116 @@ def _fuzz_campaign_date(derived_dir):
     return names[0][len("fuzz-summary-"):-len(".txt")]
 
 
+def prune_empty_archive_dirs(out):
+    """Remove every directory in the archive that carries no file.
+
+    **GIT CARRIES FILES, NOT DIRECTORIES.**  An empty directory is
+    invisible to git: `git add` says "nothing to add", `git archive` does
+    not carry it, and a judge who clones the repository does not get it.
+    So an empty directory in the archive is a directory the COMMIT cannot
+    hold, and the working tree and the commit then disagree about what
+    the archive contains.
+
+    **WHY THAT MATTERS HERE, AND NOT ONLY IN THE ABSTRACT.**  The
+    archive's index is GENERATED and the consistency gate DIFFs it
+    against a regeneration.  The regeneration runs against a copy of the
+    archive, so on a workstation it copies the empty directory too and
+    the two agree -- while on the runner, which has a real clone, the
+    empty directory is absent and the two disagree.  The defect was found
+    for real on 2026-12-03: a failed on-target capture had been
+    quarantined under `docs/evidence/on-target/FAILED/` and its files
+    then removed, leaving the directory empty, and the committed index
+    named it.  A clean clone regenerated an index WITHOUT that line, so
+    the gate failed on the clone and passed on the workstation.
+
+    That is the general shape of the failure: **the gate compared the
+    committed index against the WORKING TREE's archive, and the working
+    tree carried something the commit could not.**  The gate was right
+    about the commit and wrong about the tree it was comparing against.
+
+    So the archive keeps nothing the commit cannot carry, and the index
+    names nothing the commit cannot carry (see `archive_tree_lines()`).
+
+    The removal is BOTTOM-UP: a directory that holds only empty
+    directories is itself empty of files, so removing the leaves first
+    makes the parents removable in the same pass.
+    """
+    removed = []
+    if not os.path.isdir(out):
+        return removed
+    for root, dirs, files in os.walk(out, topdown=False):
+        if root == out:
+            continue
+        # A directory that carries a file is part of the commit.
+        if files:
+            continue
+        # A directory that carries only directories is empty of files, but
+        # its own removal may make its parent removable, so it goes too.
+        try:
+            os.rmdir(root)
+        except OSError:
+            continue
+        removed.append(os.path.relpath(root, out).replace(os.sep, "/"))
+    return sorted(removed)
+
+
+def archive_tree_lines(out, rel_dir="", prefix="  "):
+    """The archive's file tree, as the index lists it.
+
+    **A DIRECTORY THAT CARRIES NO FILE IS NOT NAMED.**  git carries
+    files; a directory exists in a commit only insofar as it holds
+    tracked files.  An empty directory is invisible to `git archive`, so
+    naming one in a GENERATED index makes the index unreproducible from
+    the commit: a workstation that still has the directory generates an
+    index WITH the line, and a clone that does not have it generates an
+    index WITHOUT the line, and the two do not match.
+
+    That is not hypothetical.  It is the defect the 2026-12-03 commit
+    carried: `docs/evidence/on-target/FAILED/` was empty, the index
+    named it, and every clean clone -- including CI's -- failed the
+    index gate.  See `prune_empty_archive_dirs()` for the other half.
+
+    The tree is generated from what is ACTUALLY in the archive, not from
+    a hand-written picture of it. The previous revision listed a `build/`
+    subtree that .gitignore silently excluded from the repository, and
+    omitted the timestamped capture family entirely -- so the index
+    described an archive that was not there.
+    """
+    d = os.path.join(out, rel_dir) if rel_dir else out
+    if not os.path.isdir(d):
+        return []
+    lines = []
+    names = sorted(os.listdir(d))
+    dirs = [n for n in names if os.path.isdir(os.path.join(d, n))]
+    files = [n for n in names if not os.path.isdir(os.path.join(d, n))]
+    for n in dirs:
+        child = os.path.join(rel_dir, n) if rel_dir else n
+        sub = archive_tree_lines(out, child, prefix + "    ")
+        # A directory that carries no file is not part of the commit, so
+        # it is not part of the tree.  `sub` is empty exactly when the
+        # directory holds no file at any depth.
+        if not sub:
+            continue
+        lines.append("%s%s/" % (prefix, n))
+        lines.extend(sub)
+    for n in files:
+        lines.append("%s%s" % (prefix, n))
+    return lines
+
+
 def scenario_index(args):
     """Write docs/evidence/README.md and the RUN-OUTPUT-MANIFEST.md."""
     out = args.out
     derived = os.path.join(out, "derived")
     os.makedirs(derived, exist_ok=True)
+    # The archive keeps nothing the commit cannot carry, so the tree the
+    # index names below is the tree a clone will have.  See
+    # `prune_empty_archive_dirs()`.
+    for gone in prune_empty_archive_dirs(out):
+        print("[INDEX] removed the empty archive directory %s/ -- git "
+              "cannot carry an empty directory, so the commit and the "
+              "working tree would have disagreed about the archive."
+              % gone)
     def read(p):
         if os.path.isfile(p):
             with io.open(p, encoding="utf-8", errors="replace") as f:
@@ -1385,27 +1490,9 @@ def scenario_index(args):
     L.append("```")
     L.append("docs/evidence/")
     # The tree is generated from what is ACTUALLY in the archive, not from a
-    # hand-written picture of it. The previous revision listed a `build/`
-    # subtree that .gitignore silently excluded from the repository, and
-    # omitted the timestamped capture family entirely -- so the index
-    # described an archive that was not there.
-    def tree_lines(rel_dir, prefix):
-        d = os.path.join(out, rel_dir) if rel_dir else out
-        if not os.path.isdir(d):
-            return []
-        lines = []
-        names = sorted(os.listdir(d))
-        dirs = [n for n in names if os.path.isdir(os.path.join(d, n))]
-        files = [n for n in names if not os.path.isdir(os.path.join(d, n))]
-        for n in dirs:
-            lines.append("%s%s/" % (prefix, n))
-            lines.extend(tree_lines(os.path.join(rel_dir, n) if rel_dir else n,
-                                    prefix + "    "))
-        for n in files:
-            lines.append("%s%s" % (prefix, n))
-        return lines
-
-    for ln in tree_lines("", "  "):
+    # hand-written picture of it -- and it names only what the COMMIT can
+    # carry.  See `archive_tree_lines()`.
+    for ln in archive_tree_lines(out):
         L.append(ln)
     L.append("```")
     L.append("---")

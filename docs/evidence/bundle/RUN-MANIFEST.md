@@ -94,7 +94,7 @@ derivation, it is a recollection.
 | `e0216c0bff58` | 2026-11-29 10:40:12 +0530 | fix(guest): print the plain v1 profile's plan BEFORE the session opens | **THIS IS THE BINDING** |
 | `dce5514ec518` | 2026-11-30 00:06:25 +0530 | fix(evidence): make the on-target capture honest, and refresh the archive | excluded — committed AFTER the capture, so it cannot have produced it |
 
-For reference, this checkout's `HEAD` is `6d13dc091035882c7cdaa3385744f836f95820ef`.  The archive is a
+For reference, this checkout's `HEAD` is `90cda3318433dea91bfa1779ddc5f7dca60b218c`.  The archive is a
 **HISTORICAL RECORD**: it was captured at the revision above, and the
 tree has moved on since.  That is the point of a record.
 

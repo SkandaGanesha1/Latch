@@ -8816,6 +8816,192 @@ def verify_a_capture_takes_its_sidecar_with_it():
                "sidecar are gone, and the newest capture survives)")
 
 
+# ---------------------------------------------------------------------------
+# THE ARCHIVE MUST CARRY ONLY WHAT THE COMMIT CAN CARRY
+#
+# **GIT CARRIES FILES, NOT DIRECTORIES.**  An empty directory is invisible
+# to git: `git add` says "nothing to add", `git archive` does not carry
+# it, and a judge who clones the repository does not get it.
+#
+# **THE DEFECT WAS REAL, AND IT LANDED IN A PUSHED COMMIT.**  On
+# 2026-12-03 a failed on-target capture had been quarantined under
+# `docs/evidence/on-target/FAILED/` and its files then removed, leaving
+# the directory EMPTY.  The index is GENERATED and it listed that
+# directory, so the COMMITTED index named a path the commit could not
+# hold.  A clean clone regenerated the index WITHOUT the line, and the
+# two did not match -- so the index gate failed on every clone and on
+# CI, while it PASSED on the workstation, because the workstation still
+# had the empty directory and the gate's scratch copy inherited it.
+#
+# The general shape of that failure is worth stating, because it is
+# easy to repeat: **THE GATE COMPARED THE COMMITTED INDEX AGAINST THE
+# WORKING TREE'S ARCHIVE, AND THE WORKING TREE CARRIED SOMETHING THE
+# COMMIT COULD NOT.**  The gate was right about the commit and wrong
+# about the tree it compared against.
+#
+# So there are TWO rules, and both are needed:
+#
+#   1. the index NAMES only what the commit can carry -- a directory
+#      that carries no file is not named (the generator's rule); and
+#   2. the archive KEEPS only what the commit can carry -- an empty
+#      directory is removed (the capture tool's rule).
+#
+# Rule 1 alone makes the index reproducible from a clone; rule 2 alone
+# stops the archive from accumulating something the commit cannot
+# carry.  Both are exercised BELOW, on a scratch directory, by calling
+# the SHIPPED functions -- a check that read the source would be
+# satisfied by a function nobody calls.
+#
+# See `verify_the_archive_carries_only_what_the_commit_can()`.
+# ---------------------------------------------------------------------------
+
+
+def verify_the_archive_carries_only_what_the_commit_can():
+    """The evidence archive carries no directory that the commit cannot.
+
+    Three halves, all behavioural:
+
+      * the shipped cleanup removes an EMPTY directory and keeps a
+        directory that holds a file;
+      * the shipped tree generator NAMES a directory that holds a file
+        and does NOT name an empty one; and
+      * the real archive holds no directory that carries no file.
+    """
+    tools_dir = os.path.join(REPO_ROOT, "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    try:
+        import capture_evidence as _ce
+    except Exception as exc:                                  # noqa: BLE001
+        fail("tools/capture_evidence.py could not be asked how it builds "
+             "the archive's tree (%s). The gate cannot prove the archive's "
+             "integrity story against a tool it cannot run." % exc)
+        return
+
+    for attr in ("prune_empty_archive_dirs", "archive_tree_lines"):
+        if not hasattr(_ce, attr):
+            fail("tools/capture_evidence.py has no %r, so the rule that the "
+                 "archive carries only what the commit can carry is not a "
+                 "shipped decision -- it is a line somebody could delete."
+                 % attr)
+            return
+
+    scratch = tempfile.mkdtemp(prefix="latch-empty-dir-probe-")
+    try:
+        populated = os.path.join(scratch, "populated")
+        nested = os.path.join(scratch, "nested", "inner")
+        empty = os.path.join(scratch, "empty")
+        for d in (populated, nested, empty):
+            os.makedirs(d, exist_ok=True)
+        with io.open(os.path.join(populated, "kept.txt"), "w",
+                     encoding="utf-8") as f:
+            f.write("probe\n")
+        with io.open(os.path.join(nested, "also-kept.txt"), "w",
+                     encoding="utf-8") as f:
+            f.write("probe\n")
+
+        # --- HALF A: the cleanup removes the empty directory -----------
+        try:
+            removed = _ce.prune_empty_archive_dirs(scratch)
+        except Exception as exc:                              # noqa: BLE001
+            fail("tools/capture_evidence.py's prune_empty_archive_dirs() "
+                 "raised %s on a scratch directory, so the archive cannot "
+                 "be made to carry only what the commit can carry." % exc)
+            return
+        if os.path.isdir(empty):
+            fail("tools/capture_evidence.py's prune_empty_archive_dirs() "
+                 "LEFT the empty directory in place. git cannot carry an "
+                 "empty directory, so the working tree and the commit "
+                 "disagree about what the archive contains -- and the "
+                 "committed index names a path a judge who clones the "
+                 "repository does not get.")
+            return
+        if "empty" not in list(removed):
+            fail("tools/capture_evidence.py's prune_empty_archive_dirs() "
+                 "removed the empty directory but did not REPORT it (%s), so "
+                 "a reader of the capture's transcript cannot tell that the "
+                 "archive changed." % (", ".join(removed) or "nothing"))
+            return
+        for keep in (os.path.join(populated, "kept.txt"),
+                     os.path.join(nested, "also-kept.txt")):
+            if not os.path.isfile(keep):
+                fail("tools/capture_evidence.py's prune_empty_archive_dirs() "
+                     "removed %s, so the archive no longer holds a file it "
+                     "was supposed to keep. The rule is about EMPTY "
+                     "directories, not about files." % keep)
+                return
+        if not os.path.isdir(populated) or not os.path.isdir(nested):
+            fail("tools/capture_evidence.py's prune_empty_archive_dirs() "
+                 "removed a directory that HOLDS A FILE, so the archive "
+                 "would lose the evidence it has.")
+            return
+
+        # --- HALF B: the tree does not NAME the empty directory ---------
+        #
+        # The empty directory is recreated, because the rule that matters
+        # is that the GENERATOR refuses to name it -- and that rule has
+        # to hold whatever the archive happens to hold.
+        os.makedirs(empty, exist_ok=True)
+        try:
+            tree = _ce.archive_tree_lines(scratch)
+        except Exception as exc:                              # noqa: BLE001
+            fail("tools/capture_evidence.py's archive_tree_lines() raised "
+                 "%s, so the index's file tree cannot be generated at all."
+                 % exc)
+            return
+        named_empty = [ln for ln in tree if ln.strip().rstrip("/") == "empty"]
+        if named_empty:
+            fail("tools/capture_evidence.py's archive_tree_lines() NAMES "
+                 "the empty directory (%s). git cannot carry an empty "
+                 "directory, so the committed index would describe an "
+                 "archive that a judge who clones the repository does not "
+                 "have -- and the index gate would fail on every clone "
+                 "while passing on the workstation that still held the "
+                 "directory." % named_empty[0].strip())
+            return
+        for wanted in ("populated/", "kept.txt", "nested/", "inner/",
+                       "also-kept.txt"):
+            if not any(ln.strip().rstrip("/") == wanted.rstrip("/")
+                       for ln in tree):
+                fail("tools/capture_evidence.py's archive_tree_lines() does "
+                     "not name %r, so the index's tree omits part of the "
+                     "archive it is supposed to describe." % wanted)
+                return
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+    # --- HALF C: THE REAL ARCHIVE CARRIES NO EMPTY DIRECTORY -----------
+    ev = os.path.join(REPO_ROOT, "docs", "evidence")
+    if not os.path.isdir(ev):
+        fail("docs/evidence/ is not a directory, so the archive cannot be "
+             "checked for the directories the commit cannot carry.")
+        return
+    empties = []
+    for root, dirs, files in os.walk(ev):
+        if root == ev:
+            continue
+        if not files:
+            empties.append(os.path.relpath(root, ev).replace(os.sep, "/"))
+    if empties:
+        fail("docs/evidence/ holds %d directory/directories that carry no "
+             "file (%s). git carries FILES, not directories: an empty "
+             "directory is invisible to `git archive`, so the working tree "
+             "and the commit disagree about what the archive contains, and "
+             "the committed index names a path a judge who clones the "
+             "repository does not get. Run `python3 tools/capture_evidence.py "
+             "index` to remove them."
+             % (len(empties), ", ".join(sorted(empties))))
+        return
+
+    pass_check("The evidence archive carries only what the COMMIT can carry: "
+               "the shipped cleanup removes an empty directory and keeps "
+               "every file, the shipped tree generator names a directory "
+               "that holds a file and refuses to name one that holds none, "
+               "and the committed archive holds no such directory -- so the "
+               "committed index is reproducible from a clone and not only "
+               "from the workstation that generated it.")
+
+
 def verify_evidence_archive():
     """The committed evidence archive must exist and must still say what it says.
 
@@ -15261,6 +15447,17 @@ def main():
     # sidecars, and then failed its own consistency gate with four
     # detached sidecars.  See `verify_a_capture_takes_its_sidecar_with_it()`.
     verify_a_capture_takes_its_sidecar_with_it()
+
+    # 8a-ter. The archive carries only what the COMMIT can carry.
+    #
+    # Found on 2026-12-03: a quarantined on-target capture left
+    # `docs/evidence/on-target/FAILED/` EMPTY, and the generated index
+    # NAMED it.  git cannot carry an empty directory, so the committed
+    # index described an archive a clone does not have -- the index gate
+    # passed on the workstation (whose scratch copy inherited the empty
+    # directory) and failed on every clone and on CI.  See
+    # `verify_the_archive_carries_only_what_the_commit_can()`.
+    verify_the_archive_carries_only_what_the_commit_can()
 
     # 8a. The evidence CAPTURE must declare the build it needs.
     #
