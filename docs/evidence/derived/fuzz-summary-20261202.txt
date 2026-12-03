@@ -1,0 +1,85 @@
+FUZZ / ASAN / UBSAN SUMMARY — 2026-12-02
+========================================
+
+**This file is GENERATED.** Its generator is
+`tools/fuzz_summary.py`, and it is a PURE FUNCTION of the
+campaign log beside it. Re-derive it and DIFF it, and a
+hand-edit fails the build.
+
+Provenance
+----------
+Input         : derived/fuzz-campaign-20261202.log
+Input SHA-256 : 8c13f2dae91e5f17e10fad807ee8fd3436c587f29faffcbe5a103082bcaef833
+Generator     : tools/fuzz_summary.py (summary_from_log)
+
+=== MANIFEST FUZZ (300 iterations) ===
+Command: python3 ../tools/fuzz_manifest.py --iterations 300
+Strategies: byte_corruption, boundary_values, missing_keys, type_confusion, structural_truncation
+Result: 0 crashes, 4 accepts, 296 rejects, 0 timeout(s), 0 stderr-reported defect(s), 0 must-reject violation(s).
+Controls: the base manifest was ACCEPTED, and the same manifest
+under a WRONG sidecar was REFUSED.
+Verdict: PASS — no mutant crashed the parser, none hung it, none
+made it report a defect on stderr, and every mutant whose class
+REQUIRES rejection WAS rejected.
+
+**THE ACCEPTS ARE NOT A DEFECT, AND THEY ARE NOT COUNTED AS ONE.**
+A byte corruption can leave a manifest admissible, and the
+harness says so itself: not every mutant is required to be
+rejected. The claim this summary makes is the claim the tool
+makes — 0 must-reject violation(s), and the accepts and the
+rejects are reported SEPARATELY so that neither can hide the
+other.
+
+=== ADDRESS SANITIZER & UNDEFINED BEHAVIOR SANITIZER ===
+Command: make -C qnx check-asan
+Sanitizer compiler: clang
+Suites executed (25 unit suites, derived from the qnx/Makefile
+check-asan recipe):
+   1. governor_policy_test
+   2. governor_wire_test
+   3. latch_ipc_test
+   4. gov_gate_precheck_test
+   5. gov_homeostat_test
+   6. latch_feedback_test
+   7. latch_manifest_test
+   8. latch_rm_attr_test
+   9. latch_rm_notify_test
+  10. latch_latency_test
+  11. latch_hold_test
+  12. latch_hex_test
+  13. latch_fb_decode_test
+  14. latch_fb_reader_test
+  15. latch_soak_pace_test
+  16. latch_feedback_pub_test
+  17. latch_action_test
+  18. latch_wire_conformance_test
+  19. latch_guestctl_guard_test
+  20. latch_ingest_start_test
+  21. latch_guest_child_test
+  22. latch_console_follow_test
+  23. latch_rt_health_test
+  24. latch_infer_angle_test
+  25. latch_slog_test
+All 25 suites: 0 memory errors, 0 undefined behavior violations.
+The host-sim pipeline ran under the sanitizers AND agreed with
+the plain run on every behaviour column.
+
+=== CLAIM VERIFICATION ===
+"0 crashes" — VERIFIED (fuzz)
+"0 timeout(s)" — VERIFIED (fuzz)
+"0 stderr-reported defect(s)" — VERIFIED (fuzz)
+"0 must-reject violation(s)" — VERIFIED (fuzz)
+"0 memory / UB violations" — VERIFIED (check-asan, 25/25 suites)
+"the sanitized pipeline agrees with the plain pipeline" — VERIFIED (check-asan)
+
+=== WHAT THIS DOES NOT PROVE ===
+- It does NOT prove memory safety of the QNX target build: the
+  sanitizer campaign builds and runs the HOST SIMULATION's
+  sources, not the QNX image.
+- It does NOT prove the manifest parser is free of every
+  possible malformed input. 300 mutants are a SAMPLE, not an
+  exhaustive enumeration.
+- It does NOT say the 4 accepted mutant(s) are acceptable in a
+  plant sense. They are only ADMISSIBLE to the PARSER.
+- It certifies nothing. It is a measurement on one host, and the
+  numbers above are that host's.

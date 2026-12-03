@@ -275,3 +275,55 @@ Runs B, C, D, E and F in sequence (~20 s).
 Re-runs the host-sim capture and compares the signature against
 `derived/host-sim-signature.txt`. A mismatch fails CI, so the archive
 cannot silently drift away from the code.
+
+---
+
+## O. `make -C qnx fuzz-summary-capture` — the fuzz / sanitizer campaign
+
+Runs the manifest fuzzer (`make -C qnx fuzz`) and the sanitizer
+campaign (`make -C qnx check-asan`), writes BOTH campaigns' raw
+output into ONE log, and derives the summary from that log.
+
+| # | Output file | What it contains |
+|---|---|---|
+| 1 | `derived/fuzz-campaign-<YYYYMMDD>.log` | **The INPUT.** The raw, verbatim output of both campaigns: the fuzz harness's own summary line, the sanitizer campaign's compiler probe, its suite list, its per-suite results and the pipeline comparison |
+| 2 | `derived/fuzz-summary-<YYYYMMDD>.txt` | **A DERIVED file, not a capture.** The quotable result: the campaign's counts, the corpus's strategies, the suite list, the claim-verification block, and a `WHAT THIS DOES NOT PROVE` block. Its generator is `tools/fuzz_summary.py`, and it is a **PURE FUNCTION of the log beside it** |
+
+**Why the campaign is split in two.** The fuzz campaign is 300 parser
+invocations and the sanitizer campaign is 25 instrumented suites plus
+a second, uninstrumented pipeline run. Neither is cheap enough to
+re-run inside a consistency gate that the mutation battery runs
+several hundred times. So the log **carries its own input**, and the
+summary is re-derived and DIFFed in milliseconds — the same
+arrangement `governor/LATENCY.md` already uses (AGENTS.md §4d).
+
+`tools/consistency_check.py` proves it: it re-derives the summary from
+the archived log and compares it **byte for byte**, checks the log's
+suite list against the list DERIVED from `qnx/Makefile`'s
+`check-asan` recipe, and requires the three campaign verdict markers
+to be in the log. A hand-edit to the summary fails the gate.
+
+**The summary reports accepts and rejects SEPARATELY.** A byte
+corruption can leave a manifest admissible, and the harness does not
+require every mutant to be rejected; what it requires is that every
+mutant of a class that **had** to be rejected **was** rejected. The
+summary therefore states `0 must-reject violation(s)` and never an
+"N/N fail-closed" split — the split the fuzzer does not make.
+
+---
+
+## P. `make -C qnx evidence-trace` — the opt-in kernel-event tracing capture
+
+Boots QEMU AArch64 `virt` against the **default-off TRACE variant**
+of the GOVERNOR profile (~7 min): `tracelogger` captures QNX kernel
+events during the bounded scripted governor scenario, the `.kev` is
+base64-encoded over the serial console with the transfer window
+**derived from the target-reported file size**, and the host's
+`traceprinter` parses it. NOT part of `make -C qnx evidence` (it boots
+QEMU). The archive is written ONLY when the run passes: a failed run
+exits non-zero WITHOUT touching `docs/evidence/`.
+
+| # | Output file | What it contains |
+|---|---|---|
+| 1 | `governor/trace/trace-qemu-verify.txt` | The banner (the profile, the trace window, the QEMU/TCG caveat and an explicit WHAT THIS DOES NOT PROVE), the verifier's own `[VERIFIER]` evidence lines (target-reported `.kev` size, decoded payload SHA-256, bounded `traceprinter` excerpt), and its summary ending in `PASS:` |
+| 2 | `governor/trace/trace-qemu-console.txt` | The raw serial transcript, verbatim except the base64 payload runs, which are replaced by markers carrying their line/character counts and the decoded `.kev`'s SHA-256 |

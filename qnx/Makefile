@@ -105,7 +105,7 @@ GUESTD_BIN    := $(OUT_DIR)/latch_guestd
 MANIFEST_OBJ  := $(OUT_DIR)/latch_manifest.o
 IPC_OBJ       := $(OUT_DIR)/latch_ipc.o
 
-.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check judge-commands-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check latch-wire-conformance-check latch-cpu-check latch-clock-check latch-slog-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check evidence-bundle verify-evidence-bundle secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check
+.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check judge-commands-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check latch-wire-conformance-check latch-cpu-check latch-clock-check latch-slog-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check evidence-bundle verify-evidence-bundle secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check secpol-trace ifs-qemu-trace verify-tracelogger-qemu evidence-trace
 
 ifeq ($(GUESTD_OK),1)
 all: $(LATCHD_BIN) $(INGEST_BIN) $(LATCHCTL_BIN) $(LATCHLOG_BIN) $(VERIFY_BIN) $(GUESTD_BIN)
@@ -236,6 +236,7 @@ check-governor: host-sim
 	$(MAKE) --no-print-directory gov-replay-check
 	$(MAKE) --no-print-directory latch-action-check
 	$(MAKE) --no-print-directory latch-wire-conformance-check
+	$(MAKE) --no-print-directory latch-actuator-handoff-check
 
 check: host-sim
 	$(MAKE) --no-print-directory check-governor
@@ -401,7 +402,7 @@ governor-e2e-check: host-sim
 # The HOMEOSTAT runtime proof: drives the real supervisor over the real wire
 # protocol and reads the result from the committed evidence-tape format.
 homeostat-e2e-check: host-sim
-	python3 ../tools/homeostat_e2e.py ./$(BUILD_DIR)/host-sim/latchctl ./$(BUILD_DIR)/host-sim/latch-ingest ./$(BUILD_DIR)/host-sim/latchd contracts/governor_servo.manifest
+	python3 ../tools/homeostat_e2e.py ./$(BUILD_DIR)/host-sim/latchctl ./$(BUILD_DIR)/host-sim/latch-ingest ./$(BUILD_DIR)/host-sim/latchd contracts/homeostat_servo.manifest
 
 gov-replay-check:
 	python3 ../tools/gov_replay.py --test
@@ -557,7 +558,7 @@ latch-guestctl-guard-check: $(BUILD_DIR)/host-sim/latch_guestctl_guard_test
 # allows the start, EXACTLY ONE kind of lookup outcome allows it, and the
 # effective CPU is ALWAYS the signed one -- `-c` is an ASSERTION, not an
 # OVERRIDE.
-$(BUILD_DIR)/host-sim/latch_ingest_start_test: latch_ingest_start.h latch_ingest_start_test.c | dirs
+$(BUILD_DIR)/host-sim/latch_ingest_start_test: latch_ingest_start.h latch_ingest_start_test.c latch_protocol.h | dirs
 	$(CC) $(CFLAGS) latch_ingest_start_test.c -o $@ $(LDFLAGS)
 
 latch-ingest-start-check: $(BUILD_DIR)/host-sim/latch_ingest_start_test
@@ -867,6 +868,14 @@ $(BUILD_DIR)/host-sim/latch_wire_conformance_test: latch_wire_conformance_test.c
 latch-wire-conformance-check: $(BUILD_DIR)/host-sim/latch_wire_conformance_test
 	./$(BUILD_DIR)/host-sim/latch_wire_conformance_test
 
+# Exercise the production static handoff helpers with concurrent host threads.
+$(BUILD_DIR)/host-sim/latch_actuator_handoff_test: latch_actuator_handoff_test.c latchd.c latch_slog.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c latch_manifest.c latch_ipc.c $(wildcard *.h) | dirs
+	$(CC) $(CFLAGS) latch_actuator_handoff_test.c latch_slog.c governor_policy.c gov_gate_precheck.c gov_homeostat.c latch_feedback.c latch_feedback_pub.c latch_manifest.c latch_ipc.c -o $@ $(LDFLAGS)
+
+.PHONY: latch-actuator-handoff-check
+latch-actuator-handoff-check: $(BUILD_DIR)/host-sim/latch_actuator_handoff_test
+	./$(BUILD_DIR)/host-sim/latch_actuator_handoff_test
+
 # The EXPERIMENTAL inference profile's initramfs (W6).
 #
 # It differs from the scripted GOVERNOR initramfs in ONE way: the policy is
@@ -995,6 +1004,10 @@ demo-syringe: host-sim
 
 secpol: | dirs
 	$(SECPOLC) -o $(BUILD_DIR)/secpol.bin latch.secpol
+
+# TRACE variant security policy (latch_trace.secpol -> secpol-trace.bin)
+secpol-trace: | dirs
+	$(SECPOLC) -o $(BUILD_DIR)/secpol-trace.bin latch_trace.secpol
 
 qemu:
 	./run_qemu.sh
@@ -1136,6 +1149,22 @@ ifs-qemu-legacy-verify: aarch64 secpol guest-initrd check-guest-image check-gues
 # supported Hypervisor host platform. This target is a bring-up profile only.
 ifs-qemu-governor: aarch64 secpol guest-governor-initrd check-guest-image check-governor-initrd
 	GUEST_IMAGE="$(abspath $(GUEST_IMAGE))" GOVERNOR_GUEST_INITRD="$(abspath $(GOVERNOR_GUEST_INITRD))" mkifs -v latch_qemu_governor.build $(BUILD_DIR)/nto-aarch64-le/latch_qemu_governor.ifs
+
+# TRACE variant IFS (opt-in kernel-event tracing). Uses TRACE_SECONDS knob
+# (default 180s) substituted into the buildfile via sed; mkifs does not
+# substitute env vars inside [+script] blocks.  180s is the tuned default:
+# the bounded scripted governor scenario completes within the governor
+# verifier's measured 40s + 15s post-shell deadlines (the archived run
+# passed inside them), and the operator shell comes up seconds after
+# tracelogger starts -- so 180s covers the scenario with margin while
+# keeping the .kev small enough to ship over the serial console.  The
+# verifier is given the SAME value as LATCH_TRACE_SECONDS, so the build
+# and the duration wait cannot diverge when this knob is overridden.
+TRACE_SECONDS ?= 180
+ifs-qemu-trace: aarch64 secpol-trace guest-governor-initrd check-guest-image check-governor-initrd
+	@mkdir -p $(BUILD_DIR)
+	@sed "s/@TRACE_SECONDS@/$(TRACE_SECONDS)/g" latch_qemu_trace.build > $(BUILD_DIR)/latch_qemu_trace.build
+	GUEST_IMAGE="$(abspath $(GUEST_IMAGE))" GOVERNOR_GUEST_INITRD="$(abspath $(GOVERNOR_GUEST_INITRD))" mkifs -v $(BUILD_DIR)/latch_qemu_trace.build $(BUILD_DIR)/nto-aarch64-le/latch_qemu_trace.ifs
 
 # ---------------------------------------------------------------------------
 # EXPERIMENTAL: the DECISION-LATENCY MEASUREMENT profile (U-4).
@@ -1326,12 +1355,28 @@ verify-fbverdict-qemu: ifs-qemu-fbverdict
 # `tools/build_guest_disk.sh` writes to by default), not in qnx/build.
 INFER_GUEST_INITRD ?= $(BUILD_DIR)/governor-linux-guest-infer.initrd
 
+# The asset disk is a BUILD OUTPUT, and a build output can be STALE: the
+# disk embeds the language model AND the inference binary, and the
+# inference binary is built from `guest/` sources that change.  An
+# existence-only check cannot tell a fresh disk from a stale one, and a
+# stale disk is a silent lie -- the on-target run boots, the guest mounts
+# the disk, and every transcript describes code that is no longer in the
+# tree.
+#
+# So the disk carries a PROVENANCE STAMP inside the image (written by
+# `tools/build_guest_disk.sh`), and this check compares that stamp
+# against the CURRENT model, the CURRENT inference binary and the
+# inference program's CURRENT sources.  A disk that does not match is
+# REFUSED, with the reason named.
 check-guest-disk:
 	@if [ ! -f "$(GUEST_DISK)" ]; then \
 		echo "ERROR: the guest asset disk image is missing ('$(GUEST_DISK)')."; \
 		echo "       Build it with: make guest-disk-image"; \
 		exit 1; \
 	fi
+	@python3 ../tools/guest_disk_provenance.py check \
+		--image "$(GUEST_DISK)" --model "$(MODEL)" --infer "$(INFER_BIN)" \
+		|| exit 1
 	@echo "[guest-disk] $(GUEST_DISK)"
 
 check-guest-disk-attack:
@@ -1340,6 +1385,9 @@ check-guest-disk-attack:
 		echo "       Build it with: make guest-disk-image-attack"; \
 		exit 1; \
 	fi
+	@python3 ../tools/guest_disk_provenance.py check \
+		--image "$(GUEST_DISK_ATTACK)" --model "$(MODEL)" --infer "$(INFER_BIN)" \
+		|| exit 1
 	@echo "[guest-disk-attack] $(GUEST_DISK_ATTACK)"
 
 ifs-qemu-infer: aarch64 secpol guest-governor-infer-initrd check-guest-image check-guest-disk
@@ -1441,6 +1489,18 @@ verify-slog2-qemu: ifs-qemu-aarch64
 	LATCH_SLOG2_IFS="$(abspath $(BUILD_DIR)/nto-aarch64-le/latch_qemu.ifs)" \
 	LATCH_SLOG2_TRANSCRIPT="$(abspath $(BUILD_DIR)/slog2-follow-console.txt)" \
 	python3 ../tools/verify_slog2_qemu.py
+
+# TRACE variant verification (opt-in kernel-event tracing).
+# Cloned from verify-slog2-qemu grammar: pty, sentinel TAG_$?, assertions.
+# Asserts: operator shell, TRACE_START_WAIT_DONE, trace duration elapsed,
+# target-reported .kev size (wc -c), toybox base64 payload rc 0 + non-empty,
+# host traceprinter parse, latchd process/thread events, non-empty KERNEL
+# EVENTS.  The transfer window is derived from the target-reported size.
+verify-tracelogger-qemu: ifs-qemu-trace
+	LATCH_TRACE_IFS="$(abspath $(BUILD_DIR)/nto-aarch64-le/latch_qemu_trace.ifs)" \
+	LATCH_TRACE_TRANSCRIPT="$(abspath $(BUILD_DIR)/trace-follow-console.txt)" \
+	LATCH_TRACE_SECONDS="$(TRACE_SECONDS)" \
+	python3 ../tools/verify_tracelogger_qemu.py
 
 # ---------------------------------------------------------------------------
 # Evidence archive
@@ -1574,6 +1634,20 @@ evidence-governor-feedback: ifs-qemu-fbprobe ifs-qemu-fbverdict
 evidence-governor-latency: ifs-qemu-latency
 	python3 $(EVIDENCE_TOOL) governor-latency
 
+# The opt-in kernel-event tracing (tracelogger) ON-TARGET evidence
+# (~7 min: one QEMU boot; the bounded governor scenario runs under
+# tracelogger, the .kev crosses the serial console as toybox base64 with
+# the window derived from the target-reported size, and the host's
+# traceprinter parses it).
+#
+# NOT part of `evidence` (--all): it boots QEMU.  The capture tool writes
+# governor/trace/trace-qemu-verify.txt + trace-qemu-console.txt ONLY when
+# the run PASSES: a failed run exits non-zero WITHOUT touching
+# docs/evidence/.  The archived console elides the base64 payload with a
+# marker that carries the counts and the decoded .kev's SHA-256.
+evidence-trace: ifs-qemu-trace
+	LATCH_TRACE_SECONDS="$(TRACE_SECONDS)" python3 $(EVIDENCE_TOOL) trace
+
 # The index and the run-output manifest.
 evidence-index:
 	python3 $(EVIDENCE_TOOL) index
@@ -1627,6 +1701,24 @@ evidence-bundle:
 verify-evidence-bundle:
 	@python3 ../tools/evidence_bundle.py verify
 	@python3 ../tools/evidence_bundle.py self-test
+
+# THE ARCHIVED FUZZ SUMMARY.
+#
+# The campaign's result is archived under $(EVIDENCE_OUT)/derived/ as a LOG
+# (the raw output of both campaigns) and a SUMMARY (a pure function of that
+# log).  The summary is what a reader quotes; the log is what makes the
+# summary checkable without re-running 300 parser invocations and 25
+# sanitized suites.  `tools/consistency_check.py` re-derives the summary from
+# the archived log and DIFFs it, so a hand-edit fails the gate.
+#
+# The target REWRITES the record -- the log and the summary live under
+# $(EVIDENCE_OUT) -- so it is a deliberate act, exactly like the captures
+# above it, and it is NOT a check.  The consistency gate VERIFIES the
+# record; it never rewrites it.  The exemption is recorded in
+# `tools/ci_exemptions.tsv`.
+fuzz-summary-capture:
+	@echo "[FUZZ SUMMARY] capturing the campaign under $(EVIDENCE_OUT)/derived/"
+	@python3 ../tools/fuzz_summary.py capture
 
 clean:
 	rm -rf $(BUILD_DIR)

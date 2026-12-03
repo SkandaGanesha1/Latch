@@ -118,6 +118,7 @@ jobs:
           make -C qnx ifs-qemu-fbverdict GUEST_IMAGE="${GUEST_IMAGE}"
           make -C qnx ifs-qemu-latency GUEST_IMAGE="${GUEST_IMAGE}"
           make -C qnx ifs-qemu-writer-test GUEST_IMAGE="${GUEST_IMAGE}"
+          make -C qnx ifs-qemu-trace GUEST_IMAGE="${GUEST_IMAGE}"
 
       - name: Run The On-Target Verifications
         run: |
@@ -128,3 +129,4 @@ jobs:
           make -C qnx verify-fbverdict-qemu
           make -C qnx verify-latency-qemu
           make -C qnx verify-slog2-qemu
+          make -C qnx verify-tracelogger-qemu

@@ -1,0 +1,108 @@
+LATCH FUZZ / ASAN / UBSAN CAMPAIGN LOG - 2026-12-02
+====================================================
+
+This file is the INPUT to `tools/fuzz_summary.py`.  The summary
+beside it is a PURE FUNCTION of this file, so it can be re-derived
+and DIFFed in milliseconds -- no campaign is re-run.
+
+Log file      : derived/fuzz-campaign-20261202.log
+Summary file  : derived/fuzz-summary-20261202.txt
+Campaign date : 2026-12-02
+
+[FUZZ CAMPAIGN]
+Command: python3 ../tools/fuzz_manifest.py --iterations 300
+Strategies: byte_corruption, boundary_values, missing_keys, type_confusion, structural_truncation
+Exit status: 0
+--- fuzz output begin ---
+make: Entering directory '/home/skanda/Downloads/latch-qnx800/latch/qnx'
+gcc -std=c11 -Wall -Wextra -Werror -Wpedantic -O2 -I. -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -D_POSIX_C_SOURCE=200809L -DLATCH_HOST_SIM latch_ingest.c governor_wire.c build/host-sim/latch_manifest.o -o build/host-sim/latch-ingest -lpthread -lrt -lm
+python3 ../tools/fuzz_manifest.py --iterations 300
+[FUZZ] Starting 300 manifest fuzzing iterations against latchctl...
+[FUZZ] Base manifest: governor_servo.manifest (schema_version=3)
+[FUZZ] positive control: the base manifest was ACCEPTED (as it must be)
+[FUZZ] wrong-sidecar negative control: REJECTED (as it must be)
+[FUZZ] Completed 300 fuzzing runs: 0 crashes, 4 accepts, 296 rejects, 0 timeout(s), 0 stderr-reported defect(s), 0 must-reject violation(s).
+[FUZZ PASS] No mutant crashed the parser; every mutant whose class requires rejection WAS rejected; the base manifest was accepted and a wrong sidecar was refused. This run does not prove memory safety -- the sanitizer pipeline does that.
+make: Leaving directory '/home/skanda/Downloads/latch-qnx800/latch/qnx'
+--- fuzz output end ---
+
+[ASAN / UBSAN CAMPAIGN]
+Command: make -C qnx check-asan
+Sanitizer compiler: clang
+Suites: governor_policy_test, governor_wire_test, latch_ipc_test, gov_gate_precheck_test, gov_homeostat_test, latch_feedback_test, latch_manifest_test, latch_rm_attr_test, latch_rm_notify_test, latch_latency_test, latch_hold_test, latch_hex_test, latch_fb_decode_test, latch_fb_reader_test, latch_soak_pace_test, latch_feedback_pub_test, latch_action_test, latch_wire_conformance_test, latch_guestctl_guard_test, latch_ingest_start_test, latch_guest_child_test, latch_console_follow_test, latch_rt_health_test, latch_infer_angle_test, latch_slog_test
+Exit status: 0
+--- check-asan output begin ---
+make: Entering directory '/home/skanda/Downloads/latch-qnx800/latch/qnx'
+=== Running AddressSanitizer & UndefinedBehaviorSanitizer Checks ===
+=== sanitizer compiler: clang ===
+[GOVERNOR_POLICY] PASS: policy classification and ladder transitions
+[GOVERNOR_WIRE] PASS: v2 framing, CRC coverage, kind rules, and fail-closed faults
+[LATCH_IPC] PASS: exact-size LPRP/LPR2 decoding and structural rejection
+[GOV_GATE] PASS: metadata-driven unit, rate, confidence and shrink prechecks
+[GOV_HOMEOSTAT] PASS: contraction, recovery, empty epoch, Q8 bounds, saturating accounting, min composition
+[LATCH_FEEDBACK] PASS: 28-byte frame, session epoch, CRC, reserved flags, sequence+epoch correlation, zero-epoch rejection, explicit timeout, version-1 rejection
+[LATCH_MANIFEST] PASS: 53 checks -- strict homeostat parsing, range fail-closed, default-off, schema-3-only, strict key sets, sidecar enforcement and the 64-bit axis span
+=== latch_rm_attr_test: the resource manager's attribute lock ===
+=== open_default ===
+=== close_ocb_default ===
+=== close_dup_default ===
+=== read_verify ===
+=== write_verify ===
+=== devctl_default ===
+=== latch_rm_attr_test: all checks PASSED ===
+=== latch_rm_notify_test: the resource manager's notification lock ===
+=== arm (iofunc_notify) ===
+=== input_fire (the check and the trigger) ===
+=== trigger_strict (iofunc_notify_trigger_strict) ===
+=== remove (iofunc_notify_remove) ===
+=== concurrency (4 threads x 2000 iterations) ===
+=== latch_rm_notify_test: all checks PASSED ===
+[LATCH_LATENCY] the histogram's bucket index and bucket range must be ONE scheme
+[LATCH_LATENCY] PASS: 11 checks, 0 failures -- every cycle count in [0, 4194304) lands in the bucket whose range contains it
+[LATCH_HOLD] a refused operator-hold command must change NOTHING
+[LATCH_HOLD] PASS: 23 checks, 0 failures -- the snapshot is taken BEFORE anything is written, and a refused command changes nothing
+[LATCH_HEX] the hex rendering must be correct AND must refuse a buffer that is too small
+[LATCH_HEX] PASS: 24 checks, 0 failures -- the rendering is correct, and a buffer that is one byte too small is refused instead of overflowing
+[LATCH_FB_DECODE] PASS: the production codec's bytes decode in the guest, the CRCs agree, the verdict vocabulary is closed, the correlation is by sequence AND epoch, a rejection stops the guest, and a silent channel times out into fail-closed
+=== latch_fb_reader_test: the first-reader decision ===
+=== latch_fb_reader_test: all checks PASSED ===
+[LATCH_SOAK_PACE] the deadline pacer must keep the rate AND bound the catch-up
+[LATCH_SOAK_PACE] PASS: 15 checks, 0 failures -- the pacer keeps the target rate and never owes more than 4 periods
+[LATCH_FEEDBACK_PUB] PASS: offered=501 written=30 dropped=471 errors=0 opens=1 frames_in_node=30 -- the frame arrives unchanged, the publish call never blocks, the latest verdict wins, every loss is counted, and the publisher survives a stop and a restart
+[LATCH_ACTION] 59 checks, 0 failure(s)
+[LATCH_ACTION] PASS: the schema validator and the wire-v2 packer agree with the documented layout
+[WIRE-CONFORMANCE] PASS: the GUEST's packer/checker/restamp and the HOST's parser agree on the frame's magic, version, joint, length, field layout and CRC coverage -- every byte, every mask
+== LATCH guest-control guard (host-sim) ==
+== 23 checks, 0 failures ==
+== LATCH ingest start-up contract (host-sim) ==
+== 117 checks, 0 failures ==
+== LATCH guest child lifecycle (host-sim) ==
+== 72 checks, 0 failures ==
+== LATCH guest console follow (host-sim) ==
+== 52 checks, 0 failures ==
+[LATCH_RT_HEALTH] the real-time setup's health must be DERIVED from the signed contract, REPORTED, and ENFORCED
+== 40 checks, 0 failures ==
+[LATCH_RT_HEALTH] PASS: 40 checks, 0 failures -- the requirement is derived from the signed contract, a refused setup degrades, an unknown is not a failure, and the actuator's compiled-in preference is reported but never required
+[LATCH_INFER_ANGLE] the inference program's tracked angle must be the PROPOSED POSITION, not an accumulated delta
+== 46 checks, 0 failures ==
+[LATCH_INFER_ANGLE] PASS: 46 checks, 0 failures -- a proposal REPLACES the tracked angle, the NaN sentinel leaves it alone, and the defective accumulator is proved to disagree
+== LATCH slog2 event policy (host-sim) ==
+[LATCH_SLOG] PASS: 35 checks -- the supervisor's diagnostics are EVENTS and not ticks, every event is an EDGE, a sustained refusal is ONE line, and the rule is proved non-vacuous against the defect
+./build/asan/latchd -m latch.manifest
+[LATCH_HOST_SIM] Running 5-Fault, Seqlock & Manifest Self-Tests...
+[GOVERNOR_INTEGRATION] PASS: lease, coherence, warm-up, prechecks, ladder, hard-fault fallback and operator release
+[LATCH_HOST_SIM] PASS: All safety, EOF, parser & Seqlock self-tests verified (PWM center=307 counts).
+./build/asan/latchctl manifest-verify latch.manifest
+[MANIFEST] VERIFIED: Manifest 'latch.manifest' SHA-256=1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823 (admissibility SATISFIED)
+python3 ../guest/liar.py suite --raw-stdout --manifest latch.manifest | ./build/asan/latch-ingest -m latch.manifest -o - | ./build/asan/latchd -m latch.manifest --pipe-in --csv build/asan/suite_tape.csv
+[LATCH_PIPE_SIM] Completed 200 ticks | rx=200 | wire_faults=12 | env_faults=7 | eperm_rejects=1 | max_latency=2856 ns
+[LATCH_LATENCY] samples=200 decision=200 idle=0 motion=72 | min=90 cyc | max=2856 cyc | over_budget=0 over_period=0 | hist_decision_nonzero=8 hist_idle_nonzero=0
+python3 ../guest/liar.py suite --raw-stdout --manifest latch.manifest | ./build/host-sim/latch-ingest -m latch.manifest -o - | ./build/host-sim/latchd -m latch.manifest --pipe-in --csv build/asan/suite_tape_plain.csv
+[LATCH_PIPE_SIM] Completed 200 ticks | rx=200 | wire_faults=12 | env_faults=7 | eperm_rejects=1 | max_latency=1974 ns
+[LATCH_LATENCY] samples=200 decision=200 idle=0 motion=72 | min=40 cyc | max=1974 cyc | over_budget=0 over_period=0 | hist_decision_nonzero=15 hist_idle_nonzero=0
+python3 ../tools/compare_tape_semantics.py build/asan/suite_tape_plain.csv build/asan/suite_tape.csv --label "the sanitized pipeline vs the plain pipeline"
+[TAPE-COMPARE] PASS the sanitized pipeline vs the plain pipeline: 200 row(s) agree on every behaviour column (tick, seq, u_proposed, theta_applied, mode, mode_name, fault_bits); the wall-clock columns (cycles_in, cycles_out, latency_cycles) are excluded by construction.
+[ASAN/UBSAN] THE HOST-SIM PIPELINE RAN UNDER THE SANITIZERS AND AGREED WITH THE PLAIN RUN
+[ASAN/UBSAN] ALL SANITIZER SUITES PASSED (0 MEMORY / UB VIOLATIONS)
+make: Leaving directory '/home/skanda/Downloads/latch-qnx800/latch/qnx'
+--- check-asan output end ---

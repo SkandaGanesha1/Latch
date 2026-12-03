@@ -97,9 +97,11 @@ GOVERNOR manages AI actuator authority through a deterministic 6-rung finite sta
 
 The 6-rung ladder is the **inner** loop: it demotes on a fault and recovers on clean behaviour. HOMEOSTAT is a **second, outer** loop that shrinks the *speed* of an otherwise-authoritative agent when the world around it looks wrong — the software analogue of Watt's flyball governor closing the throttle when the load changes.
 
+**What it borrows from, and what it does not.** The loop is **Ashby-inspired, not Ashby-identical**. W. Ross Ashby's 1948 ultrastability formulation says that a system can hold its essential variables inside viable limits by modifying its own parameters when disturbance pushes them out. LATCH borrows that one idea — a bounded outer loop that reacts to measured disturbance by narrowing the envelope the inner loop may use — and closes everything Ashby leaves open: it watches **exactly four** fixed observables (below), it adapts **one** bounded Q8 scale, it may only **take authority away** (contracting-only), and the plant's own state is never touched. It is not an ultrastable system in Ashby's sense and does not claim to be; the scope is stated in `docs/plan/02_GOVERNOR_WORKFLOW_AND_INTEGRATION.md` §3.1.
+
 **It is OFF unless the checksum-checked manifest turns it on.** The loop is enabled only by an explicit schema-3 `homeostat` section in the checksum-checked contract (`qnx/contracts/homeostat_servo.manifest`, SHA-256 `4e65a922…`). With no such section — or with `enabled: 0` — every HOMEOSTAT function is inert and the supervisor's motion is **identical** to the same run without the section; `tools/homeostat_e2e.py` (scenario D) proves that against the real binary, tick by tick. Nothing is hardcoded: every threshold, gain and floor is checksum-checked data.
 
-**How it works.** Over a fixed-length epoch (`epoch_ticks`, 100 in the shipped contract) the supervisor tracks four Essential Variables — the **rejection ratio**, the **clamp fraction** (requested motion *not* applied), the **latency spread**, and the **coherence-anomaly count**. If **any** threshold is crossed, the velocity scale **contracts** by `contraction_q8` (Q8 fixed point). If the epoch is clean, the scale **recovers** by `recovery_q8`, up to Q8 unity. The scale is floored at `floor_q8` (26/256 in the shipped contract), so the loop can narrow the envelope but can never collapse it to zero velocity.
+**How it works.** Over a fixed-length epoch (`epoch_ticks`, 100 in the shipped contract) the supervisor tracks four observables — the **rejection ratio**, the **clamp fraction** (requested motion *not* applied), the **latency spread**, and the **coherence-anomaly count**. If **any** threshold is crossed, the velocity scale **contracts** by `contraction_q8` (Q8 fixed point). If the epoch is clean, the scale **recovers** by `recovery_q8`, up to Q8 unity. The scale is floored at `floor_q8` (26/256 in the shipped contract), so the loop can narrow the envelope but can never collapse it to zero velocity.
 
 **What it is allowed to do.** The scale is applied as an **additional velocity ceiling** on top of the checksum-checked manifest limit:
 
@@ -107,7 +109,7 @@ $$v_{\text{effective}} = \min\!\left(v_{\max},\ \frac{v_{\max} \cdot \text{scale
 
 It is **contracting-only**: it may lower the ceiling and it may restore it, but it can never raise the ceiling above what the checksum-checked contract allows. The arithmetic is bounded, integer-only, and has no heap, no floating point and no I/O in the decision path.
 
-**How it is proved.** `qnx/gov_homeostat_test.c` is the unit test (contraction, recovery, Q8 saturation, overflow-safe accounting). `tools/homeostat_e2e.py` is the **runtime** proof: it drives the real supervisor binary over the real wire protocol and reads the result back out of the committed evidence-tape format, proving four properties — that a stressed epoch contracts the ceiling, that a clean epoch recovers it, that the HOMEOSTAT run never moves the plant *faster* than the identical run without the section (**contracting-only**), and that a manifest with no `homeostat` section produces the **same per-tick motion** as the baseline (**default-off**). Run it with `make -C qnx homeostat-e2e-check`; the live state is visible in `latchctl status` on the `HOMEOSTAT : enabled | scale_q8=… (256=unity) | v_max ceiling=… | stress epochs=…` line.
+**How it is proved.** `qnx/gov_homeostat_test.c` is the unit test (contraction, recovery, Q8 saturation, overflow-safe accounting). `tools/homeostat_e2e.py` is the **runtime** proof: it drives the real supervisor binary over the real wire protocol and reads the result back out of the committed evidence-tape format, proving five properties — that a stressed epoch contracts the ceiling, that a clean epoch recovers it, that the HOMEOSTAT run never moves the plant *faster* than the identical run without the section (**contracting-only**), that a manifest with no `homeostat` section produces the **same per-tick motion** as the baseline (**default-off**), and that out-of-range `homeostat` parameters are rejected at manifest load (**fail closed**). Its **scenario E** goes one step further and runs the loop with the **shipped contract's own thresholds, copied out of the signed manifest rather than typed into the test**: the ceiling falls epoch by epoch from the unadapted value to the shipped floor's ceiling, never rises above the signed limit, and lands exactly on the floor. Run it with `make -C qnx homeostat-e2e-check`; the live state is visible in `latchctl status` on the `HOMEOSTAT : enabled | scale_q8=… (256=unity) | v_max ceiling=… | stress epochs=…` line.
 
 ---
 
@@ -169,13 +171,15 @@ Two gates hold this down, and both are derived rather than listed:
   where the frame ends).
 * **`qnx/latch_wire_conformance_test.c`** compiles the guest's
   packer/checker/restamp **and** the host's parser into **one** program
-  and asks them about every byte of every frame: each kind round-trips
+  and compares them on selected frames: each kind round-trips
   field by field, a corrupted magic/version/joint/sequence/confidence/
   CRC is rejected by **both**, a short frame is rejected by both, and a
-  **universal sweep** — every byte × every mask, with the CRC
-  **re-sealed over the corrupted bytes** so only the *structure* can
-  reject — proves the two sides never disagree about a frame's
-  structure.
+  a sweep flips each bit in the 28 CRC-covered bytes of one command
+  frame and re-seals the CRC. It checks the exercised structural cases,
+  including the host's stricter invalid-kind rule; it is not exhaustive
+  over all possible frames. The December 2 archived sanitizer log predates
+  the fix for a truncated CRC in this sweep, so its PASS does not prove
+  this re-sealed-case coverage.
 
 ### LPR2 Internal IPC Proposal (56 Bytes)
 Transferred from `latch-ingest` to `latchd` via `/dev/latch/proposal` (`_Static_assert(sizeof(latch_ipc_proposal_v2_t) == 56)`):
@@ -329,7 +333,7 @@ latch/
     governor_policy_test.c       # Unit test: 6-rung ladder transition invariants
     gov_gate_precheck.h, .c      # Precheck: rational units, token bucket, Q8 shrink, DOSE fault
     gov_gate_precheck_test.c     # Unit test: precheck gates and cumulative dose windowing
-    gov_homeostat.h, .c          # Bounded integer-only adaptive velocity scale (Ashby ultrastability)
+    gov_homeostat.h, .c          # Bounded integer-only adaptive velocity scale (Ashby-inspired, not Ashby-identical)
     gov_homeostat_test.c         # Unit test: contraction, recovery, Q8 saturation, overflow-safe accounting
     latch_feedback.h, .c         # 28-byte LFBK verdict codec (encode / strict decode / seq correlation)
     latch_feedback_test.c        # Unit test: exact size, CRC, reserved flags, sequence correlation, timeout
@@ -430,6 +434,7 @@ latch/
     V8_CURRENT_WORKFLOW.md, V8_PROBLEMS_AND_UPGRADE.md, V8_RESEARCH_AND_STACK.md
     analysis/host-static-stack-usage.txt
     architecture/QNX_SCHEDULING_AND_STACK_USAGE.md
+    architecture/tracelogger_integration_plan.md  # Kernel-event tracing (opt-in, judge-facing)
     plan/01_LATCH_WORKFLOW.md        # Codebase audit & A-Z cross-verification matrix
     plan/02_GOVERNOR_WORKFLOW_AND_INTEGRATION.md
     plan/03_RESEARCH_LINKS_AND_TECH_STACK.md
@@ -547,6 +552,40 @@ python3 ../tools/verify_governor_qemu.py
 # Back to the repository root for the commands that follow.
 cd ..
 ```
+
+#### Opt-in: Kernel-Event Tracing (`tracelogger`, judge-facing)
+
+The GOVERNOR profile has a **TRACE variant** that enables QNX kernel-event
+tracing via `tracelogger`. It is **default-off** and must be explicitly
+requested. The trace IFS adds ~661 KB (tracelogger, libtracelog.so.1,
+traceprinter, toybox + dependencies) and runs the same bounded scripted
+governor scenario as the GOVERNOR profile (235 proposals; on QEMU/TCG the
+governor verifier's measured 40 s + 15 s post-shell deadlines bound the
+scenario, and the default 180 s trace window covers it with margin). The
+captured `.kev` is base64-encoded over serial by `toybox` — the transfer
+window is derived from the target-reported file size, not a fixed estimate
+— and parsed on the host by `traceprinter` (x86_64 host binary). All
+timings are **QEMU/TCG** observations only — no WCET or certification
+claims.
+
+```bash
+# Build the TRACE variant (opt-in, adds kernel-event tracing)
+make -C qnx ifs-qemu-trace \
+  GUEST_IMAGE=/path/to/linux-6.12/arch/arm64/boot/Image \
+  TRACE_SECONDS=180   # default 180s; override as needed
+
+# Run the trace verifier (asserts: start probe seen, trace duration elapsed,
+# target-reported .kev size, base64 transfer rc 0 + non-empty payload,
+# host traceprinter parse with latchd events and non-empty KERNEL EVENTS)
+make -C qnx verify-tracelogger-qemu
+
+# Re-capture the trace evidence (archives docs/evidence/governor/trace/;
+# written ONLY when the run passes -- a failed run touches nothing)
+make -C qnx evidence-trace
+```
+
+The trace evidence is archived under `docs/evidence/governor/trace/`
+and is bound to the same HEAD as the governor evidence.
 
 #### The two toolchains, and what each one builds
 

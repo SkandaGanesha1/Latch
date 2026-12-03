@@ -67,6 +67,17 @@
 # It prints the SHA-256 of every input and of the produced image, so the
 # transcript that proves what ran is self-describing.
 #
+# THE DISK CARRIES ITS OWN PROVENANCE
+# -----------------------------------
+# The image also carries a PROVENANCE STAMP at `/latch_provenance.txt`:
+# the digests of the language model, of the inference binary, and of the
+# inference program's SOURCES.  `tools/guest_disk_provenance.py check`
+# compares that stamp against the current tree, so a disk built from an
+# older source cannot pass a gate that only asks whether the file
+# exists.  The stamp lives INSIDE the image on purpose: a sidecar can be
+# separated from the artefact it describes, and then it proves nothing
+# about the bytes the guest actually mounts.
+#
 # THE EXPERIMENT PARAMETERS
 # -------------------------
 # `--example-u` and `--prompt` set the PROMPT, not the safety envelope.
@@ -179,6 +190,15 @@ fi
 mkdir -p "$(dirname "$OUT")"
 rm -f "$OUT"
 
+# The provenance stamp goes into the image, so the artefact carries the
+# digests of the inputs it was built from.  `tools/guest_disk_provenance.py`
+# derives the inference program's source set from `guest/Makefile`'s own
+# build rule, so the stamp cannot drift away from the build.
+python3 "$REPO_ROOT/tools/guest_disk_provenance.py" stamp \
+    --model "$MODEL" --infer "$INFER" --out "$TMP/root/latch_provenance.txt" \
+    || die "the provenance stamp could not be written"
+chmod 0644 "$TMP/root/latch_provenance.txt"
+
 # -d populates the filesystem from a directory WITHOUT needing a loop
 # mount, which is why this works unprivileged inside a container.
 #
@@ -193,19 +213,36 @@ mke2fs -q -F -t ext4 -b 4096 -I 256 -J size=8 -L LATCHDISK \
 
 # Prove the image actually contains both assets, by reading them back with
 # debugfs (no mount, no root).
-if command -v debugfs >/dev/null 2>&1; then
-    debugfs -R "stat /latch_model.gguf" "$OUT" 2>/dev/null | grep -q "Size:" \
-        || die "the image does not contain /latch_model.gguf"
-    debugfs -R "stat /latch_infer" "$OUT" 2>/dev/null | grep -q "Size:" \
-        || die "the image does not contain /latch_infer"
-    # The execute bit has to survive the image build: the guest EXECS the
-    # inference program straight out of this mount.
-    debugfs -R "stat /latch_infer" "$OUT" 2>/dev/null | grep -q "Mode:  0755" \
-        || die "/latch_infer in the image is not executable (mode 0755)"
-    say "verified: debugfs can read /latch_model.gguf and /latch_infer out of the image"
-else
-    say "NOTE: debugfs is not installed; the image contents were NOT verified"
-fi
+#
+# `debugfs` is REQUIRED, not optional: the provenance stamp is read back
+# out of the image with it, and a disk whose stamp cannot be read is a
+# disk `check-guest-disk` has to refuse.  `mke2fs` comes from the same
+# package, so a machine that can build the image can verify it.
+command -v debugfs >/dev/null 2>&1 \
+    || die "e2fsprogs' debugfs is required: the disk's provenance stamp is "\
+"read back out of the image with it, and an unverifiable disk is a disk "\
+"the gate has to refuse"
+debugfs -R "stat /latch_model.gguf" "$OUT" 2>/dev/null | grep -q "Size:" \
+    || die "the image does not contain /latch_model.gguf"
+debugfs -R "stat /latch_infer" "$OUT" 2>/dev/null | grep -q "Size:" \
+    || die "the image does not contain /latch_infer"
+# The execute bit has to survive the image build: the guest EXECS the
+# inference program straight out of this mount.
+debugfs -R "stat /latch_infer" "$OUT" 2>/dev/null | grep -q "Mode:  0755" \
+    || die "/latch_infer in the image is not executable (mode 0755)"
+say "verified: debugfs can read /latch_model.gguf and /latch_infer out of the image"
+
+# The stamp must be READABLE OUT OF THE IMAGE, and it must be the stamp
+# that was written.  A stamp that is installed but unreadable would make
+# `check-guest-disk` refuse a disk that is perfectly good -- so the round
+# trip is proved here, at build time.
+python3 "$REPO_ROOT/tools/guest_disk_provenance.py" show --image "$OUT" \
+    > "$TMP/stamp-read-back.txt" 2>/dev/null \
+    || die "the provenance stamp could not be read back out of the image"
+cmp -s "$TMP/root/latch_provenance.txt" "$TMP/stamp-read-back.txt" \
+    || die "the provenance stamp read back out of the image differs from "\
+"the one that was written into it"
+say "verified: the provenance stamp reads back out of the image unchanged"
 
 IMAGE_SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
 say "image sha  : $IMAGE_SHA"

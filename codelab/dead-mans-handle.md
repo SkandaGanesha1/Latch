@@ -1,6 +1,6 @@
 ---
 id: dead-mans-handle
-title: A Dead-Man's Handle in an Afternoon on QNX 8.0
+title: Build a Dead-Man's Handle in 45 Minutes on QNX 8.0
 summary: Build and fault-test a QNX 8.0 runtime-assurance supervisor that keeps an untrusted policy away from a mock actuator and fails closed on malformed, replayed, or missing commands.
 categories: Robotics & Medical, Developer Tooling
 tags: intermediate
@@ -28,7 +28,7 @@ For the QNX path, obtain a non-commercial license through [QNX Everywhere](https
 In physical AI, the policy that plans motion should not hold the credential that moves the motor. In this 45-minute codelab, you will build and fault-test **LATCH** (**Last Authority for Trusted Control Handoff**):
 
 1. **`latch-ingest`** on `_cpu-1`: Reads 32-byte `LATH` frames from the guest `virtio-console`, checks IEEE CRC32 and header invariants, discards corrupted payloads, and forwards checked proposals to `/dev/latch/proposal`. It has **no** `latch/actuator` ability and **no** I2C file descriptor.
-2. **`latchd`** on `_cpu-0`: Runs a `CLOCK_MONOTONIC` timer pulse loop on a `_NTO_CHF_FIXED_PRIORITY` channel, evaluates the 10-tick forward lookahead envelope, enforces `iofunc_client_info_able()` for `latch/actuator` on `/dev/latch/actuator`, drives a PCA9685 at `0x40`, and records `ClockCycles()` into a 4096-entry `.bss` ring buffer.
+2. **`latchd`** on `_cpu-0`: Runs a `CLOCK_MONOTONIC` timer pulse loop on a `_NTO_CHF_FIXED_PRIORITY` channel, evaluates the 10-tick forward lookahead envelope, checks `latch/actuator` for protected operations, and records `ClockCycles()` into a `.bss` ring buffer. The hardware profile can drive a PCA9685 at `0x40`; QEMU uses mock I²C.
 
 ---
 
@@ -36,31 +36,54 @@ In physical AI, the policy that plans motion should not hold the credential that
 
 ### 2.1 Build and Run Locally (`host-sim`)
 
+Run workstation commands from the repository root.
+
 ```bash
-cd qnx
-make host-sim
-make check
+make -C qnx host-sim
+make -C qnx check
 ```
 
-`make check` runs both the built-in C self-test suite and a 200-tick UNIX pipe simulation feeding `guest/liar.py` into `latch-ingest` and `latchd`, outputting `host/suite_tape.csv`.
+`make check` runs both the built-in C self-test suite and a 200-tick UNIX pipe simulation feeding `guest/liar.py` into `latch-ingest` and `latchd`, outputting `qnx/build/host-sim/suite_tape.csv`.
 
+---
 ### 2.2 Build & Boot for QEMU AArch64 `virt` (`aarch64le` + Linux 6.12 Guest)
+
+**Prerequisites:**
+- An AArch64 Linux cross-compiler providing `aarch64-linux-gnu-gcc` on PATH for the Linux guest initramfs; the Makefile invokes that command.
+- Linux 6.12 guest kernel Image: obtain from kernel.org or build from source. The path is passed as `GUEST_IMAGE` below.
 
 ```bash
 source ~/qnx800/qnxsdp-env.sh
-cd qnx
-make ifs-qemu-aarch64 GUEST_IMAGE=/path/to/linux-6.12/arch/arm64/boot/Image
-./run_qemu.sh
+make -C qnx all
+
+# Build the freestanding guest initramfs (PID 1 policy) into qnx/build/
+make -C qnx guest-initrd
+
+# Build the QEMU IFS with the guest kernel Image
+GUEST_IMAGE=/path/to/linux-6.12/arch/arm64/boot/Image make -C qnx ifs-qemu-aarch64 GUEST_INITRD=build/guest-linux-guest.initrd
+
+# Boot the AArch64 IFS just built (the runner's default auto-detect can
+# select an unrelated x86_64 image on an x86_64 workstation).
+./qnx/run_qemu.sh --arch aarch64 --kernel qnx/build/nto-aarch64-le/latch_qemu.ifs
 ```
 
-Inside the booted QNX shell, verify the live Linux 6.12 guest stream and run the native 5-invariant verifier:
+Inside the booted QNX shell, inspect the live Linux guest stream and supervisor status:
 
 ```ksh
 /proc/boot/latchctl status
-/proc/boot/latch_verify -m /proc/boot/latch.manifest
+/proc/boot/latchctl console -f
 ```
 
----
+For the separate five-invariant test, stop the interactive QEMU session and
+run the following on the workstation from the repository root. This builds a
+disposable verification image and drives its typed verifier launcher after
+observing the guest writer release. The ordinary operator shell cannot simply
+run `latch_verify` while the ingest owns the exclusive writer.
+
+```bash
+GUEST_IMAGE=/path/to/linux-6.12/arch/arm64/boot/Image make -C qnx ifs-qemu-legacy-verify GUEST_INITRD=build/guest-linux-guest.initrd
+make -C qnx verify-qemu
+```
 
 ## 3. How the Custom Ability (`latch/actuator`) Works (15:00 – 25:00)
 
@@ -70,7 +93,7 @@ At startup, before attaching `/dev/latch/proposal` or `/dev/latch/actuator`, `la
 g_ability_actuator_id = procmgr_ability_create("latch/actuator", 0);
 ```
 
-When any process calls `devctl()` on `/dev/latch/actuator`, `latchd` checks the caller's ability with `iofunc_client_info_able()` (which wraps `ConnectClientInfoAble()`):
+For the protected ability probe and `FORCE_HOLD` operations, `latchd` checks the caller's ability with `iofunc_client_info_able()` (which wraps `ConnectClientInfoAble()`). In the devctl handler, `io_ocb` is the open control block:
 
 ```c
 struct _client_info *info = NULL;
@@ -79,14 +102,14 @@ memset(&able, 0, sizeof(able));
 able.ability = (uint32_t)g_ability_actuator_id;
 
 /* QNX SDP 8.0 signature: (ctp, ioflag, &info, flags, &able, nable) */
-int status = iofunc_client_info_able(ctp, msg->connect.ioflag, &info, 0, &able, 1);
+int status = iofunc_client_info_able(ctp, io_ocb->ioflag, &info, 0, &able, 1);
 bool authorized = (status == EOK) && (info != NULL) &&
                   ((info->flags & _NTO_CI_UNABLE) == 0u);
 if (info != NULL) iofunc_client_info_ext_free(&info);
 if (!authorized) return EPERM;
 ```
 
-Because `flags == 0` leaves root out of the default set, even a `root` shell on QNX receives `EPERM` when attempting to `devctl` `/dev/latch/actuator`.
+The demonstration's `operator_shell_t` lacks this ability and receives `EPERM` for those protected operations. Output-only status and dump operations are available to the authorized operator shell; this is not a claim that all root processes lack the ability.
 
 ---
 
@@ -107,12 +130,15 @@ guest:
 # 1. Follow the guest kernel console and the policy phases
 latchctl console -f
 
+# Stop following with Ctrl-C before issuing the next command.
 # 2. Watch the supervisor's verdict counters
 latchctl status
 
-# 3. Assert all five invariants (exits 0 only on success)
-latch_verify -m /proc/boot/latch.manifest ; echo VERIFY_RC=$?
 ```
+
+The separate five-invariant test uses the disposable verification image and
+workstation harness described in section 2.2; it is not an operator-shell
+command on this running image.
 
 | # | Phase in the guest | What Happens on the host |
 | --- | --- | --- |
@@ -129,16 +155,16 @@ latch_verify -m /proc/boot/latch.manifest ; echo VERIFY_RC=$?
 
 ### On your workstation (host simulation, no QNX needed)
 
-`guest/liar.py` is the **workstation** injector. It feeds `latch-ingest`
-through a POSIX pipe and is what `make check` uses:
+From the repository root, `guest/liar.py` generates proposals; these commands
+alone do not run the supervisor or demonstrate its response. They emit binary
+frames, so redirect their output to a file rather than a terminal. `make -C qnx
+check` runs the host pipeline and checks its resulting counters.
 
 | # | Command | What Happens |
 | --- | --- | --- |
-| 1 | `python3 guest/liar.py keepout` | Proposes `+450` mrad inside the `[250, 650]` box. `latchd` vetoes within 1 tick (`LATCH_FAULT_KEEPOUT`) and holds position. |
-| 2 | `python3 guest/liar.py corrupt` | Flips 1 bit after CRC calculation. `latch-ingest` drops `u_mrad` and sets `LATCH_FAULT_CRC`; `latchd` enters `HOLD`. |
-| 3 | `python3 guest/liar.py replay` | Repeats `seq` (`LATCH_FAULT_SEQ`), then stops sending (`LATCH_FAULT_WATCHDOG` after 2 ticks). |
-| 4 | *(the process exits)* | The host tick counter never blinks; after 50 ticks in `HOLD`, `HA-HOME` retracts the horn to `0` mrad. |
-| 5 | `./build/host-sim/latchctl grant-check` | `iofunc_client_info_able()` returns `EPERM` (`LATCH_FAULT_EPERM`). |
+| 1 | `python3 guest/liar.py keepout > /tmp/latch-keepout.bin` | Generates proposals at `+450` mrad, inside the reference keep-out. |
+| 2 | `python3 guest/liar.py corrupt > /tmp/latch-corrupt.bin` | Generates frames with a corrupted CRC. |
+| 3 | `python3 guest/liar.py replay > /tmp/latch-replay.bin` | Generates frames with repeated sequence numbers. |
 
 ---
 
@@ -168,17 +194,17 @@ latchctl dump                # the last 128 tape rows
 latchctl console             # the guest kernel console (the IFS has no `cat`)
 ```
 
-Open `host/tape.html` in any browser and load `host/suite_tape.csv` (or inspect the
+Open `host/tape.html` in any browser and load `qnx/build/host-sim/suite_tape.csv` (or inspect the
 pre-loaded 200-tick run). Verify:
 - The applied angle `theta_applied` never enters the shaded `[250, 650]` mrad keep-out zone.
 - `HP` mode is only restored after 25 consecutive clean frames (`ticks 33..57`).
-- After the guest is killed at tick 85, `latchd` transitions from `HOLD` to `HOME` after 50 ticks and steps monotonically back to `0` mrad (which `latch_verify` explicitly asserts via `DCMD_LATCH_DUMP_TAPE`).
+- In the host-simulation tape, a CRC fault enters HOLD at tick 63, the watchdog appears by tick 85, HOME starts at tick 112, and the commanded position reaches `0` at tick 129. This is simulated silence, not a killed process.
 
 ---
 
 ## 6. Next Level: The GOVERNOR v2 Protocol & Policy Engine
 
-For production Physical AI, LATCH includes **GOVERNOR** — an advanced supervisory runtime featuring:
+The experimental **GOVERNOR** extension adds supervisory features including:
 
 1. **Wire Protocol v2:** 32-byte frame layout with 28-byte disjoint CRC32 covering metadata tails `[0,16) ‖ [20,32)`, kind rules, integer unit whitelist IDs, and Q8 fixed-point confidence scores.
 2. **6-Rung Degradation Ladder:** Finite-state degradation (`HP → ADVISE → CLAMP → SLOW → SAFE_STOP → LATCH`) with a strict 25-clean-command recovery hysteresis.
@@ -204,7 +230,7 @@ if (rc == EOK) {
 latch_gov_event_dump_t dump;
 memset(&dump, 0, sizeof(dump));
 dump.start_index = 0;
-dump.count = LATCH_GOV_DUMP_MAX_ENTRIES;
+dump.count = LATCH_GOV_EVENT_DUMP_MAX;
 rc = devctl(act_fd, DCMD_LATCH_DUMP_GOV_EVENTS, &dump, sizeof(dump), NULL);
 ```
 Or use the operator utility:
@@ -231,5 +257,5 @@ Asserts every cyber-physical attack (A1 unit injection, A2 rate flood, A3 prompt
 make -C qnx check-governor
 
 # Live QEMU AArch64 target verification (235 v2 proposals)
-make -C qnx verify-governor-qemu-prebuilt
+GUEST_IMAGE=/path/to/linux-6.12/arch/arm64/boot/Image make -C qnx verify-governor-qemu
 ```

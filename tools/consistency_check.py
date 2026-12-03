@@ -965,6 +965,36 @@ def _join_continuations(text):
     return re.sub(r"\\\r?\n\s*", " ", text)
 
 
+def _py_function_body(src: str, name: str):
+    """Return the text of one PYTHON function, or None if it is absent.
+
+    The anchor is a `def name(` at the start of a line, so a CALL to the
+    function can never be mistaken for its definition -- the same trick
+    `_c_function_body()` uses for C.
+
+    The body is found by INDENTATION, which is how Python itself finds it:
+    the function ends at the first non-blank line whose indentation is not
+    GREATER than the `def`'s.  That is the only thing that can end a
+    Python function, so a gate that reasons about "which failure paths does
+    this function have" has to use it.
+    """
+    m = re.search(r"(?m)^[ \t]*def[ \t]+" + re.escape(name) + r"[ \t]*\(", src)
+    if m is None:
+        return None
+    lines = src[m.start():].splitlines()
+    base_indent = len(lines[0]) - len(lines[0].lstrip())
+    out = [lines[0]]
+    for line in lines[1:]:
+        if not line.strip():
+            out.append(line)
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent <= base_indent:
+            break
+        out.append(line)
+    return "\n".join(out)
+
+
 def verify_rm_attr_locking():
     """Every resource manager reaches the iofunc library under the lock.
 
@@ -3246,42 +3276,32 @@ def verify_ingest_fails_closed():
                    "counts")
 
 
-def _refusal_after(src: str, marker: str, stop: str = None, window: int = 2400):
-    """True when a decision call is followed by an `if` that REFUSES.
+def _refusal_site(src: str, marker: str, stop: str = None, window: int = 2400):
+    """The REFUSAL SITE that guards `marker`, or None.
 
-    THE SHAPE UNDER TEST
+    A refusal site is the FIRST `if` after the decision call whose CONDITION
+    tests `latch_ingest_start_allowed(...)`.  The site carries:
 
-        if (!latch_ingest_start_allowed(<decision>)) {
-            ...
-            return EXIT_FAILURE;
-        }
+      * `condition` -- the condition text, verbatim (with its parentheses);
+      * `argument`  -- what was passed to `latch_ingest_start_allowed()`;
+      * `body`      -- the `if`'s body;
+      * `tautology` -- True when the condition is spelled on the ALLOW
+        CONSTANT, which can never fire.
 
-    Three properties are checked, and all three matter:
-
-      * the `if` CONDITION tests the decision -- so the refusal is
-        conditioned on the decision and not on something else;
-      * the condition is not a TAUTOLOGY -- a refusal conditioned on the
-        ALLOW constant can never fire, which is the original defect
-        wearing a hat; and
-      * the `if` BODY returns a failure -- so the refusal actually STOPS
-        the bridge.
-
-    A decision that is computed and then IGNORED therefore does not pass.
-
-    THE FIRST `if` THAT TESTS THE DECISION IS THE ONE UNDER TEST.  A
-    LATER `if` is guarding something else, and it must not be allowed to
-    stand in for this decision's refusal -- otherwise a decision whose
-    own refusal was neutered is "covered" by the NEXT decision's refusal,
-    and the gate goes green on a tree that fails open.  That is not a
-    hypothetical: it is exactly what the first version of this helper
-    did, and its own mutation caught it.
+    THE FIRST SUCH `if` IS THE ONE UNDER TEST.  A LATER `if` is guarding
+    something else, and it must not be allowed to stand in for this
+    decision's refusal -- otherwise a decision whose own refusal was
+    neutered is "covered" by the NEXT decision's refusal, and the gate goes
+    green on a tree that fails open.  That is not a hypothetical: it is
+    exactly what the first version of this helper did, and its own mutation
+    caught it.
 
     The region is also bounded by the NEXT decision call (`stop`), so the
     search cannot run past the decision it is about.
     """
     idx = src.find(marker)
     if idx < 0:
-        return False
+        return None
     region = src[idx:idx + window]
     if stop:
         k = region.find(stop)
@@ -3312,7 +3332,31 @@ def _refusal_after(src: str, marker: str, stop: str = None, window: int = 2400):
         # ALLOW CONSTANT is a tautology: the condition is always false,
         # so the refusal never fires.
         if "LATCH_INGEST_START_ALLOW" in condition:
-            return False
+            return {"condition": condition, "argument": None, "body": "",
+                    "tautology": True}
+
+        # WHAT the condition tests.  The argument is the decision the
+        # refusal is conditioned on, and the gate that owns the decision
+        # compares it with the variable the decision was assigned to.
+        # The argument is read with a BALANCED-PAREN scan, so a cast
+        # expression inside it -- `((latch_ingest_start_decision_t)0)` --
+        # is read as one argument instead of as "no argument at all".
+        argument = None
+        m_call = re.search(r"latch_ingest_start_allowed\s*\(", condition)
+        if m_call:
+            open_p = m_call.end() - 1
+            depth = 0
+            e = open_p
+            while e < len(condition):
+                if condition[e] == "(":
+                    depth += 1
+                elif condition[e] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                e += 1
+            if e < len(condition):
+                argument = condition[open_p + 1:e].strip()
 
         # The body: a braced block, or a single statement.
         k = j + 1
@@ -3334,8 +3378,89 @@ def _refusal_after(src: str, marker: str, stop: str = None, window: int = 2400):
             semi = region.find(";", k)
             body = region[k:semi + 1] if semi >= 0 else region[k:k + 200]
 
-        return bool(re.search(r"return\s+(?:EXIT_FAILURE|1)\s*;", body))
-    return False
+        return {"condition": condition, "argument": argument, "body": body,
+                "tautology": False}
+    return None
+
+
+def _is_a_negated_allowed_test(condition: str) -> bool:
+    """True when the condition REFUSES on a decision that is not ALLOW.
+
+    THE POLARITY IS THE RULE, AND IT IS THE SIBLING OF THE TAUTOLOGY RULE.
+
+    A refusal has to fire when the decision says REFUSE.  The shipped
+    spelling of that is the NEGATION of the allowed-test:
+
+        if (!latch_ingest_start_allowed(<decision>)) { ... }
+
+    Two other spellings are wrong in opposite directions:
+
+      * `if (latch_ingest_start_allowed(<decision>))` -- the INVERTED
+        refusal.  It fires when the decision says ALLOW and stays SILENT
+        when the decision says REFUSE, so a decision that says REFUSE
+        starts the bridge anyway.  The structure is intact, the body still
+        returns a failure, and the decision is still mentioned -- so a gate
+        that checks only the SHAPE passes on it.  This is not a
+        hypothetical: the mutation battery produced exactly this shape and
+        the shape-only gate did not notice it (2026-12-02);
+
+      * `if (LATCH_INGEST_START_ALLOW)` -- the tautology, which the
+        condition check in `_refusal_site()` already rejects.
+
+    So the refusal's condition has to be the NEGATED allowed-test, and a
+    gate that only asks "does the body return a failure?" is asking the
+    wrong question.
+    """
+    return re.search(r"!\s*latch_ingest_start_allowed\s*\(", condition) is not None
+
+
+def _refusal_after(src: str, marker: str, stop: str = None, window: int = 2400):
+    """True when a decision call is followed by an `if` that REFUSES.
+
+    THE SHAPE UNDER TEST
+
+        if (!latch_ingest_start_allowed(<decision>)) {
+            ...
+            return EXIT_FAILURE;
+        }
+
+    Four properties are checked, and all four matter:
+
+      * the `if` CONDITION tests the decision -- so the refusal is
+        conditioned on the decision and not on something else;
+      * the condition is not a TAUTOLOGY -- a refusal conditioned on the
+        ALLOW constant can never fire, which is the original defect
+        wearing a hat;
+      * the condition has the RIGHT POLARITY -- the refusal has to be the
+        NEGATED allowed-test, so it fires when the decision says REFUSE.
+        An INVERTED refusal fires when the decision says ALLOW and stays
+        silent when it says REFUSE, so a refused decision starts the
+        bridge anyway; and
+      * the `if` BODY returns a failure -- so the refusal actually STOPS
+        the bridge.
+
+    A decision that is computed and then IGNORED therefore does not pass,
+    and neither does a decision whose refusal is pointed the wrong way.
+
+    THE FIRST `if` THAT TESTS THE DECISION IS THE ONE UNDER TEST.  A
+    LATER `if` is guarding something else, and it must not be allowed to
+    stand in for this decision's refusal -- otherwise a decision whose
+    own refusal was neutered is "covered" by the NEXT decision's refusal,
+    and the gate goes green on a tree that fails open.  That is not a
+    hypothetical: it is exactly what the first version of this helper
+    did, and its own mutation caught it.
+
+    The region is also bounded by the NEXT decision call (`stop`), so the
+    search cannot run past the decision it is about.
+    """
+    site = _refusal_site(src, marker, stop, window)
+    if site is None:
+        return False
+    if site["tautology"]:
+        return False
+    if not _is_a_negated_allowed_test(site["condition"]):
+        return False
+    return bool(re.search(r"return\s+(?:EXIT_FAILURE|1)\s*;", site["body"]))
 
 
 def verify_guestd_lifecycle():
@@ -10130,18 +10255,55 @@ def verify_evidence_archive():
                 if n_sub and int(m.group(1)) != n_sub:
                     count_claims.append("the script claims %s sub-tests; gov_replay.py "
                                         "runs %d" % (m.group(1), n_sub))
+
+        # --- THE WIRE-CONFORMANCE SWEEP'S CASE COUNT -----------------------
+        #
+        # The storyboard puts a number on screen for the wire-conformance
+        # beat, and a number on screen is a CLAIM about the sweep.  It is
+        # DERIVED here from the ONE canonical wire contract, so it cannot
+        # drift away from the code the way a transcribed number does:
+        #
+        #   * the sweep visits every byte of the frame EXCEPT the CRC
+        #     field -- re-sealing overwrites that field, so flipping a bit
+        #     in it would not exercise a changed frame;
+        #   * at each visited byte it tries ONE SINGLE-BIT mask per bit
+        #     of a byte, so eight masks.
+        #
+        # The CRC field's width comes out of the canonical header, so a
+        # frame that grows or a CRC that widens moves the derived count
+        # with it, and the gate then fails until the storyboard is
+        # re-worded to match.
+        _wire_values = _wire_canonical_values()
+        _frame_bytes = _wire_value_of("LATCH_WIRE_FRAME_BYTES", _wire_values)
+        _crc_field_bytes = _wire_value_of("LATCH_CRC_FIELD_BYTES", _wire_values)
+        if _frame_bytes is not None and _crc_field_bytes is not None:
+            _masks_per_byte = 8          # one single-bit mask per bit of uint8_t
+            _sweep_cases = (_frame_bytes - _crc_field_bytes) * _masks_per_byte
+            for m in re.finditer(r"(\d+)\s+re-sealed\s+single-bit\s+cases",
+                                 script):
+                if int(m.group(1)) != _sweep_cases:
+                    count_claims.append(
+                        "the script claims %s re-sealed single-bit cases; the "
+                        "sweep runs %d (a %d-byte frame less its %d-byte CRC "
+                        "field, times %d single-bit masks)"
+                        % (m.group(1), _sweep_cases, _frame_bytes,
+                           _crc_field_bytes, _masks_per_byte))
+
         if count_claims:
             fail("docs/DEMO_VIDEO_SCRIPT.md states a count the code does not have: %s. "
                  "The operator reads the count on screen while the narration says "
                  "another number." % "; ".join(count_claims))
         else:
             pass_check("Every count the demo script states matches the code "
-                       "(attack suite and replay sub-tests)")
+                       "(attack suite, replay sub-tests, and the wire-conformance "
+                       "sweep's case count, which is DERIVED from the canonical "
+                       "wire contract)")
 
-        # --- THE NARRATION MUST FIT THE SUBMISSION'S HARD LIMIT -----------
+        # --- THE NARRATION MUST FIT THE PROJECT'S VIDEO TARGET -----------
         #
-        # The Devpost rules cap the video at "under three (3) minutes". The
-        # script is the thing the operator films from, so its narration must
+        # Devpost recommends a video under three minutes and judges need not
+        # watch beyond three minutes. The project chooses an under-three-minute
+        # target. The script is the thing the operator films from, so narration must
         # fit -- at the SLOWEST pace the script itself names, because that is
         # the pace a tired narrator will actually use. The storyboard's own
         # time-coded segments must also fit inside the cap, and the script's
@@ -10161,16 +10323,16 @@ def verify_evidence_archive():
         m_wpm = re.search(r"(\d+)\s*[–-]\s*(\d+)\s*words per minute", script)
         if not m_wpm:
             fail("docs/DEMO_VIDEO_SCRIPT.md does not state the narration pace (words "
-                 "per minute), so the runtime cannot be checked against the 3-minute limit.")
+                 "per minute), so the runtime cannot be checked against the project's target.")
         else:
             slow_wpm = int(m_wpm.group(1))
             spoken = seg_words / slow_wpm * 60.0
             if seg_seconds >= 180:
-                fail("the demo storyboard is %d s long -- the submission rules cap the "
-                     "video at under three (3) minutes (180 s)." % seg_seconds)
+                fail("the demo storyboard is %d s long -- the project's target is "
+                     "under three minutes (180 s)." % seg_seconds)
             if spoken >= 180:
                 fail("the demo narration is %d words, which is %.0f s at the %d wpm "
-                     "the script itself names -- over the 180 s cap. Trim the narration "
+                     "the script itself names -- over the project's 180 s target. Trim the narration "
                      "or speed the delivery." % (seg_words, spoken, slow_wpm))
             m_words = re.search(r"~(\d+)\s+narration words", script)
             if m_words and abs(int(m_words.group(1)) - seg_words) > 15:
@@ -10186,8 +10348,8 @@ def verify_evidence_archive():
                          "wrong, and the video is cut to the segments."
                          % (int(m_dur.group(1)), int(m_dur.group(2)), seg_seconds))
             if seg_seconds < 180 and spoken < 180:
-                pass_check("The demo narration fits the submission's hard limit: %d "
-                           "words = %.0f s at %d wpm, inside the 180 s cap (storyboard "
+                pass_check("The demo narration fits the project's target: %d "
+                           "words = %.0f s at %d wpm, inside 180 s (storyboard "
                            "%d s)" % (seg_words, spoken, slow_wpm, seg_seconds))
 
     pass_check("Evidence archive complete and self-consistent; exactly one canonical "
@@ -11310,26 +11472,24 @@ def verify_a_build_never_overwrites_a_shipped_artefact():
             ('b".comment"', "read the compiler's identification out of the "
                             "ELF's .comment section BY NAME (from the section "
                             "table, not by searching the bytes)"),
-            ("The shipped guest initramfs is STALE:",
-             "say that a shipped artefact which differs from the rebuild "
-             "under the SAME compiler is STALE"),
-            ("is a DIFFERENT TOOLCHAIN, not a stale artefact",
-             "say that a difference under a DIFFERENT compiler is a "
-             "toolchain difference and not staleness")):
+            ("Investigate source, flags and toolchain differences",
+             "fail for investigation when bytes differ under the same compiler"),
+            ("this comparison cannot determine whether the shipped binary",
+             "report that differing compiler identification leaves freshness unresolved"),
+            ("if shipped.samefile(built):",
+             "report a self-comparison as a skipped freshness comparison")):
         if needle not in checker:
             fail("tools/verify_guest_initrd_freshness.py does not %s (it "
-                 "must contain %r). A checker that cannot tell a stale "
-                 "artefact from a different compiler will either fail every "
-                 "run on a different toolchain -- and be deleted -- or "
-                 "excuse a stale artefact."
+                 "must contain %r). A comparison must state what its inputs "
+                 "and compiler evidence actually establish."
                  % (what, needle))
 
     pass_check("a build never overwrites a SHIPPED artefact: the guest "
                "initramfs is built into %s and only `guest-initrd-ship` "
                "writes the tracked path (%s), and `check-guest-initrd` "
-               "compares the two TOOLCHAIN-AWARE (same compiler + different "
-               "bytes = stale = FAIL; different compiler = reported, not "
-               "failed)"
+               "compares distinct inputs with compiler identification; "
+               "matching identifiers do not prove identical build inputs, "
+               "and comparing a file with itself skips freshness"
                % (build_var, shipped_var))
 
 
@@ -14941,6 +15101,17 @@ def main():
     # carry the attestation.  See `verify_attestation_digests()`.
     verify_attestation_digests()
 
+    # 7a. The evidence INDEX must agree with the ARCHIVED SUMMARY.
+    #
+    # The index is checked against its generator and the summary is
+    # checked against its generator; nothing compared the two files to
+    # EACH OTHER, so a row that bound the wrong number was faithfully
+    # generated and wrong.  This rule is the join, and it is registered
+    # BEFORE `verify_evidence_archive()` because the checker stops at the
+    # FIRST error -- a rule registered later can never be the one that
+    # fires on a disagreement.
+    verify_the_evidence_index_agrees_with_the_archived_summary()
+
     # 8. Verify the committed evidence archive is complete and not stale.
     verify_evidence_archive()
 
@@ -15125,6 +15296,47 @@ def main():
     # See `verify_fuzz_manifest_is_live()`.
     verify_fuzz_manifest_is_live()
 
+    # 21a. The PRODUCER TAG is range-checked.
+    #
+    # `-t` used to be parsed with a bare `(uint16_t)strtoul()`, so `-t 65537`
+    # became tag 1 -- the DEFAULT, and the PRODUCTION tag -- and a caller
+    # that asked for a FOREIGN producer's tag silently became the owner.
+    # The rule is about what the wire format can carry, so it lives in a
+    # shipped header, and the gate proves it with its OWN probe.
+    # See `verify_the_ingest_range_checks_its_producer_tag()`.
+    verify_the_ingest_range_checks_its_producer_tag()
+
+    # 21b. The VERIFIER diagnoses its OWN failure.
+    #
+    # A harness that fails without saying WHY makes the READER do the
+    # diagnosis -- and on a saturated host it sent the reader hunting for a
+    # defect in a supervisor that was correct.  The tree already knows how
+    # to tell a starved host from a misbehaving guest; the harness has to
+    # use that knowledge.
+    # See `verify_the_verifier_diagnoses_its_own_failure()`.
+    verify_the_verifier_diagnoses_its_own_failure()
+
+    # 21c. The DOCUMENT's claims match the TOOLS they name.
+    #
+    # The workflow plan claimed `fuzz` (300/300 fail-closed), which the
+    # tool's OWN output contradicts: a byte corruption can land on
+    # whitespace and leave a perfectly admissible document, so an accept is
+    # a legitimate outcome.  The counts in that row are DERIVED from
+    # qnx/Makefile, so the document cannot drift away from the build.
+    # See `verify_the_fuzz_claim_matches_the_tool()`.
+    verify_the_fuzz_claim_matches_the_tool()
+
+    # 21d. The ARCHIVED FUZZ SUMMARY is what its GENERATOR produces.
+    #
+    # The archived summary was a HAND-WRITTEN file with no generator
+    # anywhere in the tree, and it carried a DETACHED SHA-256 SIDECAR, so
+    # its stale "300/300 fail-closed" claim was ATTESTED.  The fix is the
+    # arrangement `docs/evidence/governor/LATENCY.md` already uses: the
+    # summary carries its own INPUT (the campaign log) and is a PURE
+    # FUNCTION of it, so it can be re-derived in milliseconds and DIFFed.
+    # See `verify_the_archived_fuzz_summary_is_what_the_generator_produces()`.
+    verify_the_archived_fuzz_summary_is_what_the_generator_produces()
+
     # 22. The PRIORITY-CLAIM linter is qualifier-sensitive, and it is live.
     #
     # The review's banned-term list includes `first`, and it also says the
@@ -15168,6 +15380,21 @@ def main():
     # from one of them is a diagnostic whose edges are wrong.
     # See `verify_slog_diagnostics_are_bounded()`.
     verify_slog_diagnostics_are_bounded()
+
+    # 23a. The guest ASSET DISK is checked for FRESHNESS.
+    #
+    # The disk the guest mounts carries the language model and the
+    # inference binary, and an existence check cannot tell a fresh disk
+    # from a stale one.  On 2026-12-03 the disk in `build/` embedded an
+    # inference binary from 2026-11-26 while `guest/latch_infer.cpp` had
+    # changed on 2026-11-30 -- and the existence-only gate was green.
+    #
+    # The disk now carries a PROVENANCE STAMP inside the image, and the
+    # gate compares it against the current model, the current inference
+    # binary and the inference program's current SOURCES (the case a
+    # binary digest cannot see: an edit that has not been rebuilt).
+    # See `verify_guest_disk_provenance_is_checked()`.
+    verify_guest_disk_provenance_is_checked()
 
     # 24. The THIRD-PARTY NOTICE agrees with the tree it describes.
     #
@@ -17941,6 +18168,49 @@ def verify_axis_span_is_64_bit():
              "counts-per-unit calibration is derived from -- so an inverted "
              "axis must be REJECTED, not carried as a negative span.")
 
+    # --- 3b. A ZERO-SPAN AXIS IS INADMISSIBLE TOO --------------------------
+    #
+    # `min == max` is an ORDERED pair, so a `min > max` test lets it
+    # through -- and the review's own Fix for this finding asks for
+    # `max <= min` to be rejected.  An axis with NO TRAVEL does not describe
+    # a plant, and because the supervisor derives the actuation scale from
+    # the axis's two HALVES separately (`qnx/latchd.c`: `span_pos` from
+    # `axes[0].max`, `span_neg` from `-axes[0].min`), a zero-span axis
+    # produces a scale built from ONE half of the axis and ONE half of the
+    # envelope -- a calibration that matches no consistent description of
+    # anything.
+    #
+    # EITHER SHAPE IS ACCEPTED, because the rule is the rule and not the
+    # spelling: a single `min >= max` comparison, or an `inverted` test
+    # (`min > max`) FOLLOWED BY a separate `zero span` test (`min == max`).
+    # The second shape is preferred, because it lets the loader say WHICH
+    # one it is -- and the diagnostic is part of the property: a reader has
+    # to be able to tell "the axis runs backwards" from "the axis has no
+    # travel", because they are different operational stories.
+    #
+    # The body is matched with its COMMENTS STRIPPED, so a comment that
+    # mentions `min == max` cannot satisfy the check.
+    body_code = strip_c_comments(body)
+    has_gt = re.search(r"\.min\s*>\s*[^;]{0,160}?\.max", body_code) is not None
+    has_ge = re.search(r"\.min\s*>=\s*[^;]{0,160}?\.max", body_code) is not None
+    has_eq = re.search(r"\.min\s*==\s*[^;]{0,160}?\.max", body_code) is not None
+    if not (has_ge or (has_gt and has_eq)):
+        fail("qnx/latch_manifest.c's admissibility check refuses an INVERTED "
+             "axis but not a ZERO-SPAN one. `min == max` is an ORDERED pair, "
+             "so a `min > max` test lets it through -- and an axis with no "
+             "travel at all does not describe a plant: the supervisor derives "
+             "the actuation scale from the axis's two HALVES separately, so a "
+             "zero-span axis yields a scale built from one half of the axis "
+             "and one half of the envelope. The check must compare `min` "
+             "against `max` for EQUALITY as well -- either as a single "
+             "`min >= max`, or as a `min > max` test followed by a separate "
+             "`min == max` test.")
+    if not re.search(r"zero span", strip_c_comments(src), re.I):
+        fail("qnx/latch_manifest.c does not say \"zero span\" anywhere, so a "
+             "zero-span axis is not distinguished from an inverted one. The "
+             "two are different operational stories, and the diagnostic has "
+             "to say which one it is.")
+
     # --- 4. THE HOST TEST EXERCISES BOTH CASES ---------------------------
     if "fullscale_counts_span" not in test_src:
         fail("qnx/latch_manifest_test.c never asserts the axis span, so the "
@@ -17953,6 +18223,12 @@ def verify_axis_span_is_64_bit():
         fail("qnx/latch_manifest_test.c does not exercise an axis with "
              "INVERTED bounds, so the new admissibility rule is not covered "
              "by the test that runs in CI.")
+    if "zero span" not in test_src.lower():
+        fail("qnx/latch_manifest_test.c does not exercise a ZERO-SPAN axis "
+             "(`min == max`), so the new admissibility rule is not covered by "
+             "the test that runs in CI. An axis with no travel at all is a "
+             "DIFFERENT defect from an inverted axis, and it needs its own "
+             "row.")
 
     # --- 5. THE COMPILED PROOF --------------------------------------------
     cc = _c_compiler()
@@ -17991,8 +18267,10 @@ def verify_axis_span_is_64_bit():
 
     pass_check("FZ-01 axis span: the field is 64 bits, the subtraction is "
                "widened on BOTH operands before it is taken, an axis with "
-               "inverted bounds is INADMISSIBLE, and the shipped host test "
-               "proves the full-range span (4294967295) and the refusal")
+               "inverted bounds is INADMISSIBLE, an axis with a ZERO span is "
+               "INADMISSIBLE TOO (and the two refusals are distinguished), and "
+               "the shipped host test proves the full-range span (4294967295) "
+               "and both refusals")
 
 
 # ---------------------------------------------------------------------------
@@ -18391,6 +18669,76 @@ def verify_fuzz_manifest_is_live():
              "an ACCEPT of a mutant that had to be rejected is not a "
              "failure.")
 
+    # --- 4b. THE CAMPAIGN IS BOUNDED, AND THE STDERR IS SCANNED -----------
+    #
+    # The review's Fix for FZ-03 is *"Assert expected reject, scan stderr
+    # for sanitizer/signals/timeouts."*  The first half is the MUST_REJECT
+    # set above; these three are the second half, and each one is a case
+    # the OLD campaign could not see at all:
+    #
+    #   * a parser that HANGS -- the campaign had no bound, so a hang was
+    #     not a result, it was the end of the run;
+    #   * a sanitizer diagnostic with a ZERO exit status -- an accept to a
+    #     campaign that only reads the exit status;
+    #   * a process that reported a signal and then exited ZERO.
+    #
+    # The counters are SEPARATE, because they are different facts: a crash
+    # is a memory-safety defect, a timeout is a liveness defect, a
+    # stderr-reported defect is a defect whose exit status lied, and a
+    # rejection is the CORRECT behaviour.  Folding them together is what
+    # produced "300/300 fail-closed".
+    if not re.search(r"timeout\s*=\s*FUZZ_RUN_TIMEOUT_SECONDS", fuzz_src):
+        fail("tools/fuzz_manifest.py does not pass a `timeout=` to the "
+             "verification run, so a mutant that hangs the parser hangs the "
+             "CAMPAIGN. The fail-closed guarantee does not cover liveness "
+             "unless the campaign is BOUNDED.")
+    if not re.search(r"FUZZ_RUN_TIMEOUT_SECONDS\s*=\s*\d+", fuzz_src):
+        fail("tools/fuzz_manifest.py has no numeric FUZZ_RUN_TIMEOUT_SECONDS "
+             "constant, so the bound is not a value anybody can read.")
+    if not re.search(r"except\s+subprocess\.TimeoutExpired", fuzz_src):
+        fail("tools/fuzz_manifest.py does not catch subprocess.TimeoutExpired, "
+             "so the bound it asks for would be an exception rather than a "
+             "RESULT -- and a campaign that dies on the first hang reports "
+             "nothing about the hang.")
+    if not re.search(r"def\s+stderr_says_defect\s*\(", fuzz_src):
+        fail("tools/fuzz_manifest.py has no `stderr_says_defect()`, so the "
+             "stderr scan the review's Fix asks for is not there.")
+    if not re.search(r"SANITIZER_MARKERS\s*=", fuzz_src):
+        fail("tools/fuzz_manifest.py has no SANITIZER_MARKERS.")
+    if not re.search(r"SIGNAL_MARKERS\s*=", fuzz_src):
+        fail("tools/fuzz_manifest.py has no SIGNAL_MARKERS.")
+    for counter in ("timeouts", "sanitizer_reports"):
+        if not re.search(r"%s\s*=\s*0\b" % counter, fuzz_src):
+            fail("tools/fuzz_manifest.py has no separate `%s` counter, so the "
+                 "campaign's headline number cannot distinguish a %s from a "
+                 "rejection -- which is exactly the confusion the old "
+                 "harness had." % (counter, counter))
+    if not re.search(r"if\s+timeouts\s*>\s*0", fuzz_src):
+        fail("tools/fuzz_manifest.py does not FAIL on a timeout. A parser "
+             "that never came back has failed, and the campaign must say so.")
+    if not re.search(r"if\s+sanitizer_reports\s*>\s*0", fuzz_src):
+        fail("tools/fuzz_manifest.py does not FAIL on a stderr-reported "
+             "defect. A sanitizer diagnostic with a zero exit status is a "
+             "defect, whatever the exit status said.")
+    if not re.search(r"verdict\s*==\s*\"timeout\"", fuzz_src):
+        fail("tools/fuzz_manifest.py's campaign loop does not branch on the "
+             "TIMEOUT verdict, so the classifier can produce one and the "
+             "campaign can ignore it.")
+    if not re.search(r"verdict\s+in\s*\(\s*\"sanitizer\"\s*,\s*\"signal\"\s*\)",
+                     fuzz_src):
+        fail("tools/fuzz_manifest.py's campaign loop does not branch on the "
+             "SANITIZER and SIGNAL verdicts, so a run that reported a defect "
+             "on stderr and exited 0 would be counted as an accept.")
+    if not re.search(r"\{timeouts\}\s*timeout", fuzz_src) and \
+       not re.search(r"timeouts\}\s*timeout", fuzz_src):
+        fail("tools/fuzz_manifest.py's summary line does not REPORT the "
+             "timeout count, so a reader of the summary cannot see that the "
+             "campaign had a hang in it.")
+    if not re.search(r"sanitizer_reports\}\s*stderr", fuzz_src):
+        fail("tools/fuzz_manifest.py's summary line does not REPORT the "
+             "stderr-reported-defect count, so a reader of the summary "
+             "cannot see that the campaign had a defect in it.")
+
     # --- 5. AN ACCEPT-WHEN-MUST-REJECT IS A FAILURE -----------------------
     if not re.search(r"MUST_REJECT", fuzz_src):
         fail("tools/fuzz_manifest.py has no MUST_REJECT set, so the harness "
@@ -18428,8 +18776,22 @@ def verify_fuzz_manifest_is_live():
     import fuzz_manifest as _fm
 
     class _Proc:
-        def __init__(self, rc):
+        """A stand-in for `subprocess.CompletedProcess`.
+
+        IT CARRIES `stdout` AND `stderr` BECAUSE THE HARNESS'S CLASSIFIER
+        READS THEM.  The stub used to carry only `returncode`, and the
+        classifier grew a STDERR scan (a sanitizer diagnostic with a zero
+        exit status is a DEFECT, not an accept) -- so a stub without
+        `stderr` would have made this gate raise `AttributeError` instead
+        of checking the property.  A stub that does not model the thing
+        under test is a gate that measures nothing.
+        """
+
+        def __init__(self, rc, stdout=b"", stderr=b"", timed_out=False):
             self.returncode = rc
+            self.stdout = stdout
+            self.stderr = stderr
+            self.timed_out = timed_out
 
     if _fm.classify(_Proc(0)) != "accept":
         fail("tools/fuzz_manifest.py's classifier does not recognise an "
@@ -18441,6 +18803,65 @@ def verify_fuzz_manifest_is_live():
         fail("tools/fuzz_manifest.py's classifier does not recognise a CRASH "
              "(a negative exit status is a signal), so a memory-safety "
              "defect would be counted as a rejection.")
+
+    # --- 6a. THE THREE VERDICTS THE REVIEW'S FIX ASKED FOR ---------------
+    #
+    # The review's Fix for FZ-03 is *"Assert expected reject, scan stderr
+    # for sanitizer/signals/timeouts."*  The first half was already here;
+    # these three are the second half, and each one is a case the OLD
+    # classifier could not tell apart:
+    #
+    #   * a SANITIZER report with a ZERO exit status -- an accept to a
+    #     campaign that only reads the exit status;
+    #   * a SIGNAL the process reported itself and then exited ZERO;
+    #   * a TIMEOUT -- the parser hung, which is neither an accept, nor a
+    #     reject, nor a crash, and which a campaign with no bound simply
+    #     never notices.
+    if _fm.classify(_Proc(0, stderr=b"x.c:12:9: runtime error: signed integer "
+                                b"overflow")) != "sanitizer":
+        fail("tools/fuzz_manifest.py's classifier does not recognise a "
+             "SANITIZER report that arrived with a ZERO exit status. A "
+             "defect that prints 'runtime error:' and exits 0 is an ACCEPT "
+             "to a campaign that only reads the exit status, and that is "
+             "exactly the hole the review's Fix asks to close.")
+    if _fm.classify(_Proc(0, stderr=b"Segmentation fault (core dumped)")) != "signal":
+        fail("tools/fuzz_manifest.py's classifier does not recognise a "
+             "SIGNAL that the process reported on stderr and then exited "
+             "ZERO.")
+    if _fm.classify(_Proc(0, stderr=b"", timed_out=True)) != "timeout":
+        fail("tools/fuzz_manifest.py's classifier does not recognise a "
+             "TIMEOUT. A parser that never came back is neither an accept "
+             "nor a reject nor a crash, and the fail-closed guarantee does "
+             "not cover liveness unless the campaign says so.")
+
+    # The markers are DATA, so the classifier and the gate read the SAME
+    # list -- and a marker that is in one and not the other is a hole.
+    if not getattr(_fm, "SANITIZER_MARKERS", None):
+        fail("tools/fuzz_manifest.py has no SANITIZER_MARKERS, so the "
+             "stderr scan has nothing to look for.")
+    if not getattr(_fm, "SIGNAL_MARKERS", None):
+        fail("tools/fuzz_manifest.py has no SIGNAL_MARKERS, so a process "
+             "that reported a signal on stderr and exited 0 would be "
+             "counted as an accept.")
+    for marker in ("runtime error:", "AddressSanitizer"):
+        if marker not in _fm.SANITIZER_MARKERS:
+            fail("tools/fuzz_manifest.py's SANITIZER_MARKERS does not name "
+                 "`%s`. UBSan prints the first and ASan prints the second, "
+                 "and a scan that misses either is a scan that misses half "
+                 "the defects it exists to catch." % marker)
+    for marker in ("SIGSEGV", "SIGABRT"):
+        if marker not in _fm.SIGNAL_MARKERS:
+            fail("tools/fuzz_manifest.py's SIGNAL_MARKERS does not name "
+                 "`%s`." % marker)
+
+    # The bound is a BOUND, not a hope.
+    timeout_s = getattr(_fm, "FUZZ_RUN_TIMEOUT_SECONDS", None)
+    if not isinstance(timeout_s, int) or timeout_s <= 0:
+        fail("tools/fuzz_manifest.py has no positive "
+             "FUZZ_RUN_TIMEOUT_SECONDS, so a mutant that hangs the parser "
+             "hangs the CAMPAIGN, and a campaign with no bound cannot "
+             "report a liveness failure.")
+
     if "byte_corruption" in _fm.MUST_REJECT:
         fail("tools/fuzz_manifest.py's MUST_REJECT set includes "
              "`byte_corruption` at RUN time, so the harness would fail on a "
@@ -18613,11 +19034,1152 @@ def verify_fuzz_manifest_is_live():
     pass_check("FZ-02/FZ-03 fuzz harness: every mutant gets a MATCHING "
                "SHA-256 sidecar, the POSITIVE control must be ACCEPTED, the "
                "WRONG-SIDECAR negative control must be REJECTED, crashes / "
-               "accepts / rejects / must-reject violations are counted "
-               "SEPARATELY, an accept-when-must-reject is a FAILURE, the "
-               "harness's own classifier and must-reject accounting are "
-               "EXERCISED, and a stub-driven campaign proves that every "
-               "mutant really is verified with a matching sidecar")
+               "accepts / rejects / timeouts / stderr-reported defects / "
+               "must-reject violations are counted SEPARATELY, the campaign "
+               "is BOUNDED (a hang is a RESULT, not the end of the run), the "
+               "STDERR is SCANNED so a sanitizer diagnostic with a zero exit "
+               "status is a DEFECT rather than an accept, an "
+               "accept-when-must-reject is a FAILURE, the harness's own "
+               "classifier and must-reject accounting are EXERCISED, and a "
+               "stub-driven campaign proves that every mutant really is "
+               "verified with a matching sidecar")
+
+
+# ---------------------------------------------------------------------------
+# THE PRODUCER TAG IS RANGE-CHECKED (N-07)
+# ---------------------------------------------------------------------------
+#
+# `-t` names the producer that owns the session, and it is carried on every
+# v2 frame in a `uint16_t` field (`qnx/latch_protocol.h`).  The parse used
+# to be
+#
+#     producer_tag = (uint16_t)strtoul(optarg, NULL, 10);
+#
+# -- a SILENT NARROWING, with no range check and no parse check at all.
+# Three separate failures hide in that one line:
+#
+#   * `-t 65537` became tag 1 -- the DEFAULT, and the PRODUCTION tag.  A
+#     caller that asked for a FOREIGN producer's tag silently became the
+#     owner, and the supervisor would have treated the foreign frames as
+#     the owner's;
+#   * `-t -1` became 65535 (strtoul NEGATES, and the cast keeps the low 16
+#     bits), and `-t 99999` became 34463;
+#   * `-t 12abc` became 12, because the end pointer was never checked.
+#
+# THE RULE LIVES IN A SHIPPED HEADER, because the rule is about what the
+# wire format can carry, and the QNX path cannot be exercised off-target --
+# the same arrangement `qnx/latch_cpu.h` and `qnx/latch_ingest_start.h`
+# already use.
+#
+# THE GATE STATES THE PROPERTY IN ITS OWN TERMS.  The shipped host test is
+# run too (a broken shipped test is still a broken tree), but it is NOT the
+# proof: the gate writes its OWN probe, compiles it against the shipped
+# header, and asks it about the cases the defect lived in.  A probe that
+# only exercised the shipped test would pass against a test that had been
+# weakened to match the defect.
+#
+# THE RANGE IS TIED TO THE PROTOCOL.  0 is `LATCH_PRODUCER_TAG_NONE` --
+# RESERVED -- and the upper bound is `UINT16_MAX`, because the field is a
+# `uint16_t` and a value that does not fit is a value that cannot be
+# carried.  The probe checks both, so the two constants cannot drift away
+# from the protocol they describe.
+
+_TAG_PROBE = r"""
+#include "latch_ingest_start.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int failures = 0;
+
+static void expect(int ok, const char *what) {
+    if (!ok) {
+        fprintf(stderr, "PROBE FAIL: %s\n", what);
+        ++failures;
+    }
+}
+
+static void expect_tag(const char *text,
+                       int want_allow,
+                       latch_ingest_start_decision_t want_decision,
+                       uint64_t want_value,
+                       const char *what) {
+    uint64_t value = 0xDEADBEEFu;
+    const latch_ingest_start_decision_t d =
+        latch_ingest_tag_decide(text, &value);
+    expect((latch_ingest_start_allowed(d) ? 1 : 0) == want_allow, what);
+    expect(d == want_decision, "the decision carries the expected verdict");
+    expect(value == want_value,
+           "the decision reports the UN-NARROWED number, not a truncated one");
+}
+
+int main(void) {
+    /* THE RANGE, tied to the protocol's field and to its RESERVED value. */
+    expect(LATCH_INGEST_TAG_MIN == 1u,
+           "the admissible range starts at 1, because 0 is RESERVED");
+    expect(LATCH_INGEST_TAG_MAX == 0xFFFFu,
+           "the admissible range ends at UINT16_MAX, because the field is a "
+           "uint16_t");
+
+    /* THE ADMISSIBLE ROWS. */
+    expect_tag("1", 1, LATCH_INGEST_START_ALLOW, 1u,
+               "the default production tag is admissible");
+    expect_tag("2", 1, LATCH_INGEST_START_ALLOW, 2u,
+               "a second producer's tag is admissible");
+    expect_tag("65535", 1, LATCH_INGEST_START_ALLOW, 65535u,
+               "the largest tag the field can carry is admissible");
+
+    /* THE RESERVED VALUE. */
+    expect_tag("0", 0, LATCH_INGEST_START_REFUSE_TAG, 0u,
+               "0 is RESERVED and is refused");
+
+    /* THE DEFECT: 65537 used to become 1 -- the PRODUCTION tag. */
+    expect_tag("65536", 0, LATCH_INGEST_START_REFUSE_TAG, 65536u,
+               "65536 does not fit in the field and is refused");
+    expect_tag("65537", 0, LATCH_INGEST_START_REFUSE_TAG, 65537u,
+               "65537 does not fit in the field and is refused -- it used to "
+               "become the PRODUCTION tag 1");
+    expect_tag("4294967296", 0, LATCH_INGEST_START_REFUSE_TAG,
+               4294967296u,
+               "a 32-bit value does not fit in the field and is refused");
+
+    /* A NUMBER THAT DOES NOT EVEN FIT IN 64 BITS. */
+    expect_tag("18446744073709551615", 0, LATCH_INGEST_START_REFUSE_TAG,
+               UINT64_MAX,
+               "the largest 64-bit value does not fit in the field");
+    expect_tag("18446744073709551616", 0, LATCH_INGEST_START_REFUSE_TAG,
+               UINT64_MAX,
+               "a 65-bit value does not fit in 64 bits at all");
+
+    /* THE SYNTAX ROWS.  A sign, a leading space and trailing garbage are
+     * three different texts, and `strtoull()` would have accepted all
+     * three. */
+    expect_tag("abc", 0, LATCH_INGEST_START_REFUSE_TAG_SYNTAX, 0u,
+               "not a number at all");
+    expect_tag("12abc", 0, LATCH_INGEST_START_REFUSE_TAG_SYNTAX, 0u,
+               "a number followed by garbage -- it used to become 12");
+    expect_tag("-1", 0, LATCH_INGEST_START_REFUSE_TAG_SYNTAX, 0u,
+               "a negative value -- it used to become 65535");
+    expect_tag("+1", 0, LATCH_INGEST_START_REFUSE_TAG_SYNTAX, 0u,
+               "an explicitly signed value");
+    expect_tag(" 1", 0, LATCH_INGEST_START_REFUSE_TAG_SYNTAX, 0u,
+               "a leading space");
+    expect_tag("", 0, LATCH_INGEST_START_REFUSE_TAG_SYNTAX, 0u,
+               "an empty string");
+    expect_tag("0x10", 0, LATCH_INGEST_START_REFUSE_TAG_SYNTAX, 0u,
+               "a hexadecimal value");
+
+    /* THE TWO REFUSALS ARE DIFFERENT FACTS, AND THEY CARRY DIFFERENT
+     * ERRNOS. */
+    expect(latch_ingest_start_errno(LATCH_INGEST_START_REFUSE_TAG) == ERANGE,
+           "an out-of-range tag carries ERANGE");
+    expect(latch_ingest_start_errno(LATCH_INGEST_START_REFUSE_TAG_SYNTAX)
+           == EINVAL,
+           "a non-numeric tag carries EINVAL");
+
+    if (failures != 0) {
+        fprintf(stderr, "%d probe failure(s)\n", failures);
+        return 1;
+    }
+    printf("producer-tag probe: OK\n");
+    return 0;
+}
+"""
+
+
+def verify_the_ingest_range_checks_its_producer_tag():
+    """`-t` is range-checked, and the check is a shipped decision."""
+    qnx_dir = os.path.join(REPO_ROOT, "qnx")
+    hdr_path = os.path.join(qnx_dir, "latch_ingest_start.h")
+    src_path = os.path.join(qnx_dir, "latch_ingest.c")
+    test_path = os.path.join(qnx_dir, "latch_ingest_start_test.c")
+
+    for p in (hdr_path, src_path, test_path):
+        if not os.path.isfile(p):
+            fail("Required artifact missing: %s" % p)
+
+    with io.open(hdr_path, encoding="utf-8", errors="replace") as f:
+        hdr = f.read()
+    with io.open(src_path, encoding="utf-8", errors="replace") as f:
+        ingest = f.read()
+    with io.open(test_path, encoding="utf-8", errors="replace") as f:
+        test_src = f.read()
+
+    hdr_code = strip_c_comments(hdr)
+    ingest_code = strip_c_comments(ingest)
+    test_code = strip_c_comments(test_src)
+
+    # --- 1. THE SILENT NARROWING IS GONE ---------------------------------
+    #
+    # The defect was ONE LINE, and it is recognisable by shape: a
+    # `strtoul()` whose result is cast to the field's width.  A second
+    # copy of that shape would be the same defect.
+    if re.search(r"\(\s*uint16_t\s*\)\s*strtoul\s*\(", ingest_code):
+        fail("qnx/latch_ingest.c casts a `strtoul()` result to `uint16_t` "
+             "again. That is the SILENT NARROWING: `-t 65537` becomes tag 1 "
+             "-- the DEFAULT, and the PRODUCTION tag -- so a caller that "
+             "asked for a foreign producer's tag silently became the owner. "
+             "The tag must go through the shipped decision, which range-checks "
+             "it and reports the un-narrowed number.")
+
+    # The RULE IS ABOUT THE PRODUCER TAG, so the check is about the TAG's
+    # OWN option branch.  The bridge parses `-c` with `strtoul()` too, and
+    # that is CORRECT: the CPU's range rule is `latch_cpu_in_range()`, in
+    # `qnx/latch_cpu.h`, and it is a DIFFERENT field with a DIFFERENT
+    # width.  A gate that forbade `strtoul()` everywhere would be a gate
+    # that has to be weakened to let the CPU through -- and a weakened gate
+    # proves nothing.
+    m_t = re.search(r"case\s+'t'\s*:(.*?)(?=\n[ \t]*case\s|\n[ \t]*default\s*:)",
+                    ingest_code, re.S)
+    if m_t is None:
+        fail("qnx/latch_ingest.c has no `case 't':` branch, so the producer "
+             "tag is not parsed at all -- and the range check has nothing to "
+             "check.")
+    t_branch = m_t.group(1)
+    if "strtoul" in t_branch or "strtoull" in t_branch or "atoi" in t_branch:
+        fail("qnx/latch_ingest.c's `case 't':` branch parses the producer "
+             "tag with `strtoul()`. `strtoul()` NEGATES a leading '-' and "
+             "does not report trailing garbage, and the cast to the field's "
+             "width is the SILENT NARROWING: `-t 65537` becomes tag 1 -- the "
+             "DEFAULT, and the PRODUCTION tag -- so a caller that asked for a "
+             "foreign producer's tag silently became the owner. The branch "
+             "has to keep the TEXT and let the shipped decision do the "
+             "parse.")
+    if "optarg" not in t_branch:
+        fail("qnx/latch_ingest.c's `case 't':` branch does not read `optarg`, "
+             "so it does not see what the caller asked for.")
+
+    # --- 2. THE RULE LIVES IN THE SHIPPED HEADER --------------------------
+    for name in ("LATCH_INGEST_TAG_MIN", "LATCH_INGEST_TAG_MAX",
+                 "latch_ingest_tag_decide("):
+        if name not in hdr_code:
+            fail("qnx/latch_ingest_start.h does not carry `%s`. The rule is "
+                 "about what the wire format can carry, and the QNX path "
+                 "cannot be exercised off-target -- so the rule lives in the "
+                 "SHIPPED header and the host test runs it." % name)
+    for refusal in ("LATCH_INGEST_START_REFUSE_TAG",
+                    "LATCH_INGEST_START_REFUSE_TAG_SYNTAX"):
+        if refusal not in hdr_code:
+            fail("qnx/latch_ingest_start.h does not define `%s`. An "
+                 "out-of-range tag and a tag that is not a whole number are "
+                 "TWO DIFFERENT FACTS, and the refusal has to say which one "
+                 "it is." % refusal)
+
+    # --- 3. THE BRIDGE CALLS THE DECISION, AND REFUSES ON IT --------------
+    if "latch_ingest_tag_decide(" not in ingest_code:
+        fail("qnx/latch_ingest.c does not call the shipped "
+             "latch_ingest_tag_decide(), so the bridge and the host test do "
+             "not run the SAME decision. A bridge that re-implements the "
+             "range check has a range check that can drift away from the "
+             "tested one.")
+    if not re.search(r"latch_ingest_tag_decide\s*\(\s*producer_tag_text",
+                     ingest_code):
+        fail("qnx/latch_ingest.c does not hand the producer tag's TEXT to "
+             "latch_ingest_tag_decide(). The decision has to parse the text "
+             "the caller typed -- a bridge that passes a number it parsed "
+             "itself has already done the narrowing the decision exists to "
+             "prevent.")
+    if not _refusal_after(ingest_code, "latch_ingest_tag_decide(",
+                          stop="producer_tag ="):
+        fail("qnx/latch_ingest.c computes the producer tag's decision but "
+             "does not REFUSE on it. A decision that is computed and then "
+             "IGNORED is not a check: the bridge would start with a tag it "
+             "has already been told it cannot carry. The refusal has to be "
+             "the NEGATED allowed-test -- `if (!latch_ingest_start_allowed("
+             "<decision>))` -- so it fires when the decision says REFUSE; an "
+             "INVERTED refusal fires when the decision says ALLOW and lets a "
+             "refused tag through.")
+    # THE REFUSAL HAS TO BE ON *THIS* DECISION.
+    #
+    # The decision is assigned to a variable, and the refusal has to test
+    # THAT variable.  A refusal conditioned on a literal, or on some other
+    # decision, is a refusal that does not refuse this one.
+    m_tag_var = re.search(r"(\w+)\s*=\s*latch_ingest_tag_decide\s*\(",
+                           ingest_code)
+    if not m_tag_var:
+        fail("qnx/latch_ingest.c does not store the producer tag's decision "
+             "in a variable, so the outcome cannot be checked at all.")
+    tag_var = m_tag_var.group(1)
+    tag_site = _refusal_site(ingest_code, "latch_ingest_tag_decide(",
+                              stop="producer_tag =")
+    if tag_site is not None and not tag_site["tautology"]:
+        if tag_site["argument"] != tag_var:
+            fail("qnx/latch_ingest.c's producer-tag refusal is conditioned on "
+                 "`%s` and not on the decision it just computed (`%s`). A "
+                 "refusal that tests something else is a refusal that does "
+                 "not refuse this decision."
+                 % (tag_site["argument"], tag_var))
+    for bound in ("LATCH_INGEST_TAG_MIN", "LATCH_INGEST_TAG_MAX"):
+        if bound not in ingest_code:
+            fail("qnx/latch_ingest.c does not name `%s`, so the range the "
+                 "bridge enforces is not visibly the range the shipped "
+                 "header defines. A bound typed into the diagnostic is a "
+                 "bound that can rot." % bound)
+
+    # --- 4. THE HOST TEST EXERCISES THE CASES THE DEFECT LIVED IN --------
+    for needle, why in (
+            ("65537", "the value the silent narrowing turned into the "
+                      "PRODUCTION tag 1"),
+            ("narrowing", "the property the silent narrowing violated"),
+            ("12abc", "the trailing-garbage text the old parse accepted"),
+            ("-1", "the negative text the old parse turned into 65535")):
+        if needle not in test_src:
+            fail("qnx/latch_ingest_start_test.c does not exercise `%s` -- %s "
+                 "-- so the property the defect violated is not covered by the "
+                 "test that runs in CI." % (needle, why))
+
+    # --- 5. THE COMPILED PROOF: THE GATE'S OWN PROBE ----------------------
+    cc = _c_compiler()
+    if cc is None:
+        fail("no C compiler is available, so the producer tag's range check "
+             "was NOT proved: the shipped qnx/latch_ingest_start.h has to "
+             "compile against a probe that asks it about the defect's own "
+             "cases. A skipped proof is a hole in the proof.")
+
+    tmp = tempfile.mkdtemp(prefix="latch_tag_probe_")
+    try:
+        probe_c = os.path.join(tmp, "tag_probe.c")
+        with io.open(probe_c, "w", encoding="utf-8") as f:
+            f.write(_TAG_PROBE)
+        probe_bin = os.path.join(tmp, "tag_probe")
+        comp = _run_compiler(
+            [cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+             "-Wpedantic", "-D_POSIX_C_SOURCE=200809L", "-DLATCH_HOST_SIM",
+             "-I", qnx_dir, probe_c, "-o", probe_bin],
+            capture_output=True, text=True, timeout=180)
+        if comp.returncode != 0:
+            fail("the shipped producer-tag decision does not compile against "
+                 "the gate's own probe: %s. The decision has to be reachable "
+                 "from a HOST program, or the property it encodes cannot be "
+                 "proved off-target."
+                 % (comp.stderr.strip() or comp.stdout.strip()))
+        run = subprocess.run([probe_bin], capture_output=True, text=True,
+                             timeout=120)
+        if run.returncode != 0:
+            detail = (run.stdout.strip() or run.stderr.strip() or
+                      "exit status %d" % run.returncode)
+            fail("the shipped producer-tag decision does NOT hold: %s. `-t "
+                 "65537` must be REFUSED and must be reported as 65537 (it "
+                 "used to become the production tag 1), `-t -1` must be "
+                 "REFUSED (it used to become 65535), and `-t 12abc` must be "
+                 "REFUSED (it used to become 12)." % detail)
+
+        # The project's own host test is run too, because a broken shipped
+        # test is still a broken tree -- but it is not the proof.
+        test_bin = os.path.join(tmp, "latch_ingest_start_test")
+        comp2 = _run_compiler(
+            [cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+             "-D_POSIX_C_SOURCE=200809L", "-DLATCH_HOST_SIM",
+             "-I", qnx_dir, test_path, "-o", test_bin,
+             "-lpthread", "-lrt", "-lm"],
+            capture_output=True, text=True, timeout=180)
+        if comp2.returncode != 0:
+            fail("the shipped ingest start-up test does not compile against "
+                 "the shipped header: %s" % (comp2.stderr.strip() or
+                                             comp2.stdout.strip()))
+        run2 = subprocess.run([test_bin], capture_output=True, text=True,
+                              timeout=120)
+        if run2.returncode != 0:
+            detail = (run2.stdout.strip() or run2.stderr.strip() or
+                      "exit status %d" % run2.returncode)
+            fail("the shipped ingest start-up test does NOT pass: %s" % detail)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    pass_check("N-07 producer tag: `-t` is range-checked by a shipped "
+               "decision (latch_ingest_tag_decide) against the wire format's "
+               "own field -- the RESERVED 0, a value that does not fit in "
+               "the uint16_t, and a text that is not a whole number are all "
+               "REFUSALS, and a refused tag is reported UN-NARROWED, so "
+               "`-t 65537` can no longer become the production tag 1")
+
+
+# ---------------------------------------------------------------------------
+# THE VERIFIER DIAGNOSES ITS OWN FAILURE (N-01)
+# ---------------------------------------------------------------------------
+#
+# A HARNESS THAT FAILS WITHOUT SAYING WHY IS A HARNESS THAT MAKES THE
+# READER DO THE DIAGNOSIS.
+#
+# MEASURED 2026-12-02: `tools/verify_qemu_aarch64.py` failed on a
+# saturated host -- the supervisor's worst decision latency was 3 159 488 ns
+# against the signed 2 000 000 ns dead-man window -- and reported it as a
+# plain "FAILED assertions: ..." with NO attribution.  The tree's OWN
+# `capture_evidence.starvation_diagnosis()` can tell that case from a real
+# guest defect, and the harness did not call it.  So the first thing a
+# reader did was go hunting for a defect in a supervisor that was correct.
+#
+# THE DISTINCTION IS THE WHOLE POINT:
+#
+#   * THE HOST STARVED THE SUPERVISOR -- the worst decision latency was
+#     LONGER than the signed dead-man window, so the WATCHDOG fired on the
+#     host's scheduling latency and the plant was retracted, which turned
+#     the guest's frames into spurious RATE vetoes.  That is a
+#     MEASUREMENT-ENVIRONMENT condition;
+#   * THE GUEST MISBEHAVED -- the decision latency stayed inside the
+#     window, so the dead-man did not expire on its own and the frames
+#     really did not arrive as the guest policy designs them.  That IS a
+#     defect, and it must be fixed.
+#
+# Calling the second one the first is how a perfectly good supervisor gets
+# "fixed" into a bad one.
+#
+# EVERY FAILURE PATH HAS TO GO THROUGH THE DIAGNOSIS, not only the
+# assertion block: a host-starved run can also die earlier than the
+# assertions -- at the "the guest's suite did not arrive" wait, or at the
+# writer handoff -- and those are the SAME environment condition wearing a
+# different hat.
+
+_VERIFIER_PROBE_TRANSCRIPT = (
+    "=== LATCH Session Status ===\n"
+    "Decision Latency : last = 40323 cyc (645168 ns), max = 40323 cyc "
+    "(%d ns)\n"
+    "Proposals Received : 84\n"
+)
+
+
+def verify_the_verifier_diagnoses_its_own_failure():
+    """A failed verification says WHY it failed, and names the cause."""
+    tools_dir = os.path.join(REPO_ROOT, "tools")
+    verifier_path = os.path.join(tools_dir, "verify_qemu_aarch64.py")
+    capture_path = os.path.join(tools_dir, "capture_evidence.py")
+
+    for p in (verifier_path, capture_path):
+        if not os.path.isfile(p):
+            fail("Required artifact missing: %s" % p)
+
+    with io.open(verifier_path, encoding="utf-8", errors="replace") as f:
+        verifier_src = f.read()
+    with io.open(capture_path, encoding="utf-8", errors="replace") as f:
+        capture_src = f.read()
+
+    verifier_code = strip_c_comments(verifier_src)
+
+    # --- 1. THE HARNESS CALLS THE TREE'S OWN DIAGNOSIS --------------------
+    if "starvation_diagnosis" not in verifier_src:
+        fail("tools/verify_qemu_aarch64.py never mentions "
+             "`starvation_diagnosis`, so it cannot attribute its own "
+             "failure. The repository already knows how to tell a "
+             "host-starved supervisor from a misbehaving guest -- the "
+             "harness has to use that knowledge.")
+    if not re.search(r"from\s+capture_evidence\s+import\s+[^\n]*"
+                     r"starvation_diagnosis", verifier_src):
+        fail("tools/verify_qemu_aarch64.py does not IMPORT "
+             "`starvation_diagnosis` from `capture_evidence`. A copy of the "
+             "diagnosis is a second implementation of it, and the copy is "
+             "the one nobody cross-checked.")
+    if "DIAGNOSIS:" not in verifier_code:
+        fail("tools/verify_qemu_aarch64.py does not print a DIAGNOSIS line, "
+             "so a reader is left to work out the cause from the raw "
+             "transcript.")
+    if "WHAT TO DO WITH IT" not in verifier_code:
+        fail("tools/verify_qemu_aarch64.py does not print a \"WHAT TO DO "
+             "WITH IT\" block, so a reader is told WHAT happened but not "
+             "what it means for the code.")
+
+    # --- 2. EVERY FAILURE PATH THAT HAS A TRANSCRIPT GOES THROUGH IT -----
+    #
+    # The rule is about the paths that can be reached AFTER the transcript
+    # exists.  The one path that cannot -- "the IFS image is missing" --
+    # has nothing measured at all, so there is nothing to attribute; the
+    # gate exempts it by its own words rather than by position.
+    main_body = _py_function_body(verifier_src, "main")
+    if main_body is None:
+        fail("tools/verify_qemu_aarch64.py has no `main()`, so the gate "
+             "cannot tell which failure paths exist.")
+    calls = len(re.findall(r"return\s+report_failure\s*\(", main_body))
+    # THE BARE-RETURN RULE COMES FIRST, ON PURPOSE.
+    #
+    # A path that was reverted to `return 1` fails BOTH rules -- the count
+    # drops AND a bare `return 1` appears -- and `fail()` exits on the
+    # FIRST error.  So the order decides which message a reader gets, and
+    # the MORE SPECIFIC message is the more useful one: "this path is a
+    # bare error" names the defect, while "only 3 of 4 paths are
+    # diagnosed" names the symptom.  The count rule is still reachable --
+    # by a path that is deleted outright rather than reverted, which is
+    # the other way the same property can be lost.
+    for m in re.finditer(r"return\s+1\s*;", main_body):
+        context = main_body[max(0, m.start() - 500):m.start()]
+        if "Missing IFS image" not in context:
+            fail("tools/verify_qemu_aarch64.py has a bare `return 1` on a "
+                 "failure path that is reached AFTER the transcript exists. "
+                 "Every such path has to go through `report_failure()`, so "
+                 "the failure is ATTRIBUTED rather than merely reported. "
+                 "(The one exempt path is the missing-IFS-image check, which "
+                 "runs before anything has been measured.)")
+    if calls < 4:
+        fail("tools/verify_qemu_aarch64.py routes only %d of its failure "
+             "paths through `report_failure()`. A host-starved run can die "
+             "at the ksh-prompt wait, at the suite-arrival wait, at the "
+             "writer handoff, or at the assertion block -- and those are the "
+             "SAME environment condition wearing four different hats. A "
+             "diagnosis that appears on one of them leaves the reader to "
+             "guess about the other three." % calls)
+
+    # --- 3. THE BEHAVIOURAL PROOF: BOTH SIDES OF THE BOUNDARY -----------
+    #
+    # The gate asks the SHIPPED function what it says, on both sides of the
+    # signed dead-man window.  A diagnosis that always says "the host
+    # starved it" is as useless as one that always says "the guest
+    # misbehaved", and the boundary is what makes it a diagnosis.
+    sys.path.insert(0, tools_dir)
+    import capture_evidence as _ce
+    import verify_qemu_aarch64 as _vq
+
+    window_ns = _ce.signed_deadman_window_ns()
+    if not isinstance(window_ns, int) or window_ns <= 0:
+        fail("the signed dead-man window is not a positive number of "
+             "nanoseconds, so nothing can be compared against it.")
+
+    starved = _VERIFIER_PROBE_TRANSCRIPT % (window_ns + 1)
+    inside = _VERIFIER_PROBE_TRANSCRIPT % max(1, window_ns - 1)
+
+    starved_diag = _ce.starvation_diagnosis(starved)
+    if "THE HOST STARVED THE SUPERVISOR" not in starved_diag:
+        fail("the tree's own `starvation_diagnosis()` does not attribute a "
+             "decision latency of %d ns -- LONGER than the signed %d ns "
+             "dead-man window -- to the HOST. The distinction between a "
+             "starved host and a misbehaving guest is the whole point of "
+             "the function, and the first half of it is broken."
+             % (window_ns + 1, window_ns))
+    inside_diag = _ce.starvation_diagnosis(inside)
+    if "did not arrive as the guest policy designs them" not in inside_diag:
+        fail("the tree's own `starvation_diagnosis()` does not attribute a "
+             "decision latency INSIDE the signed %d ns dead-man window to "
+             "the GUEST. A diagnosis that always blames the host is as "
+             "useless as one that always blames the guest." % window_ns)
+    nothing = _ce.starvation_diagnosis("no latency was reported at all\n")
+    if "nothing was measured" not in nothing:
+        fail("the tree's own `starvation_diagnosis()` does not say so when "
+             "NOTHING was measured. A session in which nobody looked must "
+             "not be reported as a guest defect.")
+
+    # And the HARNESS's own wrapper has to carry the attribution through.
+    import contextlib
+    import io as _io
+    out, err = _io.StringIO(), _io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = _vq.report_failure(starved, "PROBE HEADLINE")
+    combined = out.getvalue() + err.getvalue()
+    if rc != 1:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` returned %r "
+             "instead of 1, so a failed verification would not FAIL the "
+             "build." % (rc,))
+    if "PROBE HEADLINE" not in combined:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` does not "
+             "print the HEADLINE it was given, so the reader is not told "
+             "what failed.")
+    if "THE HOST STARVED THE SUPERVISOR" not in combined:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` does not "
+             "print the DIAGNOSIS, so a host-starved run is still reported "
+             "as a bare failure.")
+    if "ENVIRONMENT condition" not in combined:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` does not "
+             "say that a starved run is an ENVIRONMENT condition rather "
+             "than a defect in LATCH. That sentence is the reason the "
+             "function exists.")
+
+    out2, err2 = _io.StringIO(), _io.StringIO()
+    with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2):
+        _vq.report_failure(inside, "PROBE HEADLINE")
+    combined2 = out2.getvalue() + err2.getvalue()
+    if "defect in the GUEST" not in combined2:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` does not "
+             "say that a guest-side failure is a real DEFECT. If both "
+             "branches said the same thing, the diagnosis would be "
+             "decoration.")
+
+    pass_check("N-01 self-diagnosis: a failed verification ATTRIBUTES its "
+               "failure -- the harness calls the tree's own "
+               "starvation_diagnosis(), every failure path that has a "
+               "transcript goes through it, and the attribution is proved "
+               "on BOTH sides of the signed dead-man window: a latency "
+               "longer than the window is an ENVIRONMENT condition, and a "
+               "latency inside it is a real defect in the GUEST")
+
+
+# ---------------------------------------------------------------------------
+# THE DOCUMENT'S CLAIMS MATCH THE TOOLS THEY NAME (N-06)
+# ---------------------------------------------------------------------------
+#
+# A DOCUMENT IS A CLAIM ABOUT THE CODE, AND A CLAIM THAT CANNOT BE CHECKED
+# IS A CLAIM THAT ROTS.
+#
+# The workflow plan's verification row used to read
+#
+#     `make check` (9/9), `check-governor` (14/14), `check-asan` (0 errors),
+#     `fuzz` (300/300 fail-closed).
+#
+# and every part of it was wrong:
+#
+#   * `make check` is FIVE recipe steps and `check-governor` is THIRTY-FOUR
+#     -- the counts were stale by years of added checks;
+#   * `fuzz` (300/300 fail-closed) contradicted the tool's OWN output.  The
+#     campaign reports `0 crashes, 4 accepts, 296 rejects, 0 must-reject
+#     violation(s)`, and the accepts are LEGITIMATE: a byte corruption can
+#     land on whitespace and leave a perfectly admissible document.  A
+#     "300/300 fail-closed" claim is therefore not a stricter version of the
+#     truth -- it is a DIFFERENT, false claim, and it is the claim that made
+#     the fuzz result look stronger than it is.
+#
+# THE NUMBERS ARE DERIVED, NOT TRANSCRIBED.  The step counts come out of
+# `qnx/Makefile` -- the same ONE parser the CI blind-spot gate uses -- and
+# the fuzz iteration count comes out of the Makefile's `fuzz` target.  So
+# the document cannot drift away from the build without the build failing.
+
+
+def _make_recipe_steps(makefile_text: str, target: str):
+    """The recipe steps of one Makefile target, as `parse_makefile` sees them."""
+    _rules, recipes, _vars = parse_makefile(makefile_text)
+    out = []
+    for line in recipes.get(target, []):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        out.append(stripped)
+    return out
+
+
+def _stated_step_counts(text: str, label: str):
+    """Every `<target> ... (N ... steps` count the text states for `label`.
+
+    THE SHAPE IS "THE COUNT FOLLOWS THE NAME", not "the name is followed
+    by a parenthesis".  A document may write `` `make check` (5 recipe
+    steps) `` -- with the backtick BEFORE "make" -- or `` `check`
+    (5 steps) ``, or `` `check-governor`, which itself runs 34 sub-targets
+    ``, and all three state the same fact.  A matcher that demanded one
+    particular spelling would fail the build on a reword that changed
+    nothing, and a gate that gets switched off to let a reword through
+    proves nothing.
+
+    So the rule is the RELATION, not the spelling: find the target name as
+    a STANDALONE token (so `check` inside `check-governor` or `check-asan`
+    is not a match), and read the count out of the parenthesis that
+    follows it.
+
+    The window is bounded, so a stray "(5 recipe steps)" a long way later
+    in the paragraph is not attributed to the name in front of it.
+    """
+    out = set()
+    for m in re.finditer(r"(?<![\w./-])" + re.escape(label) + r"(?![\w-])",
+                         text):
+        window = text[m.end():m.end() + 96]
+        cm = re.search(r"\(\s*(\d+)\s+(?:recipe\s+|sub-)?steps", window)
+        if cm:
+            out.add(int(cm.group(1)))
+    return out
+
+
+def verify_the_fuzz_claim_matches_the_tool():
+    """The workflow plan's verification row matches what the tools do."""
+    doc_path = os.path.join(REPO_ROOT, "docs", "plan", "01_LATCH_WORKFLOW.md")
+    makefile_path = os.path.join(REPO_ROOT, "qnx", "Makefile")
+    fuzz_path = os.path.join(REPO_ROOT, "tools", "fuzz_manifest.py")
+
+    for p in (doc_path, makefile_path, fuzz_path):
+        if not os.path.isfile(p):
+            fail("Required artifact missing: %s" % p)
+
+    with io.open(doc_path, encoding="utf-8", errors="replace") as f:
+        doc = f.read()
+    with io.open(makefile_path, encoding="utf-8", errors="replace") as f:
+        makefile_text = f.read()
+
+    # --- 1. THE FALSE SPLIT CLAIM IS GONE --------------------------------
+    if re.search(r"\d+\s*/\s*\d+\s+fail-closed", doc):
+        fail("docs/plan/01_LATCH_WORKFLOW.md still claims a \"N/N fail-closed\" "
+             "split for the fuzz campaign. The campaign does NOT reject every "
+             "mutant, and it is not supposed to: a byte corruption can land "
+             "on whitespace and leave a perfectly admissible document, so an "
+             "accept is a legitimate outcome. The tool's own output is "
+             "`0 crashes, 4 accepts, 296 rejects, 0 must-reject violation(s)`, "
+             "and the claim has to state THAT property -- 0 crashes, 0 "
+             "must-reject violations -- rather than a split that "
+             "contradicts it.")
+
+    # --- 2. THE ROW STATES THE PROPERTY THE TOOL ACTUALLY HAS ------------
+    #
+    # The row has to name the two things the campaign really proves, and
+    # to say that accepts and rejects are counted APART.  A claim that
+    # omitted the split would be true-but-useless, and a claim that kept
+    # the split would be false.
+    row = None
+    for line in doc.splitlines():
+        if line.startswith("| **U. Verification**"):
+            row = line
+            break
+    if row is None:
+        fail("docs/plan/01_LATCH_WORKFLOW.md has no \"| **U. Verification**\" "
+             "row, so the workflow plan no longer states what was verified.")
+    row_low = row.lower()
+    if "0 crashes" not in row_low:
+        fail("docs/plan/01_LATCH_WORKFLOW.md's verification row does not "
+             "state the fuzz campaign's CRASH count. The property the "
+             "campaign proves is \"no mutant crashed the parser\", and a row "
+             "that does not say so says nothing.")
+    if "must-reject" not in row_low:
+        fail("docs/plan/01_LATCH_WORKFLOW.md's verification row does not "
+             "state that a mutant of a class that had to be rejected WAS "
+             "rejected. That is the property the campaign exists to prove.")
+    if "separately" not in row_low:
+        fail("docs/plan/01_LATCH_WORKFLOW.md's verification row does not say "
+             "that the harness reports accepts and rejects SEPARATELY. "
+             "Without that, a reader cannot tell a legitimate accept from a "
+             "must-reject violation -- which is the confusion the split "
+             "exists to remove.")
+
+    # --- 3. THE STEP COUNTS ARE DERIVED FROM THE MAKEFILE ---------------
+    check_steps = _make_recipe_steps(makefile_text, "check")
+    gov_steps = _make_recipe_steps(makefile_text, "check-governor")
+    if not check_steps:
+        fail("qnx/Makefile's `check` target has no recipe steps, so the "
+             "document's step count cannot be derived.")
+    if not gov_steps:
+        fail("qnx/Makefile's `check-governor` target has no recipe steps, so "
+             "the document's step count cannot be derived.")
+    for label, count in (("check", len(check_steps)),
+                         ("check-governor", len(gov_steps))):
+        stated = _stated_step_counts(doc, label)
+        if not stated:
+            fail("docs/plan/01_LATCH_WORKFLOW.md does not state the number of "
+                 "recipe steps in qnx/Makefile's `%s` target (it is %d). The "
+                 "number is DERIVED from the Makefile, so a document that "
+                 "quotes a different one is quoting a number the build does "
+                 "not have." % (label, count))
+        wrong = sorted(c for c in stated if c != count)
+        if wrong:
+            fail("docs/plan/01_LATCH_WORKFLOW.md states %s recipe step(s) for "
+                 "qnx/Makefile's `%s` target, but the Makefile has %d. The "
+                 "count is derived, so the document cannot be right and "
+                 "wrong at the same time."
+                 % (wrong[0], label, count))
+        # The count has to be in the ROW that states what was verified --
+        # a count quoted in a footnote somewhere else is not the claim the
+        # row makes, and a gate that accepted it would be satisfied by a
+        # number in the wrong place.
+        row_counts = _stated_step_counts(row, label)
+        if count not in row_counts:
+            fail("docs/plan/01_LATCH_WORKFLOW.md's verification row does not "
+                 "state that qnx/Makefile's `%s` target has %d recipe steps. "
+                 "The row is the claim about what was verified, and the count "
+                 "is derived from the Makefile -- so the row cannot carry a "
+                 "different one." % (label, count))
+
+    # --- 4. THE FUZZ ITERATION COUNT IS DERIVED FROM THE MAKEFILE --------
+    fuzz_steps = _make_recipe_steps(makefile_text, "fuzz")
+    if not fuzz_steps:
+        fail("qnx/Makefile has no `fuzz` target, so the document's fuzz "
+             "claim has nothing behind it.")
+    m_iter = re.search(r"--iterations\s+(\d+)", " ".join(fuzz_steps))
+    if m_iter is None:
+        fail("qnx/Makefile's `fuzz` target does not pass `--iterations N`, so "
+             "the number of mutants the campaign runs is not derivable.")
+    iterations = int(m_iter.group(1))
+    if not re.search(r"\b%d\s+mutants?\b" % iterations, row):
+        fail("docs/plan/01_LATCH_WORKFLOW.md's verification row does not "
+             "state the number of mutants the campaign runs (%d, from "
+             "qnx/Makefile's `fuzz` target). The count is derived, so the "
+             "document cannot quote a different one." % iterations)
+
+    pass_check("N-06 the fuzz claim matches the tool: the workflow plan "
+               "states the campaign's REAL property (0 crashes, 0 must-reject "
+               "violations, accepts and rejects counted SEPARATELY) instead "
+               "of a \"300/300 fail-closed\" split the tool's own output "
+               "contradicts, and the `make check` / `check-governor` step "
+               "counts and the fuzz iteration count are DERIVED from "
+               "qnx/Makefile")
+
+
+# ---------------------------------------------------------------------------
+# THE ARCHIVED FUZZ SUMMARY (N-20)
+# ---------------------------------------------------------------------------
+#
+# THE DEFECT THIS GATE EXISTS TO CLOSE.
+#
+# `docs/evidence/derived/fuzz-summary-20261128.txt` was a HAND-WRITTEN file.
+# It had no generator anywhere in the tree, it asserted a claim the current
+# fuzzer does not make -- "300/300 fail-closed rejects" -- and it carried a
+# DETACHED SHA-256 SIDECAR, so the stale claim was **attested**.  A checksum
+# over a stale claim makes the staleness look like integrity.
+#
+# THE RULE: A GENERATED ARTEFACT THAT CANNOT BE RE-RUN MUST CARRY ITS OWN
+# INPUT.
+#
+# The fuzz campaign is 300 parser invocations and the sanitizer campaign is
+# 25 instrumented suites plus a second, uninstrumented pipeline run.  Neither
+# is cheap enough to re-run inside a gate the mutation battery runs several
+# hundred times.  So the fix is the same arrangement
+# `docs/evidence/governor/LATENCY.md` already uses (AGENTS.md §4d):
+#
+#   * the CAPTURE writes a LOG -- the raw output of both campaigns --
+#     into `docs/evidence/derived/fuzz-campaign-<YYYYMMDD>.log`;
+#   * the SUMMARY is a PURE FUNCTION of that log, so it can be re-derived
+#     in milliseconds and DIFFed.
+#
+# WHAT THIS GATE CHECKS, AND WHY EACH HALF IS NEEDED
+# ----------------------------------------------------
+#
+#   1. the archive holds EXACTLY ONE log and EXACTLY ONE summary -- two
+#      dated summaries leave a reader choosing between them, and the older
+#      one is a superseded result;
+#   2. their DATES MATCH, and the date matches the log's own header -- a
+#      summary derived from a log of another campaign is a summary of
+#      something else;
+#   3. the summary is BYTE-FOR-BYTE what `summary_from_log()` produces --
+#      the re-derivation, not a check of the shape;
+#   4. the log carries the THREE campaign verdicts, so a summary that
+#      claims a PASS is backed by the PASS markers;
+#   5. the log's SUITE LIST equals the Makefile's own -- a stale log that
+#      names 17 suites when the Makefile runs 25 would otherwise certify
+#      a campaign that is not the one being described; and
+#   6. the summary carries NO "N/N fail-closed" claim -- the false claim
+#      that started this, and the one that must not come back.
+
+def verify_the_archived_fuzz_summary_is_what_the_generator_produces():
+    """The archived fuzz summary is a pure function of the archived log."""
+    derived_dir = os.path.join(REPO_ROOT, "docs", "evidence", "derived")
+    generator_path = os.path.join(REPO_ROOT, "tools", "fuzz_summary.py")
+    makefile_path = os.path.join(REPO_ROOT, "qnx", "Makefile")
+
+    if not os.path.isdir(derived_dir):
+        fail("docs/evidence/derived does not exist, so the archived fuzz "
+             "summary cannot be checked.")
+    if not os.path.isfile(generator_path):
+        fail("tools/fuzz_summary.py does not exist, so the archived fuzz "
+             "summary has no generator and cannot be re-derived.")
+
+    # --- 1. EXACTLY ONE LOG AND EXACTLY ONE SUMMARY -----------------------
+    names = sorted(os.listdir(derived_dir))
+    logs = [n for n in names
+            if n.startswith("fuzz-campaign-") and n.endswith(".log")]
+    summaries = [n for n in names
+                 if n.startswith("fuzz-summary-") and n.endswith(".txt")]
+    if len(logs) != 1:
+        fail("docs/evidence/derived holds %d `fuzz-campaign-*.log` file(s); "
+             "the archive must hold EXACTLY ONE campaign log, because two "
+             "dated logs leave a reader choosing between them and the older "
+             "one is a superseded result." % len(logs))
+    if len(summaries) != 1:
+        fail("docs/evidence/derived holds %d `fuzz-summary-*.txt` file(s); "
+             "the archive must hold EXACTLY ONE summary, because two dated "
+             "summaries leave a reader choosing between them and the older "
+             "one is a superseded result." % len(summaries))
+    log_name = logs[0]
+    summary_name = summaries[0]
+
+    log_path = os.path.join(derived_dir, log_name)
+    summary_path = os.path.join(derived_dir, summary_name)
+    with io.open(log_path, encoding="utf-8", errors="replace") as f:
+        log_text = f.read()
+    with io.open(summary_path, encoding="utf-8", errors="replace") as f:
+        summary_text = f.read()
+
+    # --- 2. THE DATES MATCH -----------------------------------------------
+    m_log_date = re.search(r"^LATCH FUZZ / ASAN / UBSAN CAMPAIGN LOG - "
+                            r"(\d{4})-(\d{2})-(\d{2})\s*$", log_text, re.M)
+    if not m_log_date:
+        fail("%s has no `LATCH FUZZ / ASAN / UBSAN CAMPAIGN LOG - <date>` "
+             "header, so its date cannot be read." % log_name)
+    log_date = "%s%s%s" % m_log_date.groups()
+    m_sum_date = re.search(r"^fuzz-summary-(\d{8})\.txt$", summary_name)
+    m_log_name_date = re.search(r"^fuzz-campaign-(\d{8})\.log$", log_name)
+    if not m_sum_date or not m_log_name_date:
+        fail("the archived fuzz campaign's file names must carry a "
+             "YYYYMMDD date (`fuzz-campaign-<date>.log` and "
+             "`fuzz-summary-<date>.txt`), so the summary can be matched to "
+             "the campaign it describes.")
+    if m_sum_date.group(1) != log_date:
+        fail("%s carries the date %s but the campaign log's own header says "
+             "%s. A summary dated differently from its input is a summary of "
+             "something else."
+             % (summary_name, m_sum_date.group(1), log_date))
+    if m_log_name_date.group(1) != log_date:
+        fail("%s carries the date %s but the log's own header says %s. The "
+             "file name and the header have to agree, or one of them is "
+             "stale." % (log_name, m_log_name_date.group(1), log_date))
+
+    # --- 3. THE SUMMARY IS WHAT THE GENERATOR PRODUCES --------------------
+    #
+    # The GENERATOR is imported and its pure function is called.  This is
+    # the re-derivation, and it is what makes the gate cheap: no campaign
+    # is re-run, and a hand-edit to the summary is a byte difference.
+    sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+    try:
+        import fuzz_summary
+    except Exception as exc:  # pragma: no cover - an import failure IS the
+        fail("tools/fuzz_summary.py cannot be imported (%s), so the archived "
+             "fuzz summary cannot be re-derived." % exc)
+    try:
+        rederived = fuzz_summary.summary_from_log(log_text)
+    except Exception as exc:
+        fail("tools/fuzz_summary.py's `summary_from_log()` refuses the "
+             "archived log (%s), so the archived summary cannot be what the "
+             "generator produces." % exc)
+    if rederived != summary_text:
+        # Say WHERE, so the failure is diagnosable without a diff tool.
+        a = summary_text.splitlines()
+        b = rederived.splitlines()
+        detail = ""
+        for i in range(max(len(a), len(b))):
+            la = a[i] if i < len(a) else "<missing>"
+            lb = b[i] if i < len(b) else "<missing>"
+            if la != lb:
+                detail = ("  line %d\n    archived : %s\n    re-derived: %s"
+                          % (i + 1, la, lb))
+                break
+        fail("%s is NOT what tools/fuzz_summary.py produces from %s. The "
+             "summary is a PURE FUNCTION of the log, so a byte difference "
+             "means the summary was hand-edited (or the generator changed "
+             "and the archive was not regenerated).\n%s"
+             % (summary_name, log_name, detail))
+
+    # --- 4. THE LOG CARRIES THE THREE CAMPAIGN VERDICTS ------------------
+    for marker in (fuzz_summary.FUZZ_PASS_MARKER,
+                   fuzz_summary.ASAN_PASS_MARKER,
+                   fuzz_summary.ASAN_PIPELINE_MARKER):
+        if marker not in log_text:
+            fail("%s does not carry the campaign verdict marker `%s`, so the "
+                 "summary's PASS is not backed by the campaign's own words."
+                 % (log_name, marker))
+
+    # --- 5. THE LOG'S SUITE LIST IS THE MAKEFILE'S OWN ---------------------
+    #
+    # The stale summary said "all 17 suites in qnx/Makefile check-asan".
+    # The Makefile's recipe runs 25.  A log that names a different set than
+    # the Makefile describes a campaign that is not the one being claimed.
+    try:
+        expected_suites = fuzz_summary.asan_suites_from_makefile()
+    except Exception as exc:
+        fail("the sanitizer suite list cannot be derived from qnx/Makefile "
+             "(%s), so the archived log's suite list cannot be checked."
+             % exc)
+    try:
+        logged_suites = fuzz_summary.log_suites(log_text)
+    except Exception as exc:
+        fail("%s carries no readable suite list (%s)." % (log_name, exc))
+    if logged_suites != expected_suites:
+        fail("%s names %d suite(s) and qnx/Makefile's `check-asan` recipe "
+             "runs %d: the log and the Makefile disagree. The suite list is "
+             "DERIVED from the Makefile, so a log that names a different set "
+             "describes a campaign that is not the one being claimed.\n"
+             "  log      : %s\n  makefile : %s"
+             % (log_name, len(logged_suites), len(expected_suites),
+                ", ".join(logged_suites), ", ".join(expected_suites)))
+
+    # --- 6. THE FALSE SPLIT CLAIM IS GONE FROM THE ARCHIVE ----------------
+    if re.search(r"\d+\s*/\s*\d+\s+fail-closed", summary_text):
+        fail("%s claims a \"N/N fail-closed\" split for the fuzz campaign. "
+             "The campaign does NOT reject every mutant, and it is not "
+             "supposed to: a byte corruption can land on whitespace and "
+             "leave a perfectly admissible document, so an accept is a "
+             "legitimate outcome. The summary has to report accepts and "
+             "rejects SEPARATELY." % summary_name)
+
+    # --- 7. THE LOG IS THE INPUT THE SUMMARY NAMES -----------------------
+    #
+    # The summary states its own provenance.  If the summary names a
+    # different log, the summary is not derived from the log beside it --
+    # and the re-derivation above would already have caught it.  This half
+    # makes the PROVENANCE legible to a reader, which is the whole point of
+    # carrying the input.
+    m_input = re.search(r"^Input\s*:\s*(\S+)\s*$", summary_text, re.M)
+    if not m_input:
+        fail("%s does not state its own INPUT, so a reader cannot tell which "
+             "campaign log it describes. The rule is that a generated "
+             "artefact that cannot be re-run must carry its own input."
+             % summary_name)
+    if m_input.group(1) != "derived/%s" % log_name:
+        fail("%s names its input as `%s`, but the log beside it is "
+             "`derived/%s`. The summary must name the log it was derived "
+             "from." % (summary_name, m_input.group(1), log_name))
+
+    pass_check("N-20 the archived fuzz summary is what the generator "
+               "produces: docs/evidence/derived holds exactly ONE campaign "
+               "log (%s) and ONE summary (%s), their dates agree with the "
+               "log's own header, the summary is BYTE-FOR-BYTE what "
+               "tools/fuzz_summary.py's `summary_from_log()` re-derives from "
+               "that log, the log carries the fuzz PASS, the sanitizer PASS "
+               "and the sanitized-pipeline AGREEMENT markers, the log's %d "
+               "suite names equal the list DERIVED from qnx/Makefile's "
+               "`check-asan` recipe, the summary states its own input, and "
+               "the summary carries NO \"N/N fail-closed\" claim"
+               % (log_name, summary_name, len(expected_suites)))
+
+
+# ---------------------------------------------------------------------------
+# THE JOIN: THE EVIDENCE INDEX MUST AGREE WITH THE ARCHIVED SUMMARY
+# ---------------------------------------------------------------------------
+#
+# WHY THIS RULE EXISTS, AND WHY IT IS REGISTERED EARLY
+# ----------------------------------------------------
+# Two gates can already see the evidence index:
+#
+#   * `verify_evidence_archive()` proves that the committed index is
+#     BYTE-FOR-BYTE what `tools/capture_evidence.py` produces; and
+#   * `verify_the_archived_fuzz_summary_is_what_the_generator_produces()`
+#     proves that the archived summary is BYTE-FOR-BYTE what
+#     `tools/fuzz_summary.py` derives from the archived campaign log.
+#
+# NEITHER of them compares the two files to EACH OTHER.  So a GENERATOR
+# BUG -- a row that binds the wrong number -- is invisible to both of
+# them: the index is "what the generator produces" and the summary is
+# "what the log produces", and the two can both be perfectly derived and
+# still DISAGREE about what the campaign did.
+#
+# That is not hypothetical.  The index row bound its "N mutants" to the
+# CRASH count, so the committed index read "**0 mutants** through the
+# manifest parser" while the campaign had run 300, and BOTH gates were
+# green: the index was faithfully generated, the summary was faithfully
+# derived, and they still did not describe the same run.
+#
+# So the rule is the JOIN: the index's row must state the SUMMARY's
+# numbers.  It is registered BEFORE `verify_evidence_archive()` on
+# purpose -- `fail()` stops at the first error, so a rule registered
+# later can never be the one that fires on a disagreement, and a rule
+# that can never fire is a rule that proves nothing.
+#
+# THE RULE IS DERIVED, NOT TRANSCRIBED.  The expected numbers come out
+# of the SUMMARY (which the N-20 gate has already proved is what the
+# campaign log says); the observed numbers come out of the INDEX's own
+# row.  Neither side is a literal written into this file.
+
+
+def _fuzz_summary_numbers(summary_text):
+    """The campaign's numbers, read out of the archived summary.
+
+    Returns a dict with `iterations`, the six campaign counters and the
+    sanitizer suite count, or None when the summary does not carry a
+    readable result.
+    """
+    iters = re.search(r"=== MANIFEST FUZZ \((\d+) iterations\) ===",
+                      summary_text)
+    counts = re.search(
+        r"Result: (\d+) crashes, (\d+) accepts, (\d+) rejects, "
+        r"(\d+) timeout\(s\), (\d+) stderr-reported defect\(s\), "
+        r"(\d+) must-reject violation\(s\)\.", summary_text)
+    suites = re.search(r"All (\d+) suites: 0 memory errors", summary_text)
+    if not (iters and counts and suites):
+        return None
+    return {
+        "iterations": int(iters.group(1)),
+        "crashes": int(counts.group(1)),
+        "accepts": int(counts.group(2)),
+        "rejects": int(counts.group(3)),
+        "timeouts": int(counts.group(4)),
+        "stderr_defects": int(counts.group(5)),
+        "must_reject_violations": int(counts.group(6)),
+        "suites": int(suites.group(1)),
+    }
+
+
+def verify_the_evidence_index_agrees_with_the_archived_summary():
+    """The index's fuzz row must state the SUMMARY's numbers.
+
+    The index and the summary are BOTH generated, and each of them is
+    checked against its own generator.  This rule is the JOIN between
+    them: without it, a generator bug in either one produces a file that
+    is perfectly derived and perfectly wrong.
+    """
+    ev = os.path.join(REPO_ROOT, "docs", "evidence")
+    derived = os.path.join(ev, "derived")
+    index_path = os.path.join(ev, "README.md")
+    if not os.path.isdir(derived):
+        fail("docs/evidence/derived does not exist, so the evidence index's "
+             "fuzz row has no archived summary to agree with.")
+    if not os.path.isfile(index_path):
+        fail("docs/evidence/README.md does not exist, so the evidence index "
+             "cannot be joined to the archived summary.")
+
+    summaries = sorted(n for n in os.listdir(derived)
+                       if n.startswith("fuzz-summary-") and n.endswith(".txt"))
+    if len(summaries) != 1:
+        # The "exactly one summary" rule belongs to the N-20 gate, and
+        # duplicating it here would PRE-EMPT that gate's own mutation
+        # (the checker stops at the first error).  With zero or several
+        # summaries the N-20 gate fails in its own words.
+        return
+    summary_name = summaries[0]
+    with io.open(os.path.join(derived, summary_name), encoding="utf-8",
+                 errors="replace") as f:
+        summary_text = f.read()
+    want = _fuzz_summary_numbers(summary_text)
+    if want is None:
+        fail("%s does not carry a readable campaign result (the iteration "
+             "count, the six campaign counters and the sanitizer suite "
+             "count are all required), so the evidence index's fuzz row has "
+             "nothing to agree with." % summary_name)
+
+    with io.open(index_path, encoding="utf-8", errors="replace") as f:
+        index_text = f.read()
+    m_row = re.search(r"^\| \*\*Fuzz / ASan / UBSan campaign\*\* \|(.*)$",
+                      index_text, re.M)
+    if not m_row:
+        fail("docs/evidence/README.md has no `**Fuzz / ASan / UBSan "
+             "campaign**` row, so the index does not report the archived "
+             "campaign at all.")
+    row = m_row.group(1)
+
+    m_mutants = re.search(r"\*\*(\d+) mutants\*\* through the manifest parser",
+                          row)
+    if not m_mutants:
+        fail("docs/evidence/README.md's fuzz row does not state how many "
+             "mutants went through the manifest parser, so the index cannot "
+             "be joined to the archived summary.")
+    if int(m_mutants.group(1)) != want["iterations"]:
+        fail("docs/evidence/README.md's fuzz row says **%s mutants** went "
+             "through the manifest parser, and %s says the campaign ran "
+             "**%d iterations**. The index and the summary are BOTH "
+             "generated, and each is checked against its own generator -- "
+             "but nothing checked them against EACH OTHER, so a row that "
+             "binds the wrong number produces an index that is faithfully "
+             "generated and wrong."
+             % (m_mutants.group(1), summary_name, want["iterations"]))
+
+    m_counts = re.search(
+        r"\*\*(\d+) crashes, (\d+) accepts, (\d+) rejects, "
+        r"(\d+) timeout\(s\), (\d+) stderr-reported defect\(s\), "
+        r"(\d+) must-reject violation\(s\)\*\*", row)
+    if not m_counts:
+        fail("docs/evidence/README.md's fuzz row does not state the six "
+             "campaign counters, so the index cannot be joined to the "
+             "archived summary.")
+    observed = {
+        "crashes": int(m_counts.group(1)),
+        "accepts": int(m_counts.group(2)),
+        "rejects": int(m_counts.group(3)),
+        "timeouts": int(m_counts.group(4)),
+        "stderr_defects": int(m_counts.group(5)),
+        "must_reject_violations": int(m_counts.group(6)),
+    }
+    for key in ("crashes", "accepts", "rejects", "timeouts", "stderr_defects",
+                "must_reject_violations"):
+        if observed[key] != want[key]:
+            fail("docs/evidence/README.md's fuzz row says **%d %s**, and %s "
+                 "says **%d**. The index and the summary must describe the "
+                 "SAME campaign run."
+                 % (observed[key], key, summary_name, want[key]))
+
+    m_suites = re.search(r"Under \*\*(\d+) unit suites\*\*", row)
+    if not m_suites:
+        fail("docs/evidence/README.md's fuzz row does not state how many "
+             "sanitizer unit suites ran, so the index cannot be joined to "
+             "the archived summary.")
+    if int(m_suites.group(1)) != want["suites"]:
+        fail("docs/evidence/README.md's fuzz row says **%s unit suites** "
+             "ran, and %s says **%d**. The index and the summary must "
+             "describe the SAME campaign run."
+             % (m_suites.group(1), summary_name, want["suites"]))
+
+    pass_check("the evidence index and the archived fuzz summary describe the "
+               "SAME campaign run: the index's row states **%d mutants**, "
+               "**%d crashes / %d accepts / %d rejects / %d timeout(s) / %d "
+               "stderr-reported defect(s) / %d must-reject violation(s)** "
+               "and **%d unit suites**, every one of them read back out of "
+               "%s -- so a generator bug in either file cannot produce a "
+               "faithfully-derived and wrong index"
+               % (want["iterations"], want["crashes"], want["accepts"],
+                  want["rejects"], want["timeouts"], want["stderr_defects"],
+                  want["must_reject_violations"], want["suites"], summary_name))
 
 
 # ---------------------------------------------------------------------------
@@ -18680,6 +20242,40 @@ _CLAIM_LINT_PROBES = {
         ("The AI may propose. Only QNX decides.", False),
         ("only a pinned, ability-locked QNX process may write the actuator",
          False),
+    ),
+    # The review's three banned-term rows (H-R22 / G-12).  Each probe
+    # pair is the same shape as the rows above: a CLAIM the pattern must
+    # catch, and an ORDINARY USE the pattern must NOT catch.  A pattern
+    # that matches only the ordinary use is a pattern that has been
+    # switched off without anybody noticing.
+    "CLM-READINESS-CLAIM": (
+        ("LATCH is certification-ready.", True),
+        ("This project is certification ready for deployment.", True),
+        ("GOVERNOR delivers a certification-ready runtime.", True),
+        # A DIFFERENT product's readiness is a different claim.
+        ("QNX OS for Safety 8.0 is certification-ready.", False),
+        # The word alone, with no project, is not a claim about this tree.
+        ("The certification-ready build is still in progress.", False),
+    ),
+    "CLM-SAFETY-STANDARD-CONFORMITY": (
+        ("LATCH conforms to ISO 26262.", True),
+        ("This project is UL 4600 compliant.", True),
+        ("GOVERNOR targets IEC 62304 Class C.", True),
+        # QNX's OWN certified safety product is a fact about a different,
+        # separately licensed product, and it must stay readable.
+        ("QNX OS for Safety 8.0 is certified by TUV Rheinland to ISO 26262 ASIL D.",
+         False),
+        # The standard as VOCABULARY, with no conformity claim.
+        ("The FMEA is written in IEC 61508 / ISO 26262 concepts.", False),
+    ),
+    "CLM-QNX-ONLY-POSSIBLE": (
+        ("This isolation is only possible on QNX.", True),
+        ("The supervisor's guarantee is possible only on QNX.", True),
+        ("LATCH requires that envelope be only possible on QNX.", True),
+        # A QUOTATION of the phrase inside a removal instruction is not a
+        # claim, and the sprint ledger quotes it verbatim.
+        ("Remove the phrase only possible on QNX everywhere.", False),
+        ("The phrase 'only possible on QNX' appears in the review.", False),
     ),
 }
 
@@ -19047,6 +20643,216 @@ def _slog_call_arguments(code: str, callee: str):
     if m is None:
         return None
     return _c_call_arguments(code, m.end() - 1)
+
+
+def verify_guest_disk_provenance_is_checked():
+    """The guest asset disk is checked for FRESHNESS, not for EXISTENCE.
+
+    THE DEFECT THIS CLOSES
+    ----------------------
+    `qnx/Makefile`'s `check-guest-disk` used to test that the disk image
+    FILE EXISTED.  An existence check cannot tell a fresh disk from a
+    stale one, and a stale disk is a silent lie: the on-target run boots,
+    the guest mounts the disk, the inference program inside it is the one
+    that was built BEFORE the last source change, and every transcript
+    the run produces describes code that is no longer in the tree.
+
+    That was not hypothetical on 2026-12-03: the disk in `build/` embedded
+    an inference binary from 2026-11-26, while `guest/latch_infer.cpp`
+    had changed on 2026-11-30 (commit `53694ab`) -- and the existence
+    check was green.
+
+    THE RULE
+    --------
+    A generated artefact that cannot be re-run must carry its own inputs
+    (the rule the evidence archive already follows).  So the disk carries
+    a PROVENANCE STAMP inside the image, and the gate compares that stamp
+    against the CURRENT model, the CURRENT inference binary, and the
+    inference program's CURRENT sources.
+
+    WHY THE SOURCES ARE IN THE STAMP
+    ---------------------------------
+    A source edit that has NOT been rebuilt leaves the binary's own bytes
+    unchanged, so a digest of the binary alone cannot see it.  A digest
+    of the SOURCES can -- and that is the case the binary digest misses.
+
+    THE GATE IS IN TWO HALVES, AND BOTH ARE NEEDED
+    ----------------------------------------------
+    The BEHAVIOURAL half exercises the shipped tool's own comparison: a
+    stamp that names a different model, a different inference binary or a
+    different source digest must be REFUSED, each with its own named
+    reason, and a malformed stamp must be a refusal rather than a
+    best-effort read.  The STRUCTURAL half reads the Makefile and the
+    build script, so a recipe that goes back to asking only "does the
+    file exist?" fails the build even though the tool is still correct.
+    """
+    sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+    import guest_disk_provenance as _gdp
+
+    tool_path = os.path.join(REPO_ROOT, "tools", "guest_disk_provenance.py")
+    script_path = os.path.join(REPO_ROOT, "tools", "build_guest_disk.sh")
+    makefile_path = os.path.join(REPO_ROOT, "qnx", "Makefile")
+    for p in (tool_path, script_path, makefile_path):
+        if not os.path.isfile(p):
+            fail("Required artifact missing: %s" % p)
+
+    # ------------------------------------------------------------------
+    # 1. THE BEHAVIOURAL HALF: the shipped tool must REFUSE a stale disk.
+    # ------------------------------------------------------------------
+    #
+    # The fixtures are TINY: a fake model and a fake inference binary.
+    # What is under test is the COMPARISON, not the disk.
+    scratch = tempfile.mkdtemp(prefix="latch-guest-disk-prov-")
+    try:
+        model_path = os.path.join(scratch, "model.gguf")
+        infer_path = os.path.join(scratch, "latch_infer")
+        with open(model_path, "wb") as handle:
+            handle.write(b"FAKE MODEL\n")
+        with open(infer_path, "wb") as handle:
+            handle.write(b"FAKE INFERENCE BINARY\n")
+
+        try:
+            fresh = _gdp.compute_stamp(model_path, infer_path)
+        except _gdp.ProvenanceError as exc:
+            fail("tools/guest_disk_provenance.py could not derive a "
+                 "provenance stamp for a model and an inference binary that "
+                 "both exist: %s" % exc)
+
+        problems = _gdp.compare_stamp(fresh, model_path, infer_path)
+        if problems:
+            fail("tools/guest_disk_provenance.py REFUSES a disk that was "
+                 "built from the current model and the current inference "
+                 "binary: %s. A gate that refuses a good disk is a gate "
+                 "everybody turns off." % "; ".join(problems))
+
+        # (a) A DIFFERENT inference binary.
+        stale_infer = dict(fresh)
+        stale_infer["infer_sha256"] = "0" * 64
+        problems = _gdp.compare_stamp(stale_infer, model_path, infer_path)
+        if not any("inference binary" in p for p in problems):
+            fail("tools/guest_disk_provenance.py does not notice that the "
+                 "disk embeds a DIFFERENT inference binary. The disk and "
+                 "the binary are compared by digest, and a digest that is "
+                 "not compared is a digest that proves nothing.")
+
+        # (b) A DIFFERENT language model.
+        stale_model = dict(fresh)
+        stale_model["model_sha256"] = "1" * 64
+        problems = _gdp.compare_stamp(stale_model, model_path, infer_path)
+        if not any("language model" in p for p in problems):
+            fail("tools/guest_disk_provenance.py does not notice that the "
+                 "disk was built from a DIFFERENT language model.")
+
+        # (c) DIFFERENT SOURCES -- the case the binary's own digest
+        #     cannot see, because an unbuilt edit leaves the binary's
+        #     bytes unchanged.
+        stale_sources = dict(fresh)
+        stale_sources["infer_source_sha256"] = "2" * 64
+        problems = _gdp.compare_stamp(stale_sources, model_path, infer_path)
+        if not any("SOURCES" in p for p in problems):
+            fail("tools/guest_disk_provenance.py does not notice that the "
+                 "inference program's SOURCES have changed since the disk "
+                 "was built. That is the exact case an existence-only "
+                 "check misses AND a binary digest misses: the edit has "
+                 "not been rebuilt, so the binary's bytes are unchanged.")
+
+        # (d) A MALFORMED stamp is a REFUSAL, never a best-effort read.
+        malformed = {
+            "missing a key": _gdp.format_stamp(fresh).replace(
+                "infer_sha256=%s\n" % fresh["infer_sha256"], ""),
+            "an unknown key": _gdp.format_stamp(fresh) + "extra_key=1\n",
+            "a wrong format tag": _gdp.format_stamp(fresh).replace(
+                _gdp.STAMP_FORMAT, "some-other-format-v9"),
+            "a digest that is not a digest": _gdp.format_stamp(fresh).replace(
+                fresh["infer_sha256"], "not-a-digest"),
+            "a size that is not a size": _gdp.format_stamp(fresh).replace(
+                "infer_size=%s" % fresh["infer_size"], "infer_size=big"),
+        }
+        for what, text in malformed.items():
+            try:
+                _gdp.parse_stamp(text)
+            except _gdp.ProvenanceError:
+                continue
+            fail("tools/guest_disk_provenance.py ACCEPTS a provenance stamp "
+                 "with %s. A stamp that is read best-effort is a stamp that "
+                 "can be made to say whatever the reader wants." % what)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+    # ------------------------------------------------------------------
+    # 2. THE STRUCTURAL HALF: the Makefile must ASK the question.
+    # ------------------------------------------------------------------
+    #
+    # The tool can be perfect and the gate can still be an existence
+    # check, if the recipe never calls it.  So the recipe is read.
+    with io.open(makefile_path, encoding="utf-8", errors="replace") as f:
+        makefile_text = f.read()
+    _rules, recipes, _variables = parse_makefile(makefile_text)
+    for target in ("check-guest-disk", "check-guest-disk-attack"):
+        lines = recipes.get(target)
+        if not lines:
+            fail("qnx/Makefile has no recipe for `%s`, so the guest asset "
+                 "disk is never checked at all." % target)
+        body = strip_comments("\n".join(lines))
+        if "guest_disk_provenance.py" not in body:
+            fail("qnx/Makefile's `%s` recipe does not call "
+                 "`tools/guest_disk_provenance.py`, so it cannot tell a fresh "
+                 "disk from a stale one. The disk embeds the language model "
+                 "and the inference binary, and both change." % target)
+        for option in ("--image", "--model", "--infer"):
+            if option not in body:
+                fail("qnx/Makefile's `%s` recipe does not pass `%s` to the "
+                     "provenance check, so it is not comparing the disk "
+                     "against the current tree." % (target, option))
+
+    # ------------------------------------------------------------------
+    # 3. The BUILD SCRIPT must put the stamp INTO the image.
+    # ------------------------------------------------------------------
+    #
+    # A stamp that is written next to the image can be separated from it;
+    # a stamp that is INSIDE the image travels with the artefact the
+    # guest actually mounts.
+    with io.open(script_path, encoding="utf-8", errors="replace") as f:
+        script_text = f.read()
+
+    def _tool_call(subcommand):
+        """The text of the tool's `<subcommand>` call in the build script."""
+        for m in re.finditer(r"guest_disk_provenance\.py\"?\s+%s\b"
+                             % re.escape(subcommand), script_text):
+            return script_text[m.start():m.start() + 600]
+        return None
+
+    stamp_call = _tool_call("stamp")
+    if stamp_call is None:
+        fail("tools/build_guest_disk.sh does not ask "
+             "`tools/guest_disk_provenance.py` for a stamp, so the disk it "
+             "builds carries no provenance and the freshness check has "
+             "nothing to compare.")
+    if "--out" not in stamp_call or "$TMP/root/" not in stamp_call:
+        fail("tools/build_guest_disk.sh does not write the provenance stamp "
+             "into the image's STAGING directory (`$TMP/root/`), so the "
+             "stamp does not travel with the artefact the guest mounts. A "
+             "stamp beside the image can be separated from it; a stamp "
+             "inside it cannot.")
+    if _gdp.STAMP_BASENAME not in stamp_call:
+        fail("tools/build_guest_disk.sh writes its provenance stamp under a "
+             "name other than /%s, so the tool cannot read it back out of "
+             "the image." % _gdp.STAMP_BASENAME)
+
+    show_call = _tool_call("show")
+    if show_call is None or "--image" not in show_call:
+        fail("tools/build_guest_disk.sh never READS the provenance stamp "
+             "back out of the image it just built, so a stamp that is "
+             "installed but unreadable would only be discovered when the "
+             "gate refuses a perfectly good disk.")
+
+    pass_check("The guest asset disk is checked for FRESHNESS, not for "
+               "EXISTENCE: the disk carries a provenance stamp INSIDE the "
+               "image, the shipped tool refuses a disk built from a "
+               "different model, a different inference binary or different "
+               "inference sources, a malformed stamp is a refusal rather "
+               "than a best-effort read, and qnx/Makefile's two disk "
+               "recipes actually ask the question")
 
 
 def verify_slog_diagnostics_are_bounded():

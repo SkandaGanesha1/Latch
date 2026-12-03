@@ -59,10 +59,33 @@ land on whitespace and leave a perfectly admissible document, so:
     verdict on a second run, and a REJECT under a wrong sidecar), so an
     "accept" cannot be an artefact of a broken harness.
 
-The counts are reported separately — crashes, accepts, rejects, and
-must-reject violations — because a single "fail-closed rejects" number
-cannot distinguish "the parser refused everything" from "the parser
-refused everything for the wrong reason".
+The counts are reported separately — crashes, accepts, rejects, timeouts,
+stderr-reported defects, and must-reject violations — because a single
+"fail-closed rejects" number cannot distinguish "the parser refused
+everything" from "the parser refused everything for the wrong reason".
+
+THREE THINGS THIS HARNESS NOW BOUNDS AND SCANS
+-----------------------------------------------
+A campaign that only reads the exit status has two holes in it, and both
+were open until 2026-12-02:
+
+  1. **A PARSER THAT HANGS.**  A single run had no bound, so one infinite
+     loop in the parser turned a 300-iteration campaign into an unbounded
+     one.  Every run is now bounded, and a run that overruns the bound is
+     reported as a TIMEOUT and fails the campaign.
+
+  2. **A DEFECT THAT REPORTS ITSELF ON STDERR AND EXITS 0.**  That is an
+     ACCEPT to a campaign that only reads the exit status.  The stderr is
+     now scanned for the sanitizer, signal and assertion markers, and a
+     run that reported one is a FAILURE whatever its exit status says.
+
+  3. **A DOCUMENT THAT SAYS "300/300 FAIL-CLOSED".**  The campaign's own
+     output is the authority: it reports the real split (accepts,
+     rejects, crashes, timeouts, violations), and the shipped summary
+     quotes those numbers rather than a single "all rejected" figure.  A
+     byte corruption that lands on whitespace leaves the document
+     admissible, so an accept is a legitimate outcome -- and a summary
+     that claims otherwise is a claim the tool's own output contradicts.
 """
 
 from __future__ import annotations
@@ -105,6 +128,37 @@ MUST_REJECT = frozenset({
     "missing_keys",
     "boundary_values",
 })
+
+
+# ---------------------------------------------------------------------------
+# THE LIVENESS BOUND.
+# ---------------------------------------------------------------------------
+# A single run is bounded, because a parser that hangs hangs the campaign
+# forever.  The bound is generous enough that it cannot fire on a merely
+# loaded host -- a manifest verification is a file read and a parse, and it
+# takes milliseconds -- and tight enough that a hang is reported in
+# seconds rather than hours.
+FUZZ_RUN_TIMEOUT_SECONDS = 30
+
+# The exit status a TIMED-OUT run is reported with.  It is deliberately
+# POSITIVE and deliberately not 0: a timeout must never be mistaken for an
+# accept, and it must never be mistaken for a signal either, because the
+# campaign reports a timeout by NAME.
+TIMEOUT_RETURNCODE = 124
+
+
+class TimedOutProcess(subprocess.CompletedProcess):
+    """A run that overran its bound.
+
+    It is a `CompletedProcess` so every caller keeps working with the
+    shape it already expects, and it carries ONE extra attribute: the
+    `timed_out` flag.  The flag is what `classify()` reads FIRST, because
+    a timeout has to be reported by NAME -- as a signal it would be
+    miscounted as a memory-safety crash, and as a rejection it would be
+    counted as the parser having done the right thing.
+    """
+
+    timed_out = True
 
 
 def fuzz_must_reject_violation(strategy: str, verdict: str) -> Optional[str]:
@@ -162,21 +216,124 @@ def write_wrong_sidecar(manifest_path: pathlib.Path) -> pathlib.Path:
 
 
 def run_verify(latchctl: pathlib.Path, manifest_path: pathlib.Path) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [str(latchctl), "manifest-verify", str(manifest_path)],
-        capture_output=True,
-        text=False,
-    )
+    """Run `latchctl manifest-verify` ONCE, with a BOUND.
+
+    THE BOUND IS LOAD-BEARING.  A parser that hangs hangs the campaign
+    forever: there is no iteration limit on a single run, so one infinite
+    loop in the parser turns a 300-iteration campaign into an unbounded
+    one, and a campaign that never finishes proves nothing at all.  The
+    review's own Fix for this finding names it: *"Assert expected reject,
+    scan stderr for sanitizer/signals/timeouts."*
+
+    A run that overruns the bound is killed and reported as a TIMEOUT, not
+    as a crash -- "the parser refused the document" and "the parser never
+    came back" are different results, and the campaign must be able to say
+    which happened.
+    """
+    try:
+        return subprocess.run(
+            [str(latchctl), "manifest-verify", str(manifest_path)],
+            capture_output=True,
+            text=False,
+            timeout=FUZZ_RUN_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        return TimedOutProcess(
+            args=[str(latchctl), "manifest-verify", str(manifest_path)],
+            returncode=TIMEOUT_RETURNCODE,
+            stdout=exc.stdout or b"",
+            stderr=(exc.stderr or b"") + (
+                b"\n[FUZZ] the run exceeded the %d s bound and was killed\n"
+                % FUZZ_RUN_TIMEOUT_SECONDS),
+        )
+
+
+# ---------------------------------------------------------------------------
+# THE SANITIZER / SIGNAL MARKERS, IN DATA.
+# ---------------------------------------------------------------------------
+# A defect that reports itself on STDERR and exits 0 is, to a campaign that
+# only looks at the exit status, an ACCEPT.  That is the half of the
+# review's finding that the MUST_REJECT classification alone does not
+# cover, and it is why the markers are a list rather than a substring
+# test: "runtime error:" is UBSan, "AddressSanitizer" is ASan, and the
+# SIGSEGV/SIGABRT lines are what a killed process leaves behind.
+SANITIZER_MARKERS = (
+    "runtime error:",
+    "AddressSanitizer",
+    "addresssanitizer",
+    "UndefinedBehaviorSanitizer",
+    "LeakSanitizer",
+    "MemorySanitizer",
+    "stack-buffer-overflow",
+    "heap-buffer-overflow",
+    "use-after-free",
+    "SEGV on unknown address",
+    "==ERROR:",
+    "SUMMARY: ",
+)
+
+SIGNAL_MARKERS = (
+    "Segmentation fault",
+    "SIGSEGV",
+    "SIGABRT",
+    "SIGBUS",
+    "core dumped",
+    "Assertion `",
+    "assertion failed",
+    "stack smashing detected",
+)
+
+
+def stderr_says_defect(proc: subprocess.CompletedProcess) -> str | None:
+    """What does the run's STDERR say, if anything?
+
+    Returns the marker that proves the process reported a defect, or None.
+    The text is decoded leniently: the parser's own output is not
+    guaranteed to be UTF-8, and a decoding failure must not hide the
+    marker that was in the bytes.
+    """
+    raw = proc.stderr or b""
+    if isinstance(raw, str):
+        text = raw
+    else:
+        text = raw.decode("utf-8", "replace")
+    for marker in SANITIZER_MARKERS:
+        if marker in text:
+            return marker
+    for marker in SIGNAL_MARKERS:
+        if marker in text:
+            return marker
+    return None
 
 
 def classify(proc: subprocess.CompletedProcess) -> str:
-    """Turn an exit status into a verdict the campaign can count.
+    """Turn a run into a verdict the campaign can count.
 
     A NEGATIVE exit status is a signal: the process was killed by it, and
     that is a memory-safety defect.  It is counted separately from a
     rejection, because "the parser refused the document" and "the parser
     died on the document" are completely different results.
+
+    Three verdicts were added with the review's Fix:
+
+      * **timeout** -- the run did not finish inside its bound.  The
+        parser hung, which is a fail-closed defect in the only sense that
+        matters to a watchdog: it never returned an answer at all;
+      * **sanitizer** -- the run reported a sanitizer diagnostic, a
+        signal, or an assertion on STDERR.  A sanitizer report with a
+        zero exit status is an ACCEPT to a campaign that only reads the
+        exit status, and that is exactly the hole this closes;
+      * **signal** -- the run died on a signal that it reported itself.
+
+    The STDERR scan comes BEFORE the exit-status reading, because a
+    process that prints "runtime error:" and exits 0 has failed, whatever
+    its exit status says.
     """
+    if getattr(proc, "timed_out", False):
+        return "timeout"
+    marker = stderr_says_defect(proc)
+    if marker is not None:
+        return "sanitizer" if marker in SANITIZER_MARKERS else "signal"
     if proc.returncode < 0:
         return "crash"
     if proc.returncode == 0:
@@ -238,6 +395,8 @@ def run_fuzz_campaign(iterations: int = 500, seed: int = 42) -> int:
     crashes = 0
     accepts = 0
     rejects = 0
+    timeouts = 0
+    sanitizer_reports = 0
     violations: List[str] = []
     control_failures: List[str] = []
 
@@ -317,6 +476,38 @@ def run_fuzz_campaign(iterations: int = 500, seed: int = 42) -> int:
                       f"(strategy {strategy}, signal {-proc.returncode})!")
                 continue
 
+            if verdict == "timeout":
+                # A parser that never returns an answer has failed in the
+                # only sense that matters to a watchdog, and the campaign
+                # STOPS here: one hang is unambiguous, and 299 more
+                # iterations cannot make it less so.
+                timeouts += 1
+                violations.append(
+                    f"iteration {i} (strategy {strategy}): the parser did not "
+                    f"finish within {FUZZ_RUN_TIMEOUT_SECONDS} s and was "
+                    "killed, so the fail-closed guarantee does not cover "
+                    "liveness"
+                )
+                print(f"[FATAL] {violations[-1]}")
+                break
+
+            if verdict in ("sanitizer", "signal"):
+                # The run REPORTED a defect on stderr.  A sanitizer
+                # diagnostic with a zero exit status is an ACCEPT to a
+                # campaign that only reads the exit status, and that is
+                # the hole the stderr scan closes.
+                sanitizer_reports += 1
+                marker = stderr_says_defect(proc)
+                violations.append(
+                    f"iteration {i} (strategy {strategy}): the run reported "
+                    f"{marker!r} on stderr (verdict {verdict}, exit "
+                    f"{proc.returncode}), so it FAILED even though its exit "
+                    "status said otherwise"
+                )
+                print(f"[FATAL] {violations[-1]}")
+                print((proc.stderr or b"").decode("utf-8", "replace"))
+                continue
+
             if verdict == "accept":
                 accepts += 1
                 violation = fuzz_must_reject_violation(strategy, verdict)
@@ -350,13 +541,25 @@ def run_fuzz_campaign(iterations: int = 500, seed: int = 42) -> int:
 
     print(f"[FUZZ] Completed {iterations} fuzzing runs: "
           f"{crashes} crashes, {accepts} accepts, {rejects} rejects, "
-          f"{len(violations)} must-reject violation(s).")
+          f"{timeouts} timeout(s), {sanitizer_reports} stderr-reported "
+          f"defect(s), {len(violations)} must-reject violation(s).")
 
     if control_failures:
         for item in control_failures:
             print(f"[FATAL] {item}")
         print("[FUZZ FAIL] the harness's own controls failed, so the campaign "
               "proves nothing.")
+        return 1
+
+    if timeouts > 0:
+        print("[FUZZ FAIL] a mutant made the parser HANG -- the fail-closed "
+              "guarantee does not cover liveness.")
+        return 1
+
+    if sanitizer_reports > 0:
+        print("[FUZZ FAIL] a mutant made the parser REPORT A DEFECT on "
+              "stderr -- a sanitizer diagnostic or a signal, whatever its "
+              "exit status said.")
         return 1
 
     if crashes > 0:

@@ -20,7 +20,65 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from capture_evidence import guest_suite_frames  # noqa: E402
+from capture_evidence import guest_suite_frames, starvation_diagnosis  # noqa: E402
+
+
+def report_failure(text: str, headline: str) -> int:
+    """A FAILURE MUST SAY WHY, AND THE REPOSITORY ALREADY KNOWS HOW.
+
+    `capture_evidence.starvation_diagnosis()` is the tree's OWN function for
+    telling two failures apart:
+
+      * THE HOST STARVED THE SUPERVISOR -- the supervisor's worst decision
+        latency was longer than the signed dead-man window, so the WATCHDOG
+        fired on the host's scheduling latency, the plant was retracted, and
+        every later frame became a spurious RATE veto.  That is a
+        MEASUREMENT-ENVIRONMENT condition, not a defect in LATCH, and the
+        fix is to measure on a host that is not saturated;
+      * THE GUEST MISBEHAVED -- the decision latency stayed inside the
+        window, so the dead-man did not expire on its own and the frames
+        really did not arrive as the guest policy designs them.  That IS a
+        defect, and it must be fixed.
+
+    Calling the second one the first is how a perfectly good supervisor gets
+    "fixed" into a bad one, so the harness must not leave the choice to the
+    reader.
+
+    MEASURED 2026-12-02: this harness failed on a saturated host with a
+    worst decision latency of 3 159 488 ns against the signed 2 000 000 ns
+    window, and reported it as a plain "FAILED assertions" with no
+    attribution at all -- so the first thing a reader did was go hunting for
+    a defect in a supervisor that was correct.
+
+    EVERY failure path goes through here, not only the assertion block: a
+    host-starved run can also die earlier than the assertions -- at the
+    "the guest's suite did not arrive" wait, or at the writer handoff -- and
+    those two are the SAME environment condition wearing a different hat.
+    A diagnosis that only appears on one of the three paths is a diagnosis
+    a reader is still left to guess about on the other two.
+    """
+    try:
+        diagnosis = starvation_diagnosis(text)
+    except Exception as exc:                                          # noqa: BLE001
+        diagnosis = ("the diagnosis could not be computed (%s), so the cause "
+                     "cannot be attributed to the host or to the guest." % exc)
+    print("\n%s" % headline, file=sys.stderr)
+    print()
+    print("DIAGNOSIS: %s" % diagnosis)
+    print()
+    print("WHAT TO DO WITH IT:", file=sys.stderr)
+    if diagnosis.startswith("THE HOST STARVED THE SUPERVISOR"):
+        print("  This is an ENVIRONMENT condition, not a defect in LATCH.  "
+              "Re-run on a host that is not saturated, and pin the QEMU "
+              "process (e.g. `taskset -c 3,4,6,7,9,11 "
+              "qemu-system-aarch64 ...`).", file=sys.stderr)
+    elif diagnosis.startswith("The guest's frames did not arrive"):
+        print("  This is a real defect in the GUEST's frame stream, and it "
+              "must be fixed in the guest policy.", file=sys.stderr)
+    else:
+        print("  The cause could not be attributed automatically; read the "
+              "transcript before changing any code.", file=sys.stderr)
+    return 1
 
 
 def main() -> int:
@@ -78,8 +136,12 @@ def main() -> int:
 
     try:
         if not read_for(25.0, stop_on=b"# "):
-            print("\nERROR: Timed out waiting for QNX ksh prompt.", file=sys.stderr)
-            return 1
+            # A host too busy to boot QNX is the SAME environment condition
+            # as a host too busy to run the supervisor's decision thread,
+            # so it gets the same diagnosis rather than a bare error.
+            return report_failure(
+                buf.decode("utf-8", errors="replace"),
+                "ERROR: Timed out waiting for QNX ksh prompt.")
 
         # Wait for the Linux 6.12 guest to boot and emit its suite under
         # QEMU TCG. The suite size is read from the guest policy's own
@@ -102,9 +164,10 @@ def main() -> int:
                 break
             read_for(3.0)
         if received < suite_frames:
-            print("\nERROR: the guest's suite did not arrive (%d of %d frames)."
-                  % (received, suite_frames), file=sys.stderr)
-            return 1
+            return report_failure(
+                buf.decode("utf-8", errors="replace"),
+                "ERROR: the guest's suite did not arrive (%d of %d frames)."
+                % (received, suite_frames))
 
         # Preserve guest counters BEFORE a new writer session. The ingest
         # process owns the exclusive writer OCB even after the guest stops
@@ -148,10 +211,10 @@ def main() -> int:
                 handoff = True
                 break
         if not handoff:
-            print("\nERROR: the supervisor still holds the exclusive proposal "
-                  "writer after the guest teardown; the handoff did not happen.",
-                  file=sys.stderr)
-            return 1
+            return report_failure(
+                buf.decode("utf-8", errors="replace"),
+                "ERROR: the supervisor still holds the exclusive proposal "
+                "writer after the guest teardown; the handoff did not happen.")
 
         verify_mark = len(buf)
         os.write(master_fd, b"echo start > /dev/shmem/latch_verify_trigger\n")
@@ -194,8 +257,9 @@ def main() -> int:
 
         print("\n=== QEMU AArch64 Verification Summary ===")
         if failed:
-            print("FAILED assertions:", ", ".join(failed), file=sys.stderr)
-            return 1
+            return report_failure(
+                text,
+                "FAILED assertions: %s" % ", ".join(failed))
         print("PASS: All QEMU AArch64 virt QNX 8.0 + QVM + Linux 6.12 assertions verified.")
         return 0
     finally:

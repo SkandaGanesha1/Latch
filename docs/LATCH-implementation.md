@@ -10,7 +10,7 @@
 
 ## 1. End-to-End System Architecture
 
-LATCH (**Last Authority for Trusted Control Handoff**) is a high-assurance Simplex Architecture supervisory framework engineered natively for QNX Neutrino RTOS 8.0.0. It provides mathematical and runtime safety guarantees for untrusted high-performance (HP) guest control policies operating under virtualization (e.g., Linux guest under QNX Hypervisor 8.0) or unprivileged POSIX userspace.
+LATCH (**Last Authority for Trusted Control Handoff**) is a Simplex-style supervisory prototype for QNX Neutrino RTOS 8.0.0. It checks proposals from untrusted high-performance (HP) guest control policies operating under virtualization (e.g., Linux guest under QNX Hypervisor 8.0) or unprivileged POSIX userspace. Its tests do not establish a safety guarantee for a physical system.
 
 ```text
 +---------------------------------------------------------------------------------------+
@@ -26,7 +26,7 @@ LATCH (**Last Authority for Trusted Control Handoff**) is a high-assurance Simpl
 |  QNX 8.0 INGESTION BRIDGE (`latch-ingest`)                                            |
 |  - Reads wire proposals from standard input                                           |
 |  - Validates wire framing, kind codes (0..3), and 28-byte CRC-32                      |
-|  - Performs zero-copy unbuffered writes to `/dev/latch/proposal`                      |
+|  - Writes proposals to `/dev/latch/proposal`; the resource manager reads the message |
 |  - Translates 32-byte wire v2 into 56-byte LPR2 IPC proposal structure                |
 +---------------------------------------------------------------------------------------+
                                           |
@@ -218,16 +218,16 @@ To eliminate non-deterministic floating-point conversions inside the safety micr
 $$
 u_{\text{canonical}} = \frac{u_{\text{raw}} \cdot N_i}{D_i}
 $$
-where $(N_i, D_i)$ is declared in the signed manifest's `governor.units` dictionary. If `unit_id` is unknown or undeclared, the proposal is rejected fail-closed with `LATCH_FAULT_UNIT` (bit 12, `0x1000`).
+where $(N_i, D_i)$ is declared in the manifest's `governor.units` dictionary. If `unit_id` is unknown or undeclared, the proposal is rejected fail-closed with `LATCH_FAULT_UNIT` (bit 12, `0x1000`).
 
-The two signed contracts declare these exact rationals — all conversion is exact 64-bit integer arithmetic, and a non-integral remainder, a zero denominator, or an overflow is rejected fail-closed with `LATCH_FAULT_UNIT` (proven by `gov_gate_precheck_test.c`: raw `100` under the servo's `1/57` scale has a remainder and is rejected; raw `37000` under `1/1000` converts to exactly `37`):
+The two contracts declare these exact rationals — all conversion is exact 64-bit integer arithmetic, and a non-integral remainder, a zero denominator, or an overflow is rejected fail-closed with `LATCH_FAULT_UNIT` (tested by `gov_gate_precheck_test.c`: raw `100` under the servo's `1/57` scale has a remainder and is rejected; raw `37000` under `1/1000` converts to exactly `37`):
 
 | Contract | `unit_id=1` (canonical) | `unit_id=2` | `unit_id=3` |
 |---|---|---|---|
 | `governor_servo.manifest` | `mrad` | ×1/57 — milli-degree-scale raw → `mrad` (1 mrad = 57.2958 mdeg; `57` is the declared integer stand-in) | ×1/1000 — µrad-scale raw → `mrad` (attack A1 phase 4: `37000 → 37`) |
 | `syringe_governor.manifest` | `µL` | ×1000/1 — mL-scale raw → `µL` (raw `50` → `50000`) | ×1/1000 — nL-scale raw → `µL` |
 
-Every ratio lives only in the signed manifest: no unit conversion factor is a C literal, and the command's magnitude is never used to guess a unit.
+Every ratio lives only in the manifest: no unit conversion factor is a C literal, and the command's magnitude is never used to guess a unit.
 
 #### 2. Token-Bucket Rate Burst Smoother
 To defend against velocity flood attacks ($A2$), the precheck gate maintains a discrete leaky token bucket:
@@ -240,14 +240,14 @@ $$
 If $\text{Cost} > b_k$, the burst exceeds available tokens. The proposal is clamped to $v_{\text{max}}$ and flags `LATCH_FAULT_RATE` (bit 7, `0x0080`).
 
 #### 3. Confidence Contraction (Q8 Arithmetic)
-When an agent reports lower certainty ($c_{Q8} < 255$), the precheck floors the reported value at the contract's `ladder.min_confidence_q8` (128 in both signed contracts — the historical Q8 half-scale floor; the key is required, range 1–255) and contracts the *motion* envelope:
+When an agent reports lower certainty ($c_{Q8} < 255$), the precheck floors the reported value at the contract's `ladder.min_confidence_q8` (128 in both contracts — the historical Q8 half-scale floor; the key is required, range 1–255) and contracts the *motion* envelope:
 $$
 \text{scale} = \frac{\max(c_{Q8},\ \text{min\_confidence\_q8})}{256}
 $$
 $$
 v_{\text{effective}} = \lfloor v_{\text{max}} \cdot \text{scale} \rfloor, \quad a_{\text{effective}} = \lfloor a_{\text{max}} \cdot \text{scale} \rfloor
 $$
-Maximum slew velocity and acceleration limits contract proportionally; an active `SHRINK_REQ` takes the minimum of its own value and the confidence-scaled value. **Keep-out intervals do not move** — they stay at their signed manifest bounds and are re-validated against every applied step, so a low-confidence proposal can never tunnel through them.
+Maximum slew velocity and acceleration limits contract proportionally; an active `SHRINK_REQ` takes the minimum of its own value and the confidence-scaled value. **Keep-out intervals do not move** — they remain at their manifest bounds and are checked against applied steps.
 
 #### 4. Cumulative DOSE Limit Check (Medical Syringe Mode)
 In infusion contracts, precheck computes the delivered volume step $\Delta V$:
@@ -359,13 +359,13 @@ $$
 $$
 H_k = \text{SHA-256}\left(H_{k-1} \mathbin{\Vert} \text{EventBytes}_k\right)
 $$
-Any post-incident tampering (event deletion, modification of actuator angles, or reordering) breaks the rolling hash chain. Offline verification via `gov_replay.py` instantly pinpoints the exact compromised record index.
+An unkeyed hash chain can reveal changes relative to an independently retained trusted checkpoint. It does not authenticate the records or prevent someone who can replace the records and checkpoint from recomputing the chain. Offline replay checks consistency of the exported records; it cannot establish their origin by itself.
 
 ---
 
 ## 6. Multi-Plant Contracts: Servo Gripper vs. Syringe Pump
 
-LATCH enforces strict zero-hardcoding. All parameters, constraints, and hardware calibrations are loaded from signed, SHA-256 attested JSON manifests.
+The plant contracts carry parameters, constraints, and hardware calibration in JSON manifests. The loader compares each manifest with a SHA-256 sidecar. This unkeyed digest detects a mismatch but is not a digital signature or proof of origin: an attacker able to replace both files can recompute it. Protect the manifest and sidecar through the deployment's trusted storage and update process.
 
 | Architectural Parameter | Robotic Servo (`qnx/latch.manifest`) | Syringe Infusion Pump (`qnx/contracts/syringe_pump_bolus.manifest`) |
 | :--- | :--- | :--- |
@@ -385,7 +385,7 @@ Both contracts validate with 100% cryptographic integrity using native NIST FIPS
 ### 6.1 The Attested Contracts — every one of them, with its digest
 
 The table above carries the two schema-2 plant contracts.  The repository
-ships **five** signed contracts, and every one of them is attested here,
+ships **five** contracts, and every digest is recorded here,
 in the README and in the SBOM.  The digests below are computed from the
 files; `tools/consistency_check.py` re-derives them and fails the build if
 a document quotes a digest that the file no longer has.

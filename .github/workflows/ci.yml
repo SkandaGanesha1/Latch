@@ -541,6 +541,11 @@ jobs:
           grep -q "HOMEOSTAT_SCENARIO_C" docs/evidence/governor/homeostat-runtime-proof.txt
           grep -q "HOMEOSTAT_SCENARIO_D" docs/evidence/governor/homeostat-runtime-proof.txt
           grep -q "HOMEOSTAT_NEGATIVE" docs/evidence/governor/homeostat-runtime-proof.txt
+          # Scenario E drives the loop with the SHIPPED contract's OWN
+          # thresholds, so the thresholds a judge reads in
+          # qnx/contracts/homeostat_servo.manifest are the thresholds that
+          # actually ran.
+          grep -q "HOMEOSTAT_SCENARIO_E" docs/evidence/governor/homeostat-runtime-proof.txt
           # The dedicated signed contract must still attest.
           ./qnx/build/host-sim/latchctl manifest-verify qnx/contracts/homeostat_servo.manifest
           LATCH_CI_STEP_EOF

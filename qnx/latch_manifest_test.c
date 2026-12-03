@@ -563,6 +563,39 @@ int main(void) {
     expect_rejected("an axis with inverted bounds (min > max)",
         mutate("\"min\": -1000, \"max\": 1000", "\"min\": 1000, \"max\": -1000"));
 
+    /* A ZERO span is INADMISSIBLE too, and it is a DIFFERENT defect from
+     * an inverted axis: `min == max` is an ORDERED pair, so the old
+     * `min > max` test let it through, and the review's own Fix for this
+     * finding asks for `max <= min` to be rejected.  An axis with no
+     * travel at all does not describe a plant -- and because the
+     * supervisor derives the actuation scale from the axis's two HALVES
+     * separately, a zero-span axis produces a scale built from one half
+     * of the axis and one half of the envelope, which is a calibration
+     * that matches no consistent description of anything. */
+    expect_rejected("an axis with a zero span (min == max)",
+        mutate("\"min\": -1000, \"max\": 1000", "\"min\": 0, \"max\": 0"));
+    expect_rejected("an axis with a zero span at a non-zero bound (min == max)",
+        mutate("\"min\": -1000, \"max\": 1000", "\"min\": 1000, \"max\": 1000"));
+
+    /* AND the two refusals are DISTINGUISHED, so a reader is told WHICH
+     * one it is: an inverted axis and an empty axis are different
+     * operational stories. */
+    {
+        checks++;
+        latch_manifest_t m;
+        memset(&m, 0, sizeof(m));
+        int rc = load_body(mutate("\"min\": -1000, \"max\": 1000",
+                                  "\"min\": 0, \"max\": 0"),
+                           &m, err, sizeof(err));
+        if (rc == 0) {
+            fprintf(stderr, "FAIL: a zero-span axis was ACCEPTED\n");
+            failures++;
+        } else if (strstr(err, "zero span") == NULL) {
+            fprintf(stderr, "FAIL: a zero-span axis was rejected without saying so: %s\n", err);
+            failures++;
+        }
+    }
+
     if (failures != 0) {
         fprintf(stderr, "[LATCH_MANIFEST] FAIL: %d of %d checks failed\n", failures, checks);
         return 1;

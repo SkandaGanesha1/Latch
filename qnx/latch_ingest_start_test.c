@@ -43,8 +43,29 @@
 
 #include "latch_ingest_start.h"
 
+/*
+ * The protocol header is included HERE, and not by `latch_ingest_start.h`,
+ * for one reason: `qnx/latch_protocol.h` refuses to compile without the
+ * QNX flags or `LATCH_HOST_SIM`, and the ingest's start-up header is
+ * included by the bridge, which has those.  But the RULE that the
+ * producer tag must not be 0 is the PROTOCOL's rule -- 0 is
+ * `LATCH_PRODUCER_TAG_NONE` -- so the test ties the header's range to it
+ * AT COMPILE TIME.  Two copies of one rule are two sources of truth.
+ */
+#include "latch_protocol.h"
+
 #include <stdio.h>
 #include <string.h>
+
+_Static_assert(LATCH_PRODUCER_TAG_NONE == 0u,
+               "the protocol's RESERVED producer tag must be 0, and the "
+               "ingest's admissible range starts at 1");
+_Static_assert(LATCH_INGEST_TAG_MIN == (uint64_t)LATCH_PRODUCER_TAG_NONE + 1u,
+               "the ingest's minimum producer tag must be the protocol's "
+               "RESERVED value plus one");
+_Static_assert(LATCH_INGEST_TAG_MAX == (uint64_t)UINT16_MAX,
+               "the ingest's maximum producer tag must be the largest value "
+               "the protocol's uint16_t field can carry");
 
 static int g_checks = 0;
 static int g_failures = 0;
@@ -303,6 +324,143 @@ static void test_the_refusals_carry_their_own_errno(void) {
 }
 
 /* -------------------------------------------------------------------------
+ * 4. THE PRODUCER TAG: `-t` IS RANGE-CHECKED, AND IT FAILS CLOSED
+ * ------------------------------------------------------------------------- */
+
+/*
+ * The parse used to be `producer_tag = (uint16_t)strtoul(optarg, NULL, 10);`
+ * -- a SILENT NARROWING with no range check and no parse check, so
+ * `-t 65537` became tag 1 -- the DEFAULT, and the PRODUCTION tag.  A
+ * caller that asked for a FOREIGN producer's tag silently became the
+ * owner, and the supervisor would have treated the foreign frames as the
+ * owner's.
+ *
+ * `expect_value` is the value the decision REPORTS, and for every refused
+ * row it is the UN-NARROWED number.  That is the non-vacuous part: a
+ * decision that reported the truncated value would pass a test that only
+ * asked "did it refuse?", and would still be the defect.
+ */
+typedef struct tag_row {
+    const char *text;
+    bool expect_allow;
+    uint64_t expect_value;
+    const char *name;
+} tag_row_t;
+
+static const tag_row_t g_tag_rows[] = {
+    { "1",         true,  1u,          "the default production tag" },
+    { "2",         true,  2u,          "a second producer's tag" },
+    { "65535",     true,  65535u,      "the largest tag the field can carry" },
+    { "0",         false, 0u,          "0 is RESERVED" },
+    { "65536",     false, 65536u,      "65536 does not fit in the field" },
+    { "65537",     false, 65537u,      "65537 does not fit in the field (it used to become 1)" },
+    { "4294967296", false, 4294967296u, "a 32-bit value does not fit in the field" },
+    { "18446744073709551615", false, UINT64_MAX,
+                  "the largest 64-bit value does not fit in the field" },
+    { "18446744073709551616", false, UINT64_MAX,
+                  "a 65-bit value does not fit in 64 bits at all" },
+    { "abc",       false, 0u,          "not a number" },
+    { "12abc",     false, 0u,          "a number followed by garbage" },
+    { "-1",        false, 0u,          "a negative value" },
+    { "+1",        false, 0u,          "an explicitly signed value" },
+    { " 1",        false, 0u,          "a leading space" },
+    { "",          false, 0u,          "an empty string" },
+    { "0x10",      false, 0u,          "a hexadecimal value" },
+};
+
+static void test_the_producer_tag_truth_table(void) {
+    int allowing_rows = 0;
+    for (unsigned i = 0u; i < sizeof(g_tag_rows) / sizeof(g_tag_rows[0]); ++i) {
+        const tag_row_t *r = &g_tag_rows[i];
+
+        uint64_t value = 0u;
+        const latch_ingest_start_decision_t d =
+            latch_ingest_tag_decide(r->text, &value);
+
+        check(latch_ingest_start_allowed(d) == r->expect_allow, r->name);
+        check(value == r->expect_value,
+              "the decision reports the UN-NARROWED number");
+        if (r->expect_allow) {
+            ++allowing_rows;
+            check(d == LATCH_INGEST_START_ALLOW,
+                  "an allowed tag carries the ALLOW decision");
+        } else {
+            check(d == LATCH_INGEST_START_REFUSE_TAG ||
+                  d == LATCH_INGEST_START_REFUSE_TAG_SYNTAX,
+                  "a refused tag carries one of the two TAG refusals");
+        }
+    }
+
+    /* THE DECISIVE COUNT.  Exactly THREE of the sixteen rows allow the
+     * start: 1, 2 and 65535.  A decision that allowed the reserved 0, or
+     * that allowed a value the field cannot carry, would raise this
+     * count. */
+    check(allowing_rows == 3,
+          "EXACTLY THREE of the producer-tag rows allow the start (1, 2 and 65535)");
+}
+
+/*
+ * THE DEFECT, STATED AS AN ASSERTION.
+ *
+ * A truth table that only said "65537 is refused" would also pass
+ * against a decision that refused it for the WRONG reason, or that
+ * reported the narrowed value.  So the two properties the old parse
+ * violated are asserted directly.
+ */
+static void test_the_silent_narrowing_is_gone(void) {
+    uint64_t value = 0u;
+
+    /* `-t 65537` used to become tag 1 -- the PRODUCTION tag. */
+    const latch_ingest_start_decision_t d =
+        latch_ingest_tag_decide("65537", &value);
+    check(!latch_ingest_start_allowed(d),
+          "65537 is REFUSED (it used to become the production tag 1)");
+    check(value != 1u,
+          "65537 is NOT reported as the production tag 1");
+    check(value == 65537u,
+          "65537 is reported as 65537, not truncated");
+
+    /* `-t -1` used to become 65535, because strtoul NEGATES. */
+    const latch_ingest_start_decision_t neg =
+        latch_ingest_tag_decide("-1", &value);
+    check(!latch_ingest_start_allowed(neg),
+          "a NEGATIVE tag is REFUSED (it used to become 65535)");
+    check(value != 65535u,
+          "a negative tag is NOT reported as 65535");
+
+    /* `-t 12abc` used to become 12, because the end pointer was not
+     * checked. */
+    const latch_ingest_start_decision_t tail =
+        latch_ingest_tag_decide("12abc", &value);
+    check(!latch_ingest_start_allowed(tail),
+          "a tag with trailing garbage is REFUSED (it used to become 12)");
+    check(value != 12u,
+          "a tag with trailing garbage is NOT reported as 12");
+}
+
+/*
+ * THE TWO REFUSALS ARE DISTINGUISHED, because they are two different
+ * facts: "you typed something that is not a number" and "you typed a
+ * number the field cannot carry".
+ */
+static void test_the_two_tag_refusals_are_distinguished(void) {
+    uint64_t value = 0u;
+    check(latch_ingest_tag_decide("abc", &value) ==
+              LATCH_INGEST_START_REFUSE_TAG_SYNTAX,
+          "a non-numeric tag is a SYNTAX refusal");
+    check(latch_ingest_tag_decide("70000", &value) ==
+              LATCH_INGEST_START_REFUSE_TAG,
+          "an out-of-range tag is a RANGE refusal");
+    check(latch_ingest_tag_decide("0", &value) ==
+              LATCH_INGEST_START_REFUSE_TAG,
+          "the reserved tag 0 is a RANGE refusal");
+    check(latch_ingest_start_errno(LATCH_INGEST_START_REFUSE_TAG) == ERANGE,
+          "an out-of-range tag carries ERANGE");
+    check(latch_ingest_start_errno(LATCH_INGEST_START_REFUSE_TAG_SYNTAX) == EINVAL,
+          "a non-numeric tag carries EINVAL");
+}
+
+/* -------------------------------------------------------------------------
  * THE CPU RANGE RULE
  * ------------------------------------------------------------------------- */
 
@@ -348,6 +506,9 @@ int main(void) {
     test_an_unknown_decision_is_refused();
     test_allow_is_not_the_zero_value();
     test_the_refusals_carry_their_own_errno();
+    test_the_producer_tag_truth_table();
+    test_the_silent_narrowing_is_gone();
+    test_the_two_tag_refusals_are_distinguished();
 
     printf("== %d checks, %d failures ==\n", g_checks, g_failures);
     return (g_failures == 0) ? 0 : 1;

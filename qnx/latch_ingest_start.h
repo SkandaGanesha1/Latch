@@ -54,6 +54,8 @@
 
 #include <errno.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
 
 /*
  * THE CPU-EXISTS RULE IS NOT THE INGEST'S.
@@ -109,6 +111,11 @@ typedef enum {
     /* The custom-ability LOOKUP FAILED: the bridge cannot establish that
      * it has surrendered `latch/actuator`, so it must not run at all. */
     LATCH_INGEST_START_REFUSE_ABILITY = 4,
+    /* The producer TAG is outside the range the wire format can carry.
+     * 0 is inside this refusal too, because it is the RESERVED value. */
+    LATCH_INGEST_START_REFUSE_TAG     = 5,
+    /* The producer TAG was not a whole number at all. */
+    LATCH_INGEST_START_REFUSE_TAG_SYNTAX = 6,
 } latch_ingest_start_decision_t;
 
 /*
@@ -193,6 +200,104 @@ static inline latch_ingest_start_decision_t latch_ingest_ability_decide(int look
                            : LATCH_INGEST_START_REFUSE_ABILITY;
 }
 
+/*
+ * 4. THE PRODUCER TAG.
+ *
+ * `-t` names the producer that owns the session.  It is carried on every
+ * v2 frame in a `uint16_t` field (`qnx/latch_protocol.h`), and 0
+ * (`LATCH_PRODUCER_TAG_NONE`) is RESERVED: a frame that names no producer
+ * must not be able to slip past the lease authority.
+ *
+ * The parse used to be
+ *
+ *     producer_tag = (uint16_t)strtoul(optarg, NULL, 10);
+ *
+ * -- a SILENT NARROWING, with no range check and no parse check at all.
+ * Three separate failures hide in that one line:
+ *
+ *   * `-t 65537` became tag 1 -- the DEFAULT, and the PRODUCTION tag.  A
+ *     caller that asked for a FOREIGN producer's tag silently became the
+ *     owner, which is the opposite of what was asked for, and the
+ *     supervisor would have treated the foreign frames as the owner's;
+ *   * `-t -1` became 65535 (strtoul NEGATES, and the cast keeps the low
+ *     16 bits), and `-t 99999` became 34463;
+ *   * `-t 12abc` became 12, because the end pointer was never checked.
+ *
+ * So the decision has TWO halves, and they are two different facts:
+ *
+ *   * the text must name a WHOLE NUMBER -- a leading sign, a leading
+ *     space and any trailing garbage are all syntax failures; and
+ *   * the number must be inside the range the field can carry.
+ *
+ * The range is 1 .. 0xFFFF.  The lower bound is 1 because 0 is RESERVED;
+ * the upper bound is 0xFFFF because the field is a `uint16_t` and a value
+ * that does not fit is a value that cannot be carried.
+ *
+ * WHY THE PARSE IS HERE AND NOT IN THE CALLER.  The narrowing was a
+ * defect in the CALLER's arithmetic, but the RULE is a rule about what
+ * the wire format can carry, and the QNX path cannot be exercised
+ * off-target -- so the rule lives in the SHIPPED header and the host
+ * test runs it, exactly like the CPU rule in `qnx/latch_cpu.h`.
+ */
+#define LATCH_INGEST_TAG_MIN 1u
+#define LATCH_INGEST_TAG_MAX 0xFFFFu
+
+static inline latch_ingest_start_decision_t latch_ingest_tag_decide(const char *text,
+                                                                    uint64_t *out_value) {
+    if (out_value != NULL) {
+        *out_value = 0u;
+    }
+    if (text == NULL || text[0] == '\0') {
+        return LATCH_INGEST_START_REFUSE_TAG_SYNTAX;
+    }
+    /*
+     * ONLY DIGITS.
+     *
+     * The check is here rather than left to `strtoull()` because
+     * `strtoull("-1")` does not return a negative number -- it returns
+     * ULLONG_MAX -- so a signed input is the one text whose "value" is
+     * not the text at all.  A leading '+', a leading space and a
+     * trailing "abc" are refused for the same reason: the operator asked
+     * for something the bridge cannot carry, and a bridge that
+     * interprets it anyway is a bridge that says one thing and does
+     * another.
+     */
+    for (const char *p = text; *p != '\0'; ++p) {
+        if (*p < '0' || *p > '9') {
+            return LATCH_INGEST_START_REFUSE_TAG_SYNTAX;
+        }
+    }
+    errno = 0;
+    char *end = NULL;
+    const unsigned long long v = strtoull(text, &end, 10);
+    if (errno == ERANGE) {
+        /* The number does not even fit in 64 bits, so it is certainly
+         * outside the 16-bit field.  This is a RANGE failure, not a
+         * SYNTAX failure. */
+        if (out_value != NULL) {
+            *out_value = UINT64_MAX;
+        }
+        return LATCH_INGEST_START_REFUSE_TAG;
+    }
+    if (end == text || (end != NULL && *end != '\0')) {
+        return LATCH_INGEST_START_REFUSE_TAG_SYNTAX;
+    }
+    /*
+     * The number is reported UN-NARROWED, even when it is refused, so
+     * the diagnostic can name the value that was asked for.  A decision
+     * that silently reported the truncated value would be the very
+     * defect this function exists to remove.
+     */
+    if (out_value != NULL) {
+        *out_value = (uint64_t)v;
+    }
+    if (v < (unsigned long long)LATCH_INGEST_TAG_MIN ||
+        v > (unsigned long long)LATCH_INGEST_TAG_MAX) {
+        return LATCH_INGEST_START_REFUSE_TAG;
+    }
+    return LATCH_INGEST_START_ALLOW;
+}
+
 /* True only for the ALLOW decision.  Every other value -- including a
  * value this header does not define -- is a refusal. */
 static inline bool latch_ingest_start_allowed(latch_ingest_start_decision_t decision) {
@@ -219,8 +324,10 @@ static inline bool latch_ingest_start_allowed(latch_ingest_start_decision_t deci
  *
  * `EINVAL` for the CPU conflict (the caller asked for something the
  * signed contract does not say), `EACCES` for the pin (the platform
- * refused the placement) and `EPERM` for the ability (the bridge cannot
- * prove it is unprivileged).  An unrecognised decision is treated as the
+ * refused the placement), `EPERM` for the ability (the bridge cannot
+ * prove it is unprivileged), `ERANGE` for a producer tag outside the
+ * range the wire format can carry, and `EINVAL` again for a producer tag
+ * that is not a whole number.  An unrecognised decision is treated as the
  * ability refusal -- the most conservative of the three.
  *
  * The success value is spelled 0 rather than `EOK`, because `EOK` is a
@@ -238,6 +345,11 @@ static inline int latch_ingest_start_errno(latch_ingest_start_decision_t decisio
     case LATCH_INGEST_START_REFUSE_PIN:
         return EACCES;
     case LATCH_INGEST_START_REFUSE_ABILITY:
+        return EPERM;
+    case LATCH_INGEST_START_REFUSE_TAG:
+        return ERANGE;
+    case LATCH_INGEST_START_REFUSE_TAG_SYNTAX:
+        return EINVAL;
     default:
         return EPERM;
     }

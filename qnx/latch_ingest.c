@@ -262,6 +262,20 @@ int main(int argc, char *argv[]) {
      */
     uint16_t producer_tag     = 1u;
     /*
+     * The producer tag is RANGE-CHECKED, and the check is a DECISION in
+     * the shipped header (`latch_ingest_tag_decide()`), because the rule
+     * is about what the wire format can carry and the QNX path cannot be
+     * exercised off-target.
+     *
+     * The TEXT is kept rather than the parsed number, because the text is
+     * what the operator typed and it is what the diagnostic has to name.
+     * The default is the compiled-in production tag (1), and it is
+     * checked by the same rule -- so there is ONE rule, not a default
+     * that skips it.
+     */
+    const char *producer_tag_text = "1";
+    uint64_t producer_tag_value   = 0u;
+    /*
      * Session epoch (RT-02).
      *
      * The producer chooses the epoch of the session it opens, and stamps it
@@ -308,7 +322,7 @@ int main(int argc, char *argv[]) {
                 cpu_asserted = true;
                 break;
             case 't':
-                producer_tag = (uint16_t)strtoul(optarg, NULL, 10);
+                producer_tag_text = optarg;
                 break;
             case 'e':
                 session_epoch = (uint32_t)strtoul(optarg, NULL, 0);
@@ -329,11 +343,34 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    if (producer_tag == LATCH_PRODUCER_TAG_NONE) {
-        fprintf(stderr, "latch-ingest: FATAL: producer tag 0 is reserved (a v2 frame "
-                        "must name its producer); refusing to start (Fail-Closed)\n");
+    /*
+     * THE PRODUCER TAG IS RANGE-CHECKED, AND IT FAILS CLOSED.
+     *
+     * The old parse was `producer_tag = (uint16_t)strtoul(optarg, NULL, 10);`
+     * -- a SILENT NARROWING with no range check and no parse check, so
+     * `-t 65537` became tag 1 (the DEFAULT, and the PRODUCTION tag), and
+     * a caller asking for a foreign producer's tag silently became the
+     * owner.  A tag that does not fit the field, a tag of 0 (which is
+     * RESERVED), and a tag that is not a whole number are all refusals.
+     */
+    const latch_ingest_start_decision_t tag_decision =
+        latch_ingest_tag_decide(producer_tag_text, &producer_tag_value);
+    if (!latch_ingest_start_allowed(tag_decision)) {
+        if (tag_decision == LATCH_INGEST_START_REFUSE_TAG_SYNTAX) {
+            fprintf(stderr, "latch-ingest: FATAL: the producer tag \"%s\" is not a whole "
+                            "number; refusing to start (Fail-Closed)\n",
+                    producer_tag_text);
+        } else if (producer_tag_value == 0u) {
+            fprintf(stderr, "latch-ingest: FATAL: producer tag 0 is reserved (a v2 frame "
+                            "must name its producer); refusing to start (Fail-Closed)\n");
+        } else {
+            fprintf(stderr, "latch-ingest: FATAL: the producer tag \"%s\" is outside the "
+                            "admissible range %u..%u; refusing to start (Fail-Closed)\n",
+                    producer_tag_text, LATCH_INGEST_TAG_MIN, LATCH_INGEST_TAG_MAX);
+        }
         return EXIT_FAILURE;
     }
+    producer_tag = (uint16_t)producer_tag_value;
 
     if (!session_epoch_pinned) {
         /*

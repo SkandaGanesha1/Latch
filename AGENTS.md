@@ -220,6 +220,31 @@ Rules for the archive:
 - **`make -C qnx evidence-check` must pass.** It re-runs the host-sim
   capture and compares the signature against the archived one. A mismatch
   means the code has drifted from the committed evidence, and CI must fail.
+- **A GENERATED ARTEFACT THAT CANNOT BE RE-RUN MUST CARRY ITS OWN INPUT.**
+  The fuzz / sanitizer campaign is 300 parser invocations and 25
+  instrumented suites plus a second, uninstrumented pipeline run — too
+  expensive for a gate the mutation battery runs several hundred times. So
+  the campaign is archived in TWO files: the **log**
+  (`docs/evidence/derived/fuzz-campaign-<YYYYMMDD>.log`) holds the raw
+  output of both campaigns, and the **summary**
+  (`docs/evidence/derived/fuzz-summary-<YYYYMMDD>.txt`) is a **pure
+  function of that log**, re-derivable in milliseconds and DIFFable. This
+  is the same arrangement `governor/LATENCY.md` already uses (§4d), and the
+  consistency checker enforces it: it re-derives the summary from the
+  archived log and compares it **byte for byte**, and it checks the log's
+  suite list against the list derived from `qnx/Makefile`'s `check-asan`
+  recipe. **The summary reports accepts and rejects SEPARATELY** — a byte
+  corruption can leave a manifest admissible, and the harness does not
+  require every mutant to be rejected; what it requires is that every
+  mutant of a class that **had** to be rejected **was** rejected. So the
+  summary states `0 must-reject violation(s)` and never an "N/N fail-closed"
+  split.
+  **Refreshing it is an ACT, not a check** — it rewrites the committed
+  record, so it is RECORD-exempted in `tools/ci_exemptions.tsv` and is not
+  run by CI. The maintainer runs `make -C qnx fuzz-summary-capture`, then
+  rebuilds the archive (`python3 tools/capture_evidence.py index` and
+  `python3 tools/evidence_bundle.py build`, twice, to a fixed point). CI
+  **verifies** the record; it does not rewrite it.
 
 ---
 
@@ -3566,6 +3591,181 @@ long read of `sys/slog2.h`; read them before touching `qnx/latch_slog.c`.
   expiry is **not** re-reported every tick. The project's own host test
   is run too, because a broken shipped test is still a broken tree — but
   it is not the proof.
+
+---
+
+### 4y. Facts about KERNEL-EVENT TRACING (tracelogger integration)
+
+These were established during the opt-in tracelogger integration (HEAD
+2c36bc7). Read them before modifying the trace variant.
+
+- **`tracelogger` REQUIRES `trace` ABILITY (PROCMGR_AID_TRACE=32)**. The
+  `sys/procmgr.h` header defines `PROCMGR_AID_TRACE 32u`. The ability
+  name is `"trace"`. It must be granted to `tracelogger_t` in the
+  security policy: `allow tracelogger_t self:ability { nonroot pathspace
+  public_channel trace };`. The `ABLE_ALLOW_ROOT` flag does NOT bypass
+  an explicit type grant — the type's `allow ... self:ability` block is
+  authoritative.
+
+- **`tracelogger` RUNS AS A BARE BACKGROUNDED `on`, WITH A WAITFOR
+  START PROBE**. The startup script does NOT support subshells or
+  `&&`/`||` chains (both measured to fail there), so the launch is
+  `on -T tracelogger_t tracelogger -s @TRACE_SECONDS@ -f /dev/shmem/latch_trace.kev &`
+  followed by `waitfor /dev/shmem/latch_trace.kev 4` and
+  `display_msg "TRACE_START_WAIT_DONE"`. The `.kev` output file is
+  created by tracelogger at START (not at exit) — verified on QEMU
+  AArch64 target. The marker prints UNCONDITIONALLY (there is no
+  `&&`/`||` to gate it), so it means "the start probe ran", not "the
+  file exists"; fail-closed attribution lives in the payload
+  assertions — a tracelogger that never creates the file fails the
+  `toybox wc -c` size probe (rc≠0) and the base64 transfer (rc≠0).
+  There is NO `TRACE_STOP_*` sentinel: nothing in the shipped script
+  prints one.
+
+- **TIME-BASED LEADING MODE (`-s N`) IS THE RIGHT DEFAULT, AND THE
+  WINDOW — NOT THE EVENT CLASSES — IS WHAT WAS TUNED**. The
+  `tracelogger` documentation (`/tmp/tracelogger.txt`) says `-s num` is
+  "time-based leading mode (default 0 unlimited)". Size knobs `-n N`
+  (iterations, default 32) and `-F num` (disable class) were measured
+  but deliberately NOT fixed: the first full QEMU boot showed a 300 s
+  trace produces a `.kev` of at least 16.7 MB (see the transfer bullet
+  below), and the remedy was to shorten the window — `TRACE_SECONDS`
+  default **180**, which covers the bounded governor scenario with
+  margin — rather than to disable event classes, so the trace keeps
+  every class. Override per run; the Makefile passes the same value to
+  the verifier as `LATCH_TRACE_SECONDS`, so the build and the duration
+  wait cannot diverge.
+
+- **THE OPERATOR-SHELL PROMPT SENTINEL MUST BE RE-SENT, NOT SENT ONCE**.
+  The verifier types `echo LATCH_TRACE_PROMPT_$?` at t≈0.5 s — before the
+  target's console session exists — and waits for the sentinel with its
+  exit-code digit. MEASURED (QEMU AArch64 TCG, this tree, 2026-12-03): one
+  run's boot WON that race (the line queued to the startup script's open
+  console and was inherited by `ksh`, so the sentinel came back) while the
+  next run's slower console-open DISCARDED it: the boot reached the `ksh`
+  prompt (the transcript ends in `# `) and then sat idle until the
+  deadline, because nothing re-sent the line. From the outside a lost line
+  and a hung shell are IDENTICAL after a single send, so the verifier
+  re-sends every 5 s until the sentinel answers (150 s deadline).
+  Re-sending is safe: the sentinel carries the digit, extra copies of an
+  idempotent `echo` at the prompt are harmless, and the loop stops at the
+  first answer.
+
+- **TRANSFER PATH: `toybox base64` OVER SERIAL → HOST `traceprinter`**.
+  The minimal IFS has no `cat`, `ls`, `dd`, `sleep`. The SDP 8.0
+  `toybox` aarch64le (444 KB) includes the `base64` applet (confirmed
+  via `strings`). The **runnable on-Linux** host `traceprinter` is
+  `$QNX_HOST/usr/bin/traceprinter` (i.e.
+  `~/qnx800/host/linux/x86_64/usr/bin/traceprinter`, 182,216 B,
+  v1.02, interpreter `/lib64/ld-linux-x86-64.so.2`). MEASURED: the
+  similarly named `target/qnx/x86_64/usr/bin/traceprinter`
+  (177,832 B) is a **QNX** binary (interpreter
+  `/usr/lib/ldqnx-64.so.2`) and fails on Linux with "required file
+  not found" — so a verifier default must point at the `host/` copy.
+  The host binary exits **255** on no-args / missing file / garbage
+  input, so `returncode == 0` is a sound success assertion. It parses
+  the decoded `.kev`.
+  Verifier assertions:
+  1. Operator shell came up (sentinel with exit-code digit)
+  2. `TRACE_START_WAIT_DONE` observed (the start probe ran)
+  3. Trace duration elapsed (`-s N` + 30 s margin)
+  4. `toybox wc -c /dev/shmem/latch_trace.kev` rc 0, non-zero byte
+     count — the target-reported size DERIVES the transfer window
+  5. `toybox base64 /dev/shmem/latch_trace.kev; echo TAG_$?` rc 0,
+     non-empty payload
+  6. Host `traceprinter -f <decoded.kev>` exit 0
+  7. Output contains `name:proc/boot/latchd`
+  8. Output contains THREAD events carrying latchd's pid (pid resolved
+     from the `PROCCREATE_NAME` block; the line shape is
+     `THREAD :THREADY pid:<pid> tid:<tid>`)
+  9. Non-empty `-- KERNEL EVENTS --` section
+  Empty/unparsable trace → FAIL.
+
+- **traceprinter 1.02'S REAL OUTPUT SHAPE — THE `THREAD pid:` FORM DOES
+  NOT EXIST**. MEASURED (host `traceprinter -f` on run 4's decoded
+  78,870,763-byte `.kev`, 2026-12-03): 5,115,045 output lines, **0**
+  occurrences of the string `THREAD pid:`. A process is registered by a
+  `PROCESS :PROCCREATE_NAME` event whose payload prints THREE indented
+  lines with the pid directly above the name:
+  `ppid:1` / `pid:16390` / `name:proc/boot/latchd` (the name line occurs
+  exactly once). THREAD events read
+  `t:0x... CPU:01 THREAD          :THREADY            pid:16390 tid:1 `
+  — THREAD and the pid ARE on the same line, with the event name
+  (`:THREADY`/`:THCREATE`/`:THRUNNING`/`:THREPLY`) between them; run 4
+  had **556,236** such lines for latchd's pid. So the verifier resolves
+  the pid by scanning the 200 bytes BEFORE the name line for the LAST
+  `\bpid:` (the `\b` keeps `ppid:` from matching) and asserts THREAD
+  lines with `THREAD[^\n]*\bpid:<pid>\b` on ONE line. The first version
+  of the check searched FORWARD from the name line for `THREAD pid:` and
+  therefore always returned None — **a check that could never pass**,
+  which is the shape of a gate that was written against an assumed tool
+  output instead of a measured one. The bounded excerpt leads with the
+  header + KERNEL EVENTS head + the ppid/pid/name block and then fills
+  with THREAD lines, so the registration can never be squeezed out of
+  the 80-line budget by the 556k THREAD lines that precede it in the
+  file.
+
+- **THE BASE64 TRANSFER WINDOW IS DERIVED FROM THE TARGET-REPORTED
+  FILE SIZE, AND THE FULL PAYLOAD MUST BE KEPT**. MEASURED (QEMU
+  AArch64 TCG, this tree, 2026-12-03): a 300 s trace produced a `.kev`
+  of AT LEAST 16.7 MB — 22.28 MB of base64 landed inside a fixed 180 s
+  window and the stream was still being cut off MID-LINE when the
+  window expired (the `LATCH_TRACE_B64_0` sentinel never arrived).
+  The earlier estimate (~3.4 MB `.kev`, ~47 s on the wire) was ~5× too
+  small, so estimates are gone: the verifier runs
+  `toybox wc -c /dev/shmem/latch_trace.kev` first, parses the byte
+  count, and sets the window to `size × 4/3 ÷ 40000 B/s + 30 s`,
+  clamped to [120 s, **3600 s**] — a conservative rate against the
+  measured **~100–124 KB/s** console throughput, i.e. ≥3× margin.
+  `run()` returns the moment the sentinel arrives, so a generous
+  deadline costs nothing on a healthy run — it only bounds a transfer
+  that has genuinely stalled. The size is printed as the evidence line
+  (`captured .kev = N bytes`). The extraction keeps the FULL payload
+  and drops only the shell's echoed command via the
+  `LATCH_TRACE_B64_$?` echo marker — the sentinel carries a DIGIT and
+  base64's alphabet has no `_`, so the split on `LATCH_TRACE_B64_0`
+  can only break on the real end-of-command echo. An earlier
+  extraction kept only the last 50 KB (`parts[-2][-50000:]`); a suffix
+  decodes to a fragment with no `.kev` header, so `traceprinter` would
+  have failed even with the sentinel present.
+
+- **THE UPPER CLAMP WAS TOO LOW, AND THE READER WAS O(n²) — BOTH
+  MEASURED ON THE SAME FAILED RUN**. The first size-derived window
+  clamped to 900 s. MEASURED (run 3, 2026-12-03): a 180 s trace
+  produced a `.kev` of **78,890,123 bytes** (~105.2 MB of base64), the
+  uncapped derivation asked for **2660 s**, and the 900 s clamp cut the
+  stream — 62,526,707 bytes landed (~69.5 KB/s effective, below the
+  ~100–124 KB/s the console was measured at) and the sentinel never
+  arrived. Two defects compounded:
+  - the **clamp**: it exists only to bound a genuinely stalled
+    transfer, so it now sits at 3600 s — above any size the bounded
+    scenario can produce, and `run()`'s early return means a healthy
+    run never waits on it;
+  - the **reader**: `run()` re-decoded and re-squashed the WHOLE
+    buffer on every 0.25 s poll (`_squash(text()[mark:])`), which is
+    O(n²) on a 105 MB payload — enough host CPU to starve the pty
+    reader and slow the very transfer being measured. It now decodes
+    only bytes NEW since the last poll, with a 64-character overlap so
+    a sentinel split across two reads still matches. Tail-only
+    matching is sound because the sentinel contains `_`, which is not
+    in base64's alphabet.
+  **The general lesson: a deadline derived from a measured rate is
+  only as good as the reader that produces the rate — and when a
+  transfer comes in under its assumed throughput, suspect the harness
+  before suspecting the wire.**
+
+- **IFS GROWTH ≈661 KB, WELL UNDER 2 MB STOP-LIMIT**. Measured:
+  `tracelogger` 25 KB + `libtracelog.so.1` 61 KB + `traceprinter` 191 KB
+  (target) + `toybox` 444 KB + `libfsnotify.so.1`/`libz.so.2`/`libm.so.3`
+  (target libs). The governor build already ships `libsecpol.so.1` and
+  `libm.so`. `dumpifs` verification after first build confirms
+  resolution.
+
+- **CIRCUMSTANTIAL: mkifs DOES NOT SUBSTITUTE ENV VARS IN `[+script]` BLOCKS**.
+  The `@TRACE_SECONDS@` placeholder is substituted by a `sed` recipe in
+  the Makefile (`ifs-qemu-trace` target) into
+  `$(BUILD_DIR)/latch_qemu_trace.build`. This is a known QNX mkifs
+  limitation — variables only work in file entries like `${GUEST_IMAGE}`.
 
 ---
 

@@ -140,9 +140,18 @@ typedef struct latch_publish_buffer {
 typedef struct latch_actuator_target_slot {
     _Atomic uint32_t gen;
     _Atomic uint64_t seq_num;
-    int32_t          theta_mrad;
+    _Atomic int32_t  theta_mrad;
     _Atomic uint32_t io_fault_pending;
 } latch_actuator_target_slot_t;
+
+#ifdef __QNXNTO__
+/* The decision thread must not call a hidden locking implementation for
+ * its target word. Fail the target build if this platform cannot promise it. */
+_Static_assert(_Generic((int32_t)0, int: 1, default: 0),
+               "actuator target requires int32_t to be int");
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2,
+               "actuator target requires always-lock-free 32-bit atomics");
+#endif
 
 typedef struct latch_simplex_state {
     uint64_t       tick;
@@ -487,8 +496,16 @@ static void latch_governor_init_state(latch_simplex_state_t *state) {
 }
 
 /* ==========================================================================
- * HOMEOSTAT outer loop (Ashby ultrastability) -- CONTRACTING ONLY
+ * HOMEOSTAT outer loop -- CONTRACTING ONLY
  * ==========================================================================
+ *
+ * The loop is INSPIRED by W. Ross Ashby's 1948 ultrastability formulation --
+ * inspired, not identical.  LATCH borrows the single idea of a bounded outer
+ * loop that narrows the inner loop's envelope under measured disturbance, and
+ * closes everything else: exactly four fixed observables, one bounded Q8
+ * scale, contracting-only, and the plant itself untouched.  The full
+ * statement of what was borrowed and what was not is in
+ * docs/plan/02_GOVERNOR_WORKFLOW_AND_INTEGRATION.md section 3.1.
  *
  * HOMEOSTAT is an OPTIONAL, DEFAULT-OFF advisor. It is enabled only by an
  * explicit schema-3 `homeostat` section in the signed manifest. When the
@@ -1087,10 +1104,13 @@ static int g_actuator_io_coid = -1;
 #endif
 
 static void latch_actuator_publish_target(latch_simplex_state_t *st, int32_t theta_mrad) {
-    uint32_t g = atomic_load_explicit(&st->actuator_io.gen, memory_order_relaxed);
-    atomic_store_explicit(&st->actuator_io.gen, g + 1u, memory_order_release);
-    st->actuator_io.theta_mrad = theta_mrad;
-    atomic_store_explicit(&st->actuator_io.gen, g + 2u, memory_order_release);
+    /* The payload must be atomic too: a reader may overlap this write
+     * before it notices the changed generation. Sequential consistency
+     * orders the generation checks and payload in one total order. */
+    uint32_t g = atomic_load_explicit(&st->actuator_io.gen, memory_order_seq_cst);
+    atomic_store_explicit(&st->actuator_io.gen, g + 1u, memory_order_seq_cst);
+    atomic_store_explicit(&st->actuator_io.theta_mrad, theta_mrad, memory_order_seq_cst);
+    atomic_store_explicit(&st->actuator_io.gen, g + 2u, memory_order_seq_cst);
     atomic_fetch_add_explicit(&st->actuator_io.seq_num, 1u, memory_order_release);
 #ifdef __QNXNTO__
     if (g_actuator_io_coid != -1 && (st->i2c_fd >= 0 || g_manifest.actuator.required)) {
@@ -1107,11 +1127,10 @@ static bool latch_actuator_read_target(const latch_actuator_target_slot_t *slot,
         return false;
     }
     for (int tries = 0; tries < 8; ++tries) {
-        uint32_t g1 = atomic_load_explicit(&slot->gen, memory_order_acquire);
+        uint32_t g1 = atomic_load_explicit(&slot->gen, memory_order_seq_cst);
         if ((g1 & 1u) != 0u) continue;
-        int32_t theta = slot->theta_mrad;
-        atomic_thread_fence(memory_order_acquire);
-        uint32_t g2 = atomic_load_explicit(&slot->gen, memory_order_acquire);
+        int32_t theta = atomic_load_explicit(&slot->theta_mrad, memory_order_seq_cst);
+        uint32_t g2 = atomic_load_explicit(&slot->gen, memory_order_seq_cst);
         if (g1 == g2) {
             *theta_out = theta;
             *last_seq_inout = cur_seq;
@@ -3775,8 +3794,29 @@ int main(int argc, char *argv[]) {
  * latch_sim_devctl_actuator(DCMD_LATCH_FORCE_HOLD) from a caller WITHOUT
  * the latch/actuator ability. This verifies the ability gate is enforced
  * even in the test harness. The value 109 places it after the 100-tick
- * suite window but well before the 200-tick test ends. */
+ * suite window but well before the 200-tick test ends.
+ *
+ * IT IS SCHEDULABLE, AND THAT IS A MEASUREMENT PROPERTY.  The probe
+ * deliberately LATCHES an EPERM fault, and a latched fault fails the
+ * supervisor CLOSED -- so a pipe run that reaches the probe tick cannot
+ * continue past it.  Every capture this tree ships is shorter than 109
+ * ticks, so the probe is dormant in all of them; but a measurement that
+ * needs MORE than 109 ticks (the HOMEOSTAT outer loop's shipped epoch is
+ * 100 ticks, and its floor takes 29 epochs) has to move it out of the
+ * window rather than shorten the measurement.
+ *
+ * `--eperm-probe-tick N` schedules the probe at supervisor tick N; `0`
+ * means the probe never fires.  The DEFAULT is this constant, so every
+ * caller that does not ask for a different schedule keeps the behaviour
+ * it had, bit for bit.  The ability gate itself is proved independently
+ * by the self-test path (`latch_run_self_tests`, "Fault 6"), so moving
+ * the probe does not weaken the proof -- it moves a HARNESS probe, not a
+ * safety path.
+ */
 #define LATCH_SIM_EPERM_PROBE_TICK 109u
+
+/* The scheduled tick.  Zero means "never" -- see the note above. */
+static uint64_t g_sim_eperm_probe_tick = LATCH_SIM_EPERM_PROBE_TICK;
 
 static const char *latch_mode_str(uint16_t mode) {
     switch (mode) {
@@ -4094,7 +4134,7 @@ static int latch_run_pipe_simulation(const char *csv_path, const char *events_js
             return EXIT_FAILURE;
         }
         /* At tick LATCH_SIM_EPERM_PROBE_TICK+1 (before tick runs), simulate unauthorized client devctl calling force_hold */
-        if (g_simplex.tick == LATCH_SIM_EPERM_PROBE_TICK) {
+        if (g_sim_eperm_probe_tick != 0u && g_simplex.tick == g_sim_eperm_probe_tick) {
             latch_force_hold_cmd_t fcmd = { .lock_hold = 0u, .reason_code = 99u };
             (void)latch_sim_devctl_actuator(false, (unsigned int)DCMD_LATCH_FORCE_HOLD, &fcmd);
         }
@@ -5658,6 +5698,21 @@ int main(int argc, char *argv[]) {
             events_json_path = argv[++i];
         } else if (strcmp(argv[i], "-m") == 0 && i + 1 < argc) {
             manifest_path = argv[++i];
+        } else if (strcmp(argv[i], "--eperm-probe-tick") == 0 && i + 1 < argc) {
+            /* The HARNESS probe's schedule.  Zero means "never" -- see
+             * LATCH_SIM_EPERM_PROBE_TICK for why a measurement may need
+             * to move it.  A value that is not a number is REFUSED, so a
+             * typo cannot silently become "never" and quietly delete the
+             * probe from a run that was supposed to exercise it. */
+            const char *arg = argv[++i];
+            char *end = NULL;
+            unsigned long long parsed = strtoull(arg, &end, 10);
+            if (end == arg || *end != '\0') {
+                fprintf(stderr, "latchd: FATAL: --eperm-probe-tick takes a "
+                        "non-negative tick number, not '%s'\n", arg);
+                return EXIT_FAILURE;
+            }
+            g_sim_eperm_probe_tick = (uint64_t)parsed;
         }
     }
 

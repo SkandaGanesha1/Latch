@@ -69,6 +69,8 @@ DOCUMENTS = [
     "docs/DEVPOST_SUBMISSION.md",
     "docs/DEMO_VIDEO_SCRIPT.md",
     "docs/HACKATHON_COMPLIANCE.md",
+    "codelab/dead-mans-handle.md",
+    "docs/architecture/tracelogger_integration_plan.md",
 ]
 
 # --------------------------------------------------------------------------

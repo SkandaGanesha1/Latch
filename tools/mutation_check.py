@@ -44,6 +44,7 @@ import argparse
 import hashlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -119,6 +120,61 @@ def _resolve_edit(edit, text):
         if new is None:
             return None
     return old, new
+
+
+def _rel_name(rel):
+    """The repository-relative path a mutation targets.
+
+    A mutation may name its target by a CALLABLE instead of by a literal
+    string, and the callable is resolved against the REAL tree when the
+    battery starts.
+
+    WHY.  The evidence archive stamps some of its artefacts with the date
+    of the capture -- `fuzz-campaign-20261202.log` -- so a literal path
+    would go STALE the moment the capture is refreshed.  A stale mutation
+    is a hole in the proof: the battery prints "SKIP", the run fails, and
+    the person who refreshes the capture is left with a broken battery and
+    no obvious cause.  So the path is RESOLVED, not typed in, and the
+    mutation survives a re-capture.
+
+    The resolution is against the REAL tree, not the scratch copy, because
+    the real tree is the one whose file names are authoritative.
+    """
+    if callable(rel):
+        resolved = rel()
+        if resolved is None:
+            raise RuntimeError(
+                "a mutation names its target by a callable, and the callable "
+                "did not resolve -- the mutation is STALE, and a stale "
+                "mutation is a hole in the proof")
+        return resolved
+    return rel
+
+
+def _one_archived(pattern, what):
+    """The single archived file matching `pattern`, or None.
+
+    The archive holds ONE campaign, so the file is FOUND rather than
+    typed in -- the same reason the path is a callable.
+    """
+    import fnmatch
+    d = os.path.join(REPO_ROOT, "docs", "evidence", "derived")
+    if not os.path.isdir(d):
+        return None
+    hits = sorted(n for n in os.listdir(d) if fnmatch.fnmatch(n, pattern))
+    if len(hits) != 1:
+        return None
+    return "docs/evidence/derived/%s" % hits[0]
+
+
+def _archived_fuzz_log():
+    """The archived fuzz campaign LOG, found rather than typed in."""
+    return _one_archived("fuzz-campaign-*.log", "campaign log")
+
+
+def _archived_fuzz_summary():
+    """The archived fuzz SUMMARY, found rather than typed in."""
+    return _one_archived("fuzz-summary-*.txt", "summary")
 
 
 def _shipped_transport_key():
@@ -207,6 +263,38 @@ def _transport_row_duplicated(text):
     if row is None:
         return None
     return row + row
+
+
+def _asan_first_suite_block(text):
+    """The `check-asan` recipe's FIRST unit-suite block (compile + run).
+
+    **WHY THIS IS DERIVED AND NOT A LITERAL.**  The sanitizer chain's
+    suite list is DESIGNED TO GROW -- every new module joins it -- and a
+    mutation that spells a suite out in a literal goes STALE the moment
+    the first suite changes.  A stale mutation is a hole in the proof:
+    the battery SKIPs it, the run fails, and the person who added the
+    suite is left with a broken battery and no obvious cause.  So the
+    suite is FOUND by the recipe's OWN order, and the mutation removes
+    whatever the recipe builds FIRST.
+
+    The block is the compile line AND the run line, because a suite that
+    is compiled but never run is not a suite the recipe runs -- and the
+    gate's derivation reads the `-o` target, so dropping only the run
+    line would leave the suite in the derived list.
+    """
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if "$$ASAN_CC $$ASAN_FLAGS" not in line:
+            continue
+        m = re.search(r"-o\s+\$\(BUILD_DIR\)/asan/(\w+_test)\b", line)
+        if not m:
+            continue
+        output = m.group(1)
+        block = line
+        if i + 1 < len(lines) and ("$(BUILD_DIR)/asan/" + output) in lines[i+1]:
+            block += lines[i + 1]
+        return block
+    return None
 
 
 def _asan_line_for_output(output):
@@ -1409,6 +1497,14 @@ MUTATIONS = [
      "docs/DEMO_VIDEO_SCRIPT.md",
      [("default-off", "always-on", "all")]),
 
+    ("D-3: the video script's wire-conformance beat quotes a case count the "
+     "sweep does not run (the count on screen is a CLAIM about the sweep, "
+     "and it is derived from the canonical wire contract, so a transcribed "
+     "number that has drifted is a lie the operator films)",
+     "docs/DEMO_VIDEO_SCRIPT.md",
+     [("224 re-sealed single-bit cases", "225 re-sealed single-bit cases",
+       "all")]),
+
     ("D-3: the supervisor stops refusing to scale the velocity ceiling when "
      "the manifest disables HOMEOSTAT (the default-off property is what the "
      "frozen host-sim evidence signature asserts, and the gate derives the "
@@ -1419,6 +1515,54 @@ MUTATIONS = [
        "    if (st == NULL || !g_manifest.homeostat_present ||\n"
        "        g_manifest.homeostat.enabled == 99u) {")]),
 
+    # ===================== THE GUEST DISK'S PROVENANCE ==================
+    #
+    # The guest asset disk is a BUILD OUTPUT, and a build output can be
+    # STALE.  On 2026-12-03 the disk in `build/` embedded an inference
+    # binary from 2026-11-26 while `guest/latch_infer.cpp` had changed on
+    # 2026-11-30 -- and `check-guest-disk`, which asked only whether the
+    # file EXISTED, was green.
+    #
+    # These four mutations take the freshness gate apart, one rule at a
+    # time: the inference binary's digest, the SOURCES' digest (the case
+    # a binary digest cannot see, because an unbuilt edit leaves the
+    # binary's bytes unchanged), the Makefile's recipe, and the build
+    # script's stamp install.
+
+    ("PROV-1: the provenance check compares the inference binary's digest "
+     "the WRONG WAY ROUND (a disk built from a different binary would be "
+     "accepted, and a disk built from the current one would be refused)",
+     "tools/guest_disk_provenance.py",
+     [("        if stamp[\"infer_sha256\"] != now_sha:",
+       "        if stamp[\"infer_sha256\"] == now_sha:")]),
+
+    ("PROV-1: the provenance check stops comparing the inference program's "
+     "SOURCES (the binary's own bytes are unchanged by an edit that has "
+     "not been rebuilt, so the source digest is the only thing that sees "
+     "the tree move ahead of the disk)",
+     "tools/guest_disk_provenance.py",
+     [("        if stamp[\"infer_source_sha256\"] != now_source:",
+       "        if stamp[\"infer_source_sha256\"] == now_source:")]),
+
+    ("PROV-1: the guest asset disk's check goes back to asking only whether "
+     "the image FILE EXISTS (an existence check cannot tell a fresh disk "
+     "from a stale one, and a stale disk is a silent lie)",
+     "qnx/Makefile",
+     [("\t@python3 ../tools/guest_disk_provenance.py check \\\n"
+       "\t\t--image \"$(GUEST_DISK)\" --model \"$(MODEL)\" --infer \"$(INFER_BIN)\" \\\n"
+       "\t\t|| exit 1\n",
+       "")]),
+
+    ("PROV-1: the disk build stops installing the provenance stamp INSIDE "
+     "the image (a stamp that is not in the image cannot be read out of "
+     "it, and the gate has nothing to compare)",
+     "tools/build_guest_disk.sh",
+     [("python3 \"$REPO_ROOT/tools/guest_disk_provenance.py\" stamp \\\n"
+       "    --model \"$MODEL\" --infer \"$INFER\" --out \"$TMP/root/latch_provenance.txt\" \\\n"
+       "    || die \"the provenance stamp could not be written\"\n"
+       "chmod 0644 \"$TMP/root/latch_provenance.txt\"\n",
+       "# (the provenance stamp is no longer installed in the image)\n")]),
+
     ("D-4: a SECOND video storyboard appears (two storyboards are two "
      "scripts, one of them stale, and an operator filming from the wrong "
      "file films a storyboard the code contradicts)",
@@ -1427,7 +1571,6 @@ MUTATIONS = [
        "| **0:00 – 0:13**<br>*(13 sec)* | Stale copy | Stale copy | Stale copy |\n"
        "\n"
        "## Where everything went")]),
-
     ("D-4: a superseded video plan loses its SUPERSEDED banner (the "
      "canonical storyboard is derived from the documents themselves, so a "
      "stale copy that no longer says it is stale reads like the live one)",
@@ -4070,10 +4213,14 @@ MUTATIONS = [
      "artefact from a DIFFERENT TOOLCHAIN, so it would fail every run on "
      "a different compiler -- and be deleted",
      "tools/verify_guest_initrd_freshness.py",
-     [("The shipped guest initramfs is STALE:",
-       "The shipped guest initramfs is NOT-STALE:"),
-      ("is a DIFFERENT TOOLCHAIN, not a stale artefact",
-       "is a NOT-A-TOOLCHAIN, and a stale artefact")]),
+     [("Investigate source, flags and toolchain differences",
+       "Do not investigate differences"),
+      ("this comparison cannot determine whether the shipped binary",
+       "this comparison proves the shipped binary")]),
+
+    ("SHIPPED-ARTEFACT: self-comparison is presented as a freshness pass",
+     "tools/verify_guest_initrd_freshness.py",
+     [("if shipped.samefile(built):", "if False:")]),
 
     ("SHIPPED-ARTEFACT: CI RUNS the target that refreshes the tracked "
      "initramfs, so the job leaves the checkout holding a DIFFERENT binary "
@@ -4383,6 +4530,390 @@ MUTATIONS = [
      [("            if (m->axes[i].min > m->axes[i].max) {",
        "            if (0) {")]),
 
+    # ===================== N-16: THE ZERO-SPAN AXIS =========================
+    #
+    # `min == max` is an ORDERED pair, so the old `min > max` test let it
+    # through -- and the review's own Fix for this finding asks for
+    # `max <= min` to be rejected.  An axis with NO TRAVEL does not describe
+    # a plant, and because the supervisor derives the actuation scale from
+    # the axis's two HALVES separately, a zero-span axis produces a scale
+    # built from ONE half of the axis and ONE half of the envelope.
+    #
+    # Three rules, three mutations: the zero-span check is there; the
+    # loader's diagnostic says WHICH refusal it is; and the shipped host
+    # test exercises the case.
+
+    ("N-16: an axis with a ZERO span is accepted, so a plant description "
+     "with no travel at all is admitted -- and the supervisor derives its "
+     "actuation scale from ONE half of the axis and ONE half of the "
+     "envelope",
+     "qnx/latch_manifest.c",
+     [("            if (m->axes[i].min == m->axes[i].max) {",
+       "            if (0) {")]),
+
+    ("N-16: the loader refuses a zero-span axis but does not say SO, so the "
+     "two refusals -- an INVERTED axis and an EMPTY one -- read as the "
+     "same operational story",
+     "qnx/latch_manifest.c",
+     [("\"Axis %u has a zero span (min %d == max %d): an axis \"",
+       "\"Axis %u has an empty range (min %d == max %d): an axis \"")]),
+
+    ("N-16: the shipped host test stops exercising the ZERO-SPAN axis, so "
+     "the new admissibility rule is not covered by the test that runs in "
+     "CI",
+     "qnx/latch_manifest_test.c",
+     [("zero span", "empty range", "all"),
+      ("ZERO span", "EMPTY range", "all")]),
+
+    # ===================== N-07: THE PRODUCER TAG ===========================
+    #
+    # `-t` used to be parsed with a bare `(uint16_t)strtoul()`, so
+    # `-t 65537` became tag 1 -- the DEFAULT, and the PRODUCTION tag --
+    # and a caller that asked for a FOREIGN producer's tag silently became
+    # the owner.  The rule lives in a shipped header now, because the rule
+    # is about what the wire format can carry.
+    #
+    # Four rules, four mutations: the bridge does not narrow; the range is
+    # the range the field can carry; the parse is digits-only; and the
+    # bridge REFUSES on the decision rather than computing and ignoring it.
+
+    ("N-07: the bridge narrows the producer tag again, so `-t 65537` becomes "
+     "the PRODUCTION tag 1 and a caller that asked for a foreign producer's "
+     "tag silently becomes the owner",
+     "qnx/latch_ingest.c",
+     [("            case 't':\n"
+       "                producer_tag_text = optarg;\n"
+       "                break;",
+       "            case 't':\n"
+       "                producer_tag_text = optarg;\n"
+       "                producer_tag = (uint16_t)strtoul(optarg, NULL, 10);\n"
+       "                break;")]),
+
+    ("N-07: the admissible range admits a value the uint16_t field cannot "
+     "carry, so the range is no longer the range the wire format has",
+     "qnx/latch_ingest_start.h",
+     [("#define LATCH_INGEST_TAG_MAX 0xFFFFu",
+       "#define LATCH_INGEST_TAG_MAX 0x10000u")]),
+
+    ("N-07: the parse stops being DIGITS-ONLY, so `strtoull()` interprets a "
+     "sign, a leading space and a trailing word -- and `-t -1` becomes the "
+     "top of the range instead of a refusal",
+     "qnx/latch_ingest_start.h",
+     [("    for (const char *p = text; *p != '\\0'; ++p) {\n"
+       "        if (*p < '0' || *p > '9') {\n"
+       "            return LATCH_INGEST_START_REFUSE_TAG_SYNTAX;\n"
+       "        }\n"
+       "    }",
+       "    /* MUTATED: the digits-only pre-check is gone. */")]),
+
+    ("N-07: the bridge computes the producer tag's decision and then IGNORES "
+     "it, so a decision that says REFUSE starts the bridge anyway",
+     "qnx/latch_ingest.c",
+     [("    if (!latch_ingest_start_allowed(tag_decision)) {",
+       "    if (latch_ingest_start_allowed(tag_decision)) {")]),
+
+    ("N-07: the producer tag's refusal is conditioned on a LITERAL instead of "
+     "the decision it just computed, so the decision is computed and then "
+     "IGNORED",
+     "qnx/latch_ingest.c",
+     [("    if (!latch_ingest_start_allowed(tag_decision)) {",
+       "    if (!latch_ingest_start_allowed((latch_ingest_start_decision_t)0)) {")]),
+
+    # ===================== THE POLARITY OF A REFUSAL =========================
+    #
+    # A REFUSAL has to fire when the decision says REFUSE.  The shipped
+    # spelling is the NEGATED allowed-test:
+    #
+    #     if (!latch_ingest_start_allowed(<decision>)) { ... return EXIT_FAILURE; }
+    #
+    # The INVERTED spelling -- `if (latch_ingest_start_allowed(<decision>))`
+    # -- keeps every part of the SHAPE: the decision is still mentioned, the
+    # body still returns a failure, and the structure is intact.  It just
+    # points the wrong way: it fires when the decision says ALLOW and stays
+    # SILENT when the decision says REFUSE, so a refused decision starts the
+    # bridge anyway.
+    #
+    # MEASURED 2026-12-02: this is exactly what the N-07 producer-tag
+    # mutation did, and the gate did NOT notice it -- because the gate
+    # checked the SHAPE (the condition mentions the decision; the body
+    # returns a failure) and not the POLARITY.  So the rule was
+    # STRENGTHENED (`_is_a_negated_allowed_test()`), and these three
+    # mutations cover the OTHER three decisions, whose refusals had the
+    # same hole.
+
+    ("NEW-8: the CPU refusal is INVERTED, so a `-c` that contradicts the "
+     "signed contract starts the bridge anyway",
+     "qnx/latch_ingest.c",
+     [("    if (!latch_ingest_start_allowed(cpu_choice.decision)) {",
+       "    if (latch_ingest_start_allowed(cpu_choice.decision)) {")]),
+
+    ("NEW-8: the PIN refusal is INVERTED, so an ingest that could not be "
+     "placed starts UNPINNED again",
+     "qnx/latch_ingest.c",
+     [("    if (!latch_ingest_start_allowed(pin_decision)) {",
+       "    if (latch_ingest_start_allowed(pin_decision)) {")]),
+
+    ("NEW-8: the ABILITY refusal is INVERTED, so a failed lookup is ignored "
+     "and the bridge keeps latch/actuator",
+     "qnx/latch_ingest.c",
+     [("        if (!latch_ingest_start_allowed(ability_decision)) {",
+       "        if (latch_ingest_start_allowed(ability_decision)) {")]),
+
+    # ===================== N-17: THE BOUNDED, SCANNING CAMPAIGN =============
+    #
+    # The review's Fix for FZ-03 is *"Assert expected reject, scan stderr
+    # for sanitizer/signals/timeouts."*  The first half was already there;
+    # these three are the second half, and each one is a case the OLD
+    # campaign could not see at all: a parser that HANGS, a sanitizer
+    # diagnostic with a ZERO exit status, and a process that reported a
+    # signal and then exited ZERO.
+    #
+    # Four rules, four mutations: the campaign is bounded; the classifier
+    # reads the STDERR; the summary REPORTS the counts; and a stderr-
+    # reported defect is a FAILURE rather than a statistic.
+
+    ("N-17: the campaign loses its BOUND, so a mutant that hangs the parser "
+     "hangs the CAMPAIGN, and the fail-closed guarantee does not cover "
+     "liveness at all",
+     "tools/fuzz_manifest.py",
+     [("            timeout=FUZZ_RUN_TIMEOUT_SECONDS,",
+       "            # MUTATED: the campaign has no bound.")]),
+
+    ("N-17: the classifier stops reading the STDERR, so a run that printed "
+     "'runtime error:' and then exited 0 is counted as an ACCEPT -- the "
+     "exact hole the review's Fix asks to close",
+     "tools/fuzz_manifest.py",
+     [("    marker = stderr_says_defect(proc)\n"
+       "    if marker is not None:\n"
+       "        return \"sanitizer\" if marker in SANITIZER_MARKERS else \"signal\"",
+       "    # MUTATED: the stderr scan is gone.")]),
+
+    ("N-17: the summary stops REPORTING the timeout count, so a reader of "
+     "the summary cannot see that the campaign had a hang in it",
+     "tools/fuzz_manifest.py",
+     [("f\"{timeouts} timeout(s), {sanitizer_reports} stderr-reported \"",
+       "f\"{sanitizer_reports} stderr-reported \"")]),
+
+    ("N-17: a stderr-reported defect is no longer a FAILURE, so a sanitizer "
+     "diagnostic with a zero exit status is a statistic rather than a "
+     "failure",
+     "tools/fuzz_manifest.py",
+     [("    if sanitizer_reports > 0:", "    if False:")]),
+
+    # ===================== N-01: THE VERIFIER DIAGNOSES ITSELF ==============
+    #
+    # MEASURED 2026-12-02: `tools/verify_qemu_aarch64.py` failed on a
+    # saturated host -- the supervisor's worst decision latency was
+    # 3 159 488 ns against the signed 2 000 000 ns dead-man window -- and
+    # reported it as a plain "FAILED assertions" with NO attribution.  The
+    # tree's OWN `capture_evidence.starvation_diagnosis()` can tell that
+    # case from a real guest defect, and the harness did not call it.
+    #
+    # Five rules, five mutations: the harness imports the tree's OWN
+    # diagnosis; it prints the DIAGNOSIS; it prints what to DO with it; no
+    # failure path that has a transcript is a bare `return 1`; and the
+    # attribution is proved on BOTH sides of the signed window.
+
+    ("N-01: the harness stops importing the tree's OWN diagnosis and keeps a "
+     "LOCAL COPY, so the second implementation is the one nobody "
+     "cross-checked",
+     "tools/verify_qemu_aarch64.py",
+     [("from capture_evidence import guest_suite_frames, starvation_diagnosis  # noqa: E402",
+       "from capture_evidence import guest_suite_frames  # noqa: E402\n"
+       "\n"
+       "\n"
+       "def starvation_diagnosis(text):\n"
+       "    \"\"\"A LOCAL COPY of the tree's own diagnosis.\"\"\"\n"
+       "    return \"THE HOST STARVED THE SUPERVISOR\"")]),
+
+    ("N-01: the harness stops printing the DIAGNOSIS line, so a reader is "
+     "left to work out the cause from the raw transcript",
+     "tools/verify_qemu_aarch64.py",
+     [("    print(\"DIAGNOSIS: %s\" % diagnosis)",
+       "    print(\"DETAIL: %s\" % diagnosis)")]),
+
+    ("N-01: the harness stops printing the \"WHAT TO DO WITH IT\" block, so a "
+     "reader is told WHAT happened but not what it means for the code",
+     "tools/verify_qemu_aarch64.py",
+     [("    print(\"WHAT TO DO WITH IT:\", file=sys.stderr)",
+       "    print(\"WHAT TO DO:\", file=sys.stderr)")]),
+
+    ("N-01: one failure path is DELETED outright, so the harness no longer "
+     "detects that condition at all -- which is how the writer handoff went "
+     "unobserved before the OCB became observable",
+     "tools/verify_qemu_aarch64.py",
+     [("        if not handoff:\n"
+       "            return report_failure(\n"
+       "                buf.decode(\"utf-8\", errors=\"replace\"),\n"
+       "                \"ERROR: the supervisor still holds the exclusive proposal \"\n"
+       "                \"writer after the guest teardown; the handoff did not happen.\")\n"
+       "\n",
+       "")]),
+
+    ("N-01: one failure path is reverted to a BARE `return 1`, so a "
+     "host-starved run on that path is reported without any attribution "
+     "again",
+     "tools/verify_qemu_aarch64.py",
+     [("        if not handoff:\n"
+       "            return report_failure(\n"
+       "                buf.decode(\"utf-8\", errors=\"replace\"),\n"
+       "                \"ERROR: the supervisor still holds the exclusive proposal \"\n"
+       "                \"writer after the guest teardown; the handoff did not happen.\")",
+       "        if not handoff:\n"
+       "            return 1")]),
+
+    ("N-01: the harness attributes EVERY failure to the GUEST, so the "
+     "diagnosis always blames the guest -- which is as useless as one that "
+     "always blames the host, and sends the reader hunting for a defect in a "
+     "supervisor that was correct",
+     "tools/verify_qemu_aarch64.py",
+     [("    if diagnosis.startswith(\"THE HOST STARVED THE SUPERVISOR\"):",
+       "    if False:")]),
+
+    # ===================== N-06: THE DOC MATCHES THE TOOL ==================
+    #
+    # The workflow plan's verification row used to claim `fuzz` (300/300
+    # fail-closed), which the tool's OWN output contradicts: a byte
+    # corruption can land on whitespace and leave a perfectly admissible
+    # document, so an accept is a legitimate outcome.  The counts in that
+    # row are DERIVED from `qnx/Makefile`, so the document cannot drift
+    # away from the build.
+    #
+    # Four rules, four mutations: the false split is gone; the row states
+    # the property the campaign really has; the step counts are the
+    # Makefile's; and the mutation count is the Makefile's.
+
+    ("N-06: the verification row claims a \"300/300 fail-closed\" split the "
+     "tool's OWN output contradicts -- and the claim is what made the fuzz "
+     "result look stronger than it is",
+     "docs/plan/01_LATCH_WORKFLOW.md",
+     [("`fuzz` (300 mutants, 0 crashes, 0 must-reject violations",
+       "`fuzz` (300/300 fail-closed")]),
+
+    ("N-06: the verification row stops stating the campaign's CRASH count, "
+     "so the row no longer says what was actually proved",
+     "docs/plan/01_LATCH_WORKFLOW.md",
+     [("0 crashes, 0 must-reject violations",
+       "no crashes, 0 must-reject violations")]),
+
+    ("N-06: the verification row quotes a STALE step count for `make check`, "
+     "so the document states a number the build does not have",
+     "docs/plan/01_LATCH_WORKFLOW.md",
+     [("`make check` (5 recipe steps", "`make check` (9 recipe steps")]),
+
+    ("N-06: the verification row quotes a MUTANT count the Makefile does not "
+     "run, so the document states a campaign that was never executed",
+     "docs/plan/01_LATCH_WORKFLOW.md",
+     [("`fuzz` (300 mutants,", "`fuzz` (400 mutants,")]),
+
+    # ===================== N-20: THE ARCHIVED FUZZ SUMMARY ==================
+    #
+    # `docs/evidence/derived/fuzz-summary-20261128.txt` was a HAND-WRITTEN
+    # file: no generator anywhere in the tree, a claim the current fuzzer
+    # does not make ("300/300 fail-closed rejects"), and a DETACHED SHA-256
+    # SIDECAR -- so the stale claim was **attested**.  A checksum over a
+    # stale claim makes the staleness look like integrity.
+    #
+    # The fix is the arrangement `governor/LATENCY.md` already uses: the
+    # summary carries its own INPUT (the campaign log) and is a PURE
+    # FUNCTION of it, so it can be re-derived in milliseconds and DIFFed.
+    #
+    # SIX rules, SIX mutations.  Note the PATHS are CALLABLES: the archive
+    # stamps its artefacts with the capture's date, so a typed-in path
+    # would go STALE the moment the campaign is refreshed -- and a stale
+    # mutation is a hole in the proof.
+    #
+    #   1. the summary is BYTE-FOR-BYTE what the generator produces;
+    #   2. the log's SUITE LIST is the Makefile's own;
+    #   3. the log carries the campaign's own PASS markers;
+    #   4. the summary carries NO "N/N fail-closed" claim;
+    #   5. the dates agree (the filename, the summary's title, the log's
+    #      header);
+    #   6. the summary states its own INPUT.
+
+    ("N-20: the archived fuzz summary is HAND-EDITED, so the archive states a "
+     "campaign result the campaign log does not carry",
+     _archived_fuzz_summary,
+     [("Result: 0 crashes,", "Result: 1 crashes,")]),
+
+    ("N-20: the archived fuzz summary is HAND-EDITED in a claim the evidence "
+     "INDEX does not read -- so the ONLY gate that can see it is the "
+     "re-derivation, and the re-derivation is what has to see it",
+     _archived_fuzz_summary,
+     [("Controls: the base manifest was ACCEPTED, and the same manifest",
+       "Controls: the base manifest was REJECTED, and the same manifest")]),
+
+    ("N-20: the Makefile's `check-asan` recipe DROPS a suite, so the "
+     "archived log describes a campaign the build no longer runs -- the "
+     "re-derivation cannot see this (the summary IS what the generator "
+     "produces from the untouched log), so the suite-list rule is what has "
+     "to see it",
+     "qnx/Makefile",
+     [(_asan_first_suite_block, "")]),
+
+    ("N-20: the archived campaign log's SUITE LIST is changed, so the log "
+     "describes a campaign the Makefile does not run",
+     _archived_fuzz_log,
+     [("Suites: governor_policy_test,", "Suites: some_other_test,")]),
+
+    ("N-20: the archived campaign log loses the campaign's own PASS marker, so "
+     "the summary's PASS is not backed by the campaign's words",
+     _archived_fuzz_log,
+     [("[FUZZ PASS]", "[FUZZ DONE]")]),
+
+    ("N-20: the archived fuzz summary claims a \"300/300 fail-closed\" split "
+     "again -- the false claim that started this",
+     _archived_fuzz_summary,
+     [("Verdict: PASS — no mutant crashed the parser",
+       "Verdict: 300/300 fail-closed rejects. PASS — no mutant crashed the parser")]),
+
+    ("N-20: the archived campaign log's DATE is changed, so the file name, the "
+     "summary's title and the log's own header no longer agree",
+     _archived_fuzz_log,
+     [("Campaign date :", "Campaign date : MUTATED-")]),
+
+    ("N-20: the archived fuzz summary stops naming its own INPUT, so a reader "
+     "cannot tell which campaign it describes",
+     _archived_fuzz_summary,
+     [("Input         :", "Input file    :")]),
+
+    # --- THE JOIN: THE INDEX AGAINST THE SUMMARY --------------------------
+    #
+    # The index is GENERATED and checked against its generator; the
+    # summary is GENERATED and checked against its generator.  Nothing
+    # compared the two files to EACH OTHER, so a row that bound the
+    # wrong number was faithfully generated and WRONG -- and the row DID:
+    # it bound its "N mutants" to the CRASH count, so the index read
+    # "0 mutants" while the campaign had run 300.
+    #
+    # The two mutations below are the two halves of that hole.
+    #
+    # (1) The INDEX carries a number the SUMMARY does not.  The index is
+    #     also checked against its generator, so the index-diff gate
+    #     would catch this too -- but the JOIN rule is registered EARLIER
+    #     precisely so that the failure is NAMED: the index and the
+    #     summary disagree about what the campaign did.
+    ("N-20: the evidence INDEX's fuzz row states a mutant count the archived "
+     "SUMMARY does not -- the index and the summary must describe the SAME "
+     "campaign run",
+     "docs/evidence/README.md",
+     [("**300 mutants** through the manifest parser",
+       "**0 mutants** through the manifest parser")]),
+
+    # (2) The GENERATOR binds the row's mutant count to the CRASH count
+    #     again -- the ORIGINAL bug.  The committed index no longer
+    #     matches what the generator produces, so the index-diff gate
+    #     fires; the join rule would fire as well if the wrong row had
+    #     been committed with the wrong generator.
+    ("N-20: the index GENERATOR binds the row's mutant count to the CRASH "
+     "count again -- the original bug -- so the index states a number the "
+     "campaign did not run",
+     "tools/capture_evidence.py",
+     [("                     % (fuzz_iters.group(1), fuzz_counts.group(1),\n"
+       "                        fuzz_counts.group(2), fuzz_counts.group(3),",
+       "                     % (fuzz_counts.group(1), fuzz_counts.group(1),\n"
+       "                        fuzz_counts.group(2), fuzz_counts.group(3),")]),
+
     # ===================== PM-01: THE CPU THE CONTRACT NAMES ===============
     #
     # The safety supervisor pins its decision loop to the CPU the SIGNED
@@ -4636,6 +5167,37 @@ MUTATIONS = [
      "tools/claim_lint.tsv",
      [("CLM-NEVER-MISSES\t\\bnever\\s+miss(?:es)?\\b",
        "CLM-NEVER-MISSES\t\\bnever\\s+miss(?:es)?\\b(")]),
+
+    # The review's three banned-term rows (H-R22 / G-12) have one mutation
+    # each, and each one attacks the row's SHAPE -- because the shape is
+    # what makes the row qualifier-sensitive.  A row whose scope is
+    # dropped matches the bare phrase in every sentence, including the
+    # ones that merely quote it, and a linter with that many false
+    # positives is switched off within a day.  A row whose standard list is
+    # narrowed stops governing the standards it was written for.  A row
+    # whose verb anchor is dropped reads a QUOTATION of the phrase as a
+    # claim.  Each of these is caught by the PROBES, which is the point:
+    # the probes are what make the new rows non-vacuous.
+    ("A06: the readiness row loses its project scope, so the linter "
+     "matches the bare phrase in EVERY sentence -- including the ones that "
+     "merely quote it, which is what gets the linter switched off",
+     "tools/claim_lint.tsv",
+     [("CLM-READINESS-CLAIM\t\\b(?:LATCH|GOVERNOR|this\\s+(?:project|prototype|design|system|architecture|tree|product|approach|stack)|the\\s+(?:project|prototype|design|system|architecture|tree|product|approach|stack|supervisor))\\b[^.\\n]{0,80}\\bcertification[-\\s]ready\\b",
+       "CLM-READINESS-CLAIM\t\\bcertification[-\\s]ready\\b")]),
+
+    ("A06: the safety-standard row's standard list is narrowed to UL 4600 "
+     "alone, so a conformity claim against ISO 26262 or IEC 62304 stops "
+     "being checked at all",
+     "tools/claim_lint.tsv",
+     [("|the\\s+(?:project|prototype|design|system|architecture|tree|product|approach|stack|supervisor))\\b[^.\\n]{0,80}\\b(?:ISO\\s*26262|IEC\\s*62304|UL\\s*4600)\\b",
+       "|the\\s+(?:project|prototype|design|system|architecture|tree|product|approach|stack|supervisor))\\b[^.\\n]{0,80}\\bUL\\s*4600\\b")]),
+
+    ("A06: the QNX-exclusivity row loses its verb anchor, so a sentence "
+     "that merely QUOTES the phrase -- the sprint ledger quotes it inside "
+     "a removal instruction -- is read as a claim",
+     "tools/claim_lint.tsv",
+     [("\\b(?:is|are|was|were|be|being|been|remains?|requires?|needs?)\\s+(?:only\\s+possible|possible\\s+only)\\s+on\\s+QNX\\b",
+       "\\bonly\\s+possible\\s+on\\s+QNX\\b")]),
 
     # ===================== A07: THE SUPERVISOR'S DIAGNOSTICS ================
     #
@@ -5153,7 +5715,7 @@ def main():
 
     if args.list:
         for label, rel, _ in MUTATIONS:
-            print("%-8s %s" % (rel, label))
+            print("%-8s %s" % (_rel_name(rel), label))
         return 0
 
     selected = [m for m in MUTATIONS
@@ -5165,7 +5727,8 @@ def main():
 
     # The digests of the REAL files, so the tool can prove at the end that
     # it never wrote to the tree it was asked to check.
-    real_paths = sorted({os.path.join(REPO_ROOT, rel) for _, rel, _ in selected})
+    real_paths = sorted({os.path.join(REPO_ROOT, _rel_name(rel))
+                         for _, rel, _ in selected})
     real_digests = {p: sha256_file(p) for p in real_paths}
 
     scratch = tempfile.mkdtemp(prefix="latch-mutation-")
@@ -5183,6 +5746,7 @@ def main():
               "copy (%d gates)" % n_pass)
 
         for label, rel, edits in selected:
+            rel = _rel_name(rel)
             path = os.path.join(copy_root, rel)
             with io.open(path, encoding="utf-8") as f:
                 text = f.read()

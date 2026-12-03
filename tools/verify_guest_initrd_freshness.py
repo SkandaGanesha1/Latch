@@ -17,9 +17,10 @@ a cross-compiled binary is TOOLCHAIN-DEPENDENT:
     check says so, out loud, rather than failing on a difference that
     says nothing about the source;
   * the rebuild differs, and the two binaries identify their compilers the
-    SAME way -> the shipped file is STALE.  Same compiler, same flags,
-    same sources would give the same bytes; they did not, so the source
-    changed and the shipped artefact was never refreshed.  That fails.
+    SAME way -> the check fails for investigation. The identifier alone
+    does not prove that flags, assembler, linker, or source were identical.
+  * both paths name the same file -> its ELF is checked, but no comparison
+    with a separate shipped artifact took place, so freshness is skipped.
 
 WHY THE COMPILER'S IDENTIFICATION IS THE RIGHT PROXY
 ----------------------------------------------------
@@ -150,6 +151,12 @@ def main() -> int:
     shipped_id = compiler_identification(shipped_init)
     built_id = compiler_identification(built_init)
 
+    if shipped.samefile(built):
+        print(f"[GUEST_INITRD FRESHNESS SKIP] {shipped} and {built} are the "
+              "same file. Its guest ELF was validated, but comparison with "
+              "a separate shipped artifact was not performed.")
+        return 0
+
     if shipped.read_bytes() == built.read_bytes():
         print(f"[GUEST_INITRD FRESHNESS PASS] {shipped}: byte-identical to the "
               f"rebuild ({built}); the shipped guest is what this toolchain "
@@ -167,18 +174,16 @@ def main() -> int:
               f"DIFFERENTLY:")
         print(f"[GUEST_INITRD FRESHNESS]   shipped : {shipped_id}")
         print(f"[GUEST_INITRD FRESHNESS]   rebuilt : {built_id}")
-        print("[GUEST_INITRD FRESHNESS] so the bytes cannot be compared: this "
-              "is a DIFFERENT TOOLCHAIN, not a stale artefact. The guest "
-              "source compiles; the shipped binary's freshness is decided on "
-              "the toolchain that produced it.")
+        print("[GUEST_INITRD FRESHNESS] compiler identification differs, so "
+              "this comparison cannot determine whether the shipped binary "
+              "reflects the current source.")
         return 0
 
     print(f"[GUEST_INITRD FRESHNESS FAIL] {shipped} differs from the rebuild "
           f"({built}) even though both identify the same compiler"
           + (f" [{built_id}]" if built_id else " (neither carries a .comment)")
-          + ". The shipped guest initramfs is STALE: the source changed and "
-          "the tracked binary was never refreshed. Run 'make -C qnx "
-          "guest-initrd-ship', then re-capture the on-target evidence.",
+          + ". Investigate source, flags and toolchain differences before "
+          "refreshing the tracked artifact and its on-target evidence.",
           file=sys.stderr)
     return 1
 

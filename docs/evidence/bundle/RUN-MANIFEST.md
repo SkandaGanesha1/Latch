@@ -94,7 +94,7 @@ derivation, it is a recollection.
 | `e0216c0bff58` | 2026-11-29 10:40:12 +0530 | fix(guest): print the plain v1 profile's plan BEFORE the session opens | **THIS IS THE BINDING** |
 | `dce5514ec518` | 2026-11-30 00:06:25 +0530 | fix(evidence): make the on-target capture honest, and refresh the archive | excluded — committed AFTER the capture, so it cannot have produced it |
 
-For reference, this checkout's `HEAD` is `49e0b79afa9409c9bc55028e435d4d65c5b933e7`.  The archive is a
+For reference, this checkout's `HEAD` is `2c36bc79b56b6cf7fb7618e60f59643c46469a0a`.  The archive is a
 **HISTORICAL RECORD**: it was captured at the revision above, and the
 tree has moved on since.  That is the point of a record.
 
@@ -166,7 +166,7 @@ in the archive's run index as the history, not as the current proof.
 
 ## 4. The artefact table
 
-**73 artefacts**, each with a detached sidecar beside it.  The full
+**74 artefacts**, each with a detached sidecar beside it.  The full
 table is `bundle/EVIDENCE-BUNDLE.tsv`; the `sha256sum -c` form is
 `bundle/EVIDENCE-BUNDLE.sha256`.
 
@@ -177,74 +177,75 @@ table is `bundle/EVIDENCE-BUNDLE.tsv`; the `sha256sum -c` form is
 | 3 | `baseline/linux_baseline_tape.csv` | 34219 | `810ccea1a7e8c8bd9da3fcc4ca2c24aff1fbf8a4e8223e4eafb2b788638971cb` |
 | 4 | `build/20261130-092419-ifs.txt` | 40631 | `607b1616e7854581bec73bb7c16d1480ccab16533b10b9c076b5944587b41969` |
 | 5 | `build/20261130-092419-initrd.txt` | 696 | `b429469467bc49e5ac623433f226073479fc82bad38a1e63cda895b38979b86d` |
-| 6 | `derived/RUN-OUTPUT-MANIFEST.md` | 17469 | `40f88c6c8559310b3e66bb9f2677d1001c97da4643ca6a3b9ddce18f50a6150d` |
-| 7 | `derived/fuzz-summary-20261128.txt` | 2427 | `6070f2632b4211c998b51e09ac3cd9c1f6cca076f871747722bcccee55ac07dc` |
-| 8 | `derived/host-sim-signature.txt` | 666 | `3f67a434a2ddb6259a0d9fc3b3ade044617609a45c5d2d067b975baaf0308ef0` |
-| 9 | `derived/on-target-metrics.txt` | 3694 | `aa5d91c2c575b522524e3f8658b07a1f44f48c94f03f5ccdcb94adc3a3d86db9` |
-| 10 | `derived/on-target-numbers.txt` | 871 | `3739fec357d748bd34551d9a374bce666cd5389d3f3d008c63c4c4ae5afb6522` |
-| 11 | `derived/on-target-run-index.txt` | 3354 | `b545ee0be60385d47c6e07b80a8df12698b99f7da813aa61187dcc085cf31b9e` |
-| 12 | `derived/secpol-audit.txt` | 336 | `74f3e44c2cc3cb4cb875297cc79a5fd2c5e38281bca8bc5d76044e8cdcffa78e` |
-| 13 | `derived/tape-signatures.csv` | 379 | `7ebe02c10c01fa47acbde622e6e24556f0cb9f03748dad0fc204843c7cab4821` |
-| 14 | `governor/LATENCY.md` | 42779 | `11db8b8e9ffacceabd340f56ee7550e6195a0eb04ac57ed67e6a05efd4f771d4` |
-| 15 | `governor/feedback-transport-console.txt` | 220265 | `f305a141e0dcea0c76e1da62c1a3699cbcb864f2086d1211dc23d5b40e6e7203` |
-| 16 | `governor/feedback-transport.txt` | 4804 | `ec1d4e88f6aa62b57cc9244b3279ba68b42833d8d4a54e7b3babd67880b2bca8` |
-| 17 | `governor/feedback-verdict-console.txt` | 186259 | `f0911df3e1ddc037540d9a5567a4bc76ecdfd59c64d43b32a5cfabf55858c665` |
-| 18 | `governor/governor-host-sim.txt` | 8831 | `556b1294f9440eebaa8f51d43960a464aa08e1572639667490dfbbc5086ad90b` |
-| 19 | `governor/governor-latency-benchmark.txt` | 706 | `67dd8cb66b6dd0ce885f6f7286ce6734b352b1f05ca6f3d0400a865229e37799` |
-| 20 | `governor/governor-manifest-verify.txt` | 1314 | `a032495fb8263559625a009ace36dc7185dd6ea01151b560639cdb530c68b591` |
-| 21 | `governor/governor-metrics.txt` | 4952 | `48b73c28b471b4e10ddb8365bff57d960d1ceefe861ef583d6a7070bd32645b6` |
-| 22 | `governor/governor-qemu-console.txt` | 329883 | `503f5fa4610c4a4b6cc1ac70d9313d8b1c94605c7e60b6ec792a6543eeb83ec2` |
-| 23 | `governor/governor-qemu-verify.txt` | 28331 | `3c9bcaaa3b38a03ea4349670cd4347b20c3954847f6e867482be98b28ac909d3` |
-| 24 | `governor/governor-status-transition.txt` | 48317 | `86b022501a28817007d9855f1109a894659c988afef8a2b9e8a7c1266e8a0331` |
-| 25 | `governor/governor-tape.csv` | 8298 | `a4651bb28e8c8e8d9273dc74cb839a8144efa0ec2fe6418a36b86cd17de0205d` |
-| 26 | `governor/governor-vm-kill-resume.txt` | 20780 | `73395ff4554b63e40b66030d90dc187bf559b1ea01ccff311fba52d6fd85ce5b` |
-| 27 | `governor/homeostat-runtime-proof.txt` | 1981 | `2d4873bf62a23bfd98619f37b05b9593d856e3297fcadc633c5ab1f2ec1980b1` |
-| 28 | `governor/infer-qemu-console.txt` | 256155 | `609be9ed317131239f195e605619ac594ba116993aa8401173e9a80efbb1de67` |
-| 29 | `governor/infer-qemu.txt` | 18254 | `bb6372060a845d74771dce86dcb796fe8699ff4337a029f10c1afa522d1cf56d` |
-| 30 | `governor/latency-console.txt` | 179731 | `e96f47e96bfb1870b29a841d0c9883cd8cca7a024ae7e764bb16ad06ec37a405` |
-| 31 | `governor/secpol-audit.txt` | 13165 | `09acbe50582eed10514eecb584766d0ad56c0ed76bdd14f5975e3667631a660f` |
-| 32 | `host-sim/20261130-092415-consistency.txt` | 34190 | `c3dc11450474d565ab7d24b33d50bddcd983a7c8727ad300e21b3e9fda0b9ba3` |
-| 33 | `host-sim/20261130-092415-host-sim.txt` | 3474 | `f45086cc26186643b77e782557b1ceb34eb5183c0ae57b37291980e9b2ca232f` |
-| 34 | `on-target/01-guest-boot-console.txt` | 24511 | `625574a225d8991fcce1455b4dda2e88ff6bc4df21cf282ed21f1f2013c3ba79` |
-| 35 | `on-target/02-run1-51-envelope-vetoes.txt` | 36935 | `61253b2153afeb8a1b810723c776f2e98cd61b6fd70edb27d434752700683055` |
-| 36 | `on-target/03-run2-48-envelope-vetoes.txt` | 36831 | `739dc4678b955b6722fbd82e2115bd51a14c44c9653854862226393d2aee0f67` |
-| 37 | `on-target/04-run3-no-guest-pacing.txt` | 36913 | `f1f14dd6fdd4c0f71e88a45e3787948df07940e1b7747bbd88fcc611dfe18268` |
-| 38 | `on-target/05-run4-27-envelope-vetoes.txt` | 36808 | `643b56c65369e888ec0906376e689a4331e00923801460f832edadd958ba7a35` |
-| 39 | `on-target/06-run6-suite-correct-verify-race.txt` | 36764 | `4b309b0a1ffd45e18ebc459c9e1d2c6c05dcea1a126226920d990062a929a2f6` |
-| 40 | `on-target/07-run7-verify-all-pass.txt` | 36668 | `34070696669326a4094c513057be707e7c48842af8ce57416e60e9f548251a35` |
-| 41 | `on-target/08-rejected-2nd-virtio-console.txt` | 6480 | `50b048358eeeacbdfc59b2eee88ff63ccb4dc723d9e13867e4a5bd2406084c0b` |
-| 42 | `on-target/09-canonical-session.txt` | 29146 | `fd1215645534a65e7052f646e1b09fd7f44c725e7289d365fbf6746a748457ef` |
-| 43 | `on-target/20261129-231342-console.txt` | 50354 | `2ed8091f2d6c8a276722ef5d4bab463154d9bc2e8e161673a9e1155bccd41810` |
-| 44 | `on-target/20261129-231342-guest-console.txt` | 23658 | `eece2d64fbbe10ae65cc50cc31f4cbde115828c9a371d1143cd83953275b5460` |
-| 45 | `on-target/20261129-231342-status.txt` | 1495 | `43d64ee640275904a879396fa4103846125dd1c1764a439155c3c2fea34b8fa5` |
-| 46 | `on-target/20261129-231342-tape-dump.txt` | 6766 | `8df53e93f600247510efaf224aa4e377593db26e7cf9659421fc23316ca3c620` |
-| 47 | `on-target/20261129-231342-threads.txt` | 2735 | `b6417631322ed2050f0879d2d87e1572bc934712f7004439c0010064dc2c6150` |
-| 48 | `on-target/20261129-231342-verify.txt` | 2871 | `f2944183f005d727adcd2bb401fdb37928e51cbe17dddf2829c3f4bc60c91787` |
-| 49 | `on-target/CURRENT-SESSION.txt` | 1153 | `16e44bea4d0bd9dba3fb91909efb446ca819ae0a61d43a2a3c1e854a6469aa8e` |
-| 50 | `quarantine/README.txt` | 1041 | `19eaa7e2f5be6899c9bb69135a0fd2e0a91e15dd34ef8ba43f1e48b5d3e1f8ea` |
-| 51 | `quarantine/REJECTED-governor-LATENCY.md` | 2377 | `ab3990bcd5e5e4f5d2b5b26d316f60aa92f04d12e3c36882c0e1062375c89916` |
-| 52 | `quarantine/REJECTED-governor-latency-benchmark.txt` | 3587 | `461203b5120b7b4bcfc9154d25cece1127cbd84e073355ec8bf9fcc71fc566ae` |
-| 53 | `quarantine/REJECTED-linux-baseline/README.md` | 1611 | `cb10894ab22674522b6de62df829dd50766a68821c16cfab94f1909d7255d5a4` |
-| 54 | `quarantine/REJECTED-linux-baseline/linux_baseline_metrics.txt` | 1353 | `62c53aa7dfd39a573a7594bf0de1b4bd6d5cf2571916c1baee98b27dffd9a13e` |
-| 55 | `quarantine/REJECTED-linux-baseline/linux_baseline_tape.csv` | 34210 | `ed481e0a58bbc5939f53c784580945e32398e046751a3b048cb0297eb9cb5d9b` |
-| 56 | `quarantine/REJECTED-secpol-audit.txt` | 7076 | `16b3fa0751ba52fb4ba37df4ccd24670f04c642d83a49435b17b461ba62ecc63` |
-| 57 | `resolution/01-guest-stall-psci.txt` | 1403 | `643ec6b9d666c45aac1c1f04768ec5f8e2b5f3242a5c5edc82f9659ad6190c2c` |
-| 58 | `resolution/02-vcpu-pin-syntax.txt` | 1320 | `630fae0dc1ada9d9783bbfd2c235bc0be8946c7f5429462a59519a15253c6bd7` |
-| 59 | `resolution/03-qvm-runmask.txt` | 969 | `174db945901a27d6b379090e22484ac8f06c907c03ac62fa8894707b2a73c23a` |
-| 60 | `resolution/04-transport-starvation.txt` | 3498 | `c800618f544958fa8dfda951f917d7fc2eb6007f150dabd092e3f827cf2652f9` |
-| 61 | `resolution/05-rejected-2nd-virtio-console.txt` | 1402 | `ba91ecd08c2f0fb8e6babaa4c7ce97795aadb4564f29e34f7d80f3aa53434473` |
-| 62 | `resolution/06-session-reset-defect.txt` | 3517 | `211307faaa0439233f7ff9a8969a155b7a804fe4d79423ac2fc7b49bba26f5fa` |
-| 63 | `resolution/SUMMARY.md` | 4600 | `59d9ecb9def5bd77e3257a55ac65dab359cce1ac1450a7e8185816c33d086434` |
-| 64 | `tape/latch_tape-metrics.txt` | 2351 | `e9da9ebb86aea2e1fc1cf98e983e80ae2c806abd569dad115a812a5d74b01a95` |
-| 65 | `tape/latch_tape.txt` | 13724 | `766296b1cce8c0696e7461148f9ab4883aa6c99333c75d92d16ecd867a5d9120` |
-| 66 | `tape/latch_tape2-metrics.txt` | 2385 | `04fe02cd77a4935e369d468488a3c13e65c0f1330486eeae99a854259fe6acd2` |
-| 67 | `tape/latch_tape2.txt` | 13960 | `71fd711c392f1485235318b710b17b31d168c5511663a057cbeddbc03bd202c9` |
-| 68 | `tape/latch_tape4-metrics.txt` | 2299 | `0c1a7d92ca5975fdcb70d23279e4d97a910314e6431164161bb06428a0a33ce3` |
-| 69 | `tape/latch_tape4.txt` | 14145 | `45619f867b947cf11aa30e55fcc15cdff752db0a6dd26b04cabb8f7118865021` |
-| 70 | `tape/latch_tape5-metrics.txt` | 2372 | `611c3b5272e6b3607960d2d7b40b0e61462c84e4f865444354fec896a32c02d1` |
-| 71 | `tape/latch_tape5.txt` | 14079 | `28852f06c74b124e845b5d513e7b69ffac501139ae91f9d6445d287c12ff9e3b` |
-| 72 | `tape/latch_tape6-metrics.txt` | 1871 | `3be7c0cf399a458721d861e1b7f2d1aea2d724883ffb3463e8909f97f898025c` |
-| 73 | `tape/latch_tape6.txt` | 13989 | `51ff50e0f82f8b6a145f2344cd628dffe78e0c452b84fe02def70c2f9a541811` |
+| 6 | `derived/RUN-OUTPUT-MANIFEST.md` | 20775 | `e76b585b90c370bb50210d7d0d3cd62392b6728b2d158ae8fe56b08aab7fdf51` |
+| 7 | `derived/fuzz-campaign-20261202.log` | 9108 | `8c13f2dae91e5f17e10fad807ee8fd3436c587f29faffcbe5a103082bcaef833` |
+| 8 | `derived/fuzz-summary-20261202.txt` | 3361 | `53716efbe3e35f03980fc612b55331f51173d7435ff8da7769e59896e1b210de` |
+| 9 | `derived/host-sim-signature.txt` | 666 | `3f67a434a2ddb6259a0d9fc3b3ade044617609a45c5d2d067b975baaf0308ef0` |
+| 10 | `derived/on-target-metrics.txt` | 3694 | `aa5d91c2c575b522524e3f8658b07a1f44f48c94f03f5ccdcb94adc3a3d86db9` |
+| 11 | `derived/on-target-numbers.txt` | 871 | `3739fec357d748bd34551d9a374bce666cd5389d3f3d008c63c4c4ae5afb6522` |
+| 12 | `derived/on-target-run-index.txt` | 3354 | `b545ee0be60385d47c6e07b80a8df12698b99f7da813aa61187dcc085cf31b9e` |
+| 13 | `derived/secpol-audit.txt` | 336 | `74f3e44c2cc3cb4cb875297cc79a5fd2c5e38281bca8bc5d76044e8cdcffa78e` |
+| 14 | `derived/tape-signatures.csv` | 379 | `7ebe02c10c01fa47acbde622e6e24556f0cb9f03748dad0fc204843c7cab4821` |
+| 15 | `governor/LATENCY.md` | 42779 | `11db8b8e9ffacceabd340f56ee7550e6195a0eb04ac57ed67e6a05efd4f771d4` |
+| 16 | `governor/feedback-transport-console.txt` | 220265 | `f305a141e0dcea0c76e1da62c1a3699cbcb864f2086d1211dc23d5b40e6e7203` |
+| 17 | `governor/feedback-transport.txt` | 4804 | `ec1d4e88f6aa62b57cc9244b3279ba68b42833d8d4a54e7b3babd67880b2bca8` |
+| 18 | `governor/feedback-verdict-console.txt` | 186259 | `f0911df3e1ddc037540d9a5567a4bc76ecdfd59c64d43b32a5cfabf55858c665` |
+| 19 | `governor/governor-host-sim.txt` | 8831 | `556b1294f9440eebaa8f51d43960a464aa08e1572639667490dfbbc5086ad90b` |
+| 20 | `governor/governor-latency-benchmark.txt` | 706 | `67dd8cb66b6dd0ce885f6f7286ce6734b352b1f05ca6f3d0400a865229e37799` |
+| 21 | `governor/governor-manifest-verify.txt` | 1314 | `a032495fb8263559625a009ace36dc7185dd6ea01151b560639cdb530c68b591` |
+| 22 | `governor/governor-metrics.txt` | 4952 | `48b73c28b471b4e10ddb8365bff57d960d1ceefe861ef583d6a7070bd32645b6` |
+| 23 | `governor/governor-qemu-console.txt` | 329883 | `503f5fa4610c4a4b6cc1ac70d9313d8b1c94605c7e60b6ec792a6543eeb83ec2` |
+| 24 | `governor/governor-qemu-verify.txt` | 28331 | `3c9bcaaa3b38a03ea4349670cd4347b20c3954847f6e867482be98b28ac909d3` |
+| 25 | `governor/governor-status-transition.txt` | 48317 | `86b022501a28817007d9855f1109a894659c988afef8a2b9e8a7c1266e8a0331` |
+| 26 | `governor/governor-tape.csv` | 8298 | `a4651bb28e8c8e8d9273dc74cb839a8144efa0ec2fe6418a36b86cd17de0205d` |
+| 27 | `governor/governor-vm-kill-resume.txt` | 20780 | `73395ff4554b63e40b66030d90dc187bf559b1ea01ccff311fba52d6fd85ce5b` |
+| 28 | `governor/homeostat-runtime-proof.txt` | 1981 | `2d4873bf62a23bfd98619f37b05b9593d856e3297fcadc633c5ab1f2ec1980b1` |
+| 29 | `governor/infer-qemu-console.txt` | 256155 | `609be9ed317131239f195e605619ac594ba116993aa8401173e9a80efbb1de67` |
+| 30 | `governor/infer-qemu.txt` | 18254 | `bb6372060a845d74771dce86dcb796fe8699ff4337a029f10c1afa522d1cf56d` |
+| 31 | `governor/latency-console.txt` | 179731 | `e96f47e96bfb1870b29a841d0c9883cd8cca7a024ae7e764bb16ad06ec37a405` |
+| 32 | `governor/secpol-audit.txt` | 13165 | `09acbe50582eed10514eecb584766d0ad56c0ed76bdd14f5975e3667631a660f` |
+| 33 | `host-sim/20261130-092415-consistency.txt` | 34190 | `c3dc11450474d565ab7d24b33d50bddcd983a7c8727ad300e21b3e9fda0b9ba3` |
+| 34 | `host-sim/20261130-092415-host-sim.txt` | 3474 | `f45086cc26186643b77e782557b1ceb34eb5183c0ae57b37291980e9b2ca232f` |
+| 35 | `on-target/01-guest-boot-console.txt` | 24511 | `625574a225d8991fcce1455b4dda2e88ff6bc4df21cf282ed21f1f2013c3ba79` |
+| 36 | `on-target/02-run1-51-envelope-vetoes.txt` | 36935 | `61253b2153afeb8a1b810723c776f2e98cd61b6fd70edb27d434752700683055` |
+| 37 | `on-target/03-run2-48-envelope-vetoes.txt` | 36831 | `739dc4678b955b6722fbd82e2115bd51a14c44c9653854862226393d2aee0f67` |
+| 38 | `on-target/04-run3-no-guest-pacing.txt` | 36913 | `f1f14dd6fdd4c0f71e88a45e3787948df07940e1b7747bbd88fcc611dfe18268` |
+| 39 | `on-target/05-run4-27-envelope-vetoes.txt` | 36808 | `643b56c65369e888ec0906376e689a4331e00923801460f832edadd958ba7a35` |
+| 40 | `on-target/06-run6-suite-correct-verify-race.txt` | 36764 | `4b309b0a1ffd45e18ebc459c9e1d2c6c05dcea1a126226920d990062a929a2f6` |
+| 41 | `on-target/07-run7-verify-all-pass.txt` | 36668 | `34070696669326a4094c513057be707e7c48842af8ce57416e60e9f548251a35` |
+| 42 | `on-target/08-rejected-2nd-virtio-console.txt` | 6480 | `50b048358eeeacbdfc59b2eee88ff63ccb4dc723d9e13867e4a5bd2406084c0b` |
+| 43 | `on-target/09-canonical-session.txt` | 29146 | `fd1215645534a65e7052f646e1b09fd7f44c725e7289d365fbf6746a748457ef` |
+| 44 | `on-target/20261129-231342-console.txt` | 50354 | `2ed8091f2d6c8a276722ef5d4bab463154d9bc2e8e161673a9e1155bccd41810` |
+| 45 | `on-target/20261129-231342-guest-console.txt` | 23658 | `eece2d64fbbe10ae65cc50cc31f4cbde115828c9a371d1143cd83953275b5460` |
+| 46 | `on-target/20261129-231342-status.txt` | 1495 | `43d64ee640275904a879396fa4103846125dd1c1764a439155c3c2fea34b8fa5` |
+| 47 | `on-target/20261129-231342-tape-dump.txt` | 6766 | `8df53e93f600247510efaf224aa4e377593db26e7cf9659421fc23316ca3c620` |
+| 48 | `on-target/20261129-231342-threads.txt` | 2735 | `b6417631322ed2050f0879d2d87e1572bc934712f7004439c0010064dc2c6150` |
+| 49 | `on-target/20261129-231342-verify.txt` | 2871 | `f2944183f005d727adcd2bb401fdb37928e51cbe17dddf2829c3f4bc60c91787` |
+| 50 | `on-target/CURRENT-SESSION.txt` | 1153 | `16e44bea4d0bd9dba3fb91909efb446ca819ae0a61d43a2a3c1e854a6469aa8e` |
+| 51 | `quarantine/README.txt` | 1041 | `19eaa7e2f5be6899c9bb69135a0fd2e0a91e15dd34ef8ba43f1e48b5d3e1f8ea` |
+| 52 | `quarantine/REJECTED-governor-LATENCY.md` | 2377 | `ab3990bcd5e5e4f5d2b5b26d316f60aa92f04d12e3c36882c0e1062375c89916` |
+| 53 | `quarantine/REJECTED-governor-latency-benchmark.txt` | 3587 | `461203b5120b7b4bcfc9154d25cece1127cbd84e073355ec8bf9fcc71fc566ae` |
+| 54 | `quarantine/REJECTED-linux-baseline/README.md` | 1611 | `cb10894ab22674522b6de62df829dd50766a68821c16cfab94f1909d7255d5a4` |
+| 55 | `quarantine/REJECTED-linux-baseline/linux_baseline_metrics.txt` | 1353 | `62c53aa7dfd39a573a7594bf0de1b4bd6d5cf2571916c1baee98b27dffd9a13e` |
+| 56 | `quarantine/REJECTED-linux-baseline/linux_baseline_tape.csv` | 34210 | `ed481e0a58bbc5939f53c784580945e32398e046751a3b048cb0297eb9cb5d9b` |
+| 57 | `quarantine/REJECTED-secpol-audit.txt` | 7076 | `16b3fa0751ba52fb4ba37df4ccd24670f04c642d83a49435b17b461ba62ecc63` |
+| 58 | `resolution/01-guest-stall-psci.txt` | 1403 | `643ec6b9d666c45aac1c1f04768ec5f8e2b5f3242a5c5edc82f9659ad6190c2c` |
+| 59 | `resolution/02-vcpu-pin-syntax.txt` | 1320 | `630fae0dc1ada9d9783bbfd2c235bc0be8946c7f5429462a59519a15253c6bd7` |
+| 60 | `resolution/03-qvm-runmask.txt` | 969 | `174db945901a27d6b379090e22484ac8f06c907c03ac62fa8894707b2a73c23a` |
+| 61 | `resolution/04-transport-starvation.txt` | 3498 | `c800618f544958fa8dfda951f917d7fc2eb6007f150dabd092e3f827cf2652f9` |
+| 62 | `resolution/05-rejected-2nd-virtio-console.txt` | 1402 | `ba91ecd08c2f0fb8e6babaa4c7ce97795aadb4564f29e34f7d80f3aa53434473` |
+| 63 | `resolution/06-session-reset-defect.txt` | 3517 | `211307faaa0439233f7ff9a8969a155b7a804fe4d79423ac2fc7b49bba26f5fa` |
+| 64 | `resolution/SUMMARY.md` | 4600 | `59d9ecb9def5bd77e3257a55ac65dab359cce1ac1450a7e8185816c33d086434` |
+| 65 | `tape/latch_tape-metrics.txt` | 2351 | `e9da9ebb86aea2e1fc1cf98e983e80ae2c806abd569dad115a812a5d74b01a95` |
+| 66 | `tape/latch_tape.txt` | 13724 | `766296b1cce8c0696e7461148f9ab4883aa6c99333c75d92d16ecd867a5d9120` |
+| 67 | `tape/latch_tape2-metrics.txt` | 2385 | `04fe02cd77a4935e369d468488a3c13e65c0f1330486eeae99a854259fe6acd2` |
+| 68 | `tape/latch_tape2.txt` | 13960 | `71fd711c392f1485235318b710b17b31d168c5511663a057cbeddbc03bd202c9` |
+| 69 | `tape/latch_tape4-metrics.txt` | 2299 | `0c1a7d92ca5975fdcb70d23279e4d97a910314e6431164161bb06428a0a33ce3` |
+| 70 | `tape/latch_tape4.txt` | 14145 | `45619f867b947cf11aa30e55fcc15cdff752db0a6dd26b04cabb8f7118865021` |
+| 71 | `tape/latch_tape5-metrics.txt` | 2372 | `611c3b5272e6b3607960d2d7b40b0e61462c84e4f865444354fec896a32c02d1` |
+| 72 | `tape/latch_tape5.txt` | 14079 | `28852f06c74b124e845b5d513e7b69ffac501139ae91f9d6445d287c12ff9e3b` |
+| 73 | `tape/latch_tape6-metrics.txt` | 1871 | `3be7c0cf399a458721d861e1b7f2d1aea2d724883ffb3463e8909f97f898025c` |
+| 74 | `tape/latch_tape6.txt` | 13989 | `51ff50e0f82f8b6a145f2344cd628dffe78e0c452b84fe02def70c2f9a541811` |
 
 ---
 

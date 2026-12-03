@@ -158,7 +158,13 @@ typedef struct latch_manifest_medical {
 } latch_manifest_medical_t;
 
 /*
- * HOMEOSTAT (Ashby ultrastability) outer-loop configuration.
+ * HOMEOSTAT outer-loop configuration.
+ *
+ * The loop is INSPIRED by W. Ross Ashby's 1948 ultrastability formulation --
+ * inspired, not identical: it watches four fixed supervisor observables and
+ * narrows one velocity ceiling, it never touches the plant, and it can only
+ * take authority away (see docs/plan/02_GOVERNOR_WORKFLOW_AND_INTEGRATION.md
+ * section 3.1 for the full statement of what was borrowed and what was not).
  *
  * This is an OPTIONAL, schema-3, DEFAULT-OFF section. An absent section
  * means `homeostat_present == false`, `homeostat.enabled == 0`, and the

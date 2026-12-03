@@ -27,3 +27,45 @@ repository visibility and license metadata. A physical Pi, actuator and
 real-board measurements require separate equipment and a separately recorded
 test. No submission, publishing or physical test has been performed by this
 handoff.
+
+---
+
+## Opt-in Kernel-Event Tracing (tracelogger) — Judge-Facing Artifact
+
+**Added at HEAD 2c36bc7 as an opt-in observability artifact:**
+
+- **IFS variant**: `qnx/latch_qemu_trace.build` (derives from governor buildfile)
+- **Security policy**: `qnx/latch_trace.secpol` (= latch.secpol + `tracelogger_t` with `trace` ability)
+- **Makefile targets**: `secpol-trace`, `ifs-qemu-trace`, `verify-tracelogger-qemu`
+- **Scenario**: bounded scripted governor run (235 proposals; default 180 s
+  trace window, QEMU/TCG — the governor verifier's measured 40 s + 15 s
+  post-shell deadlines bound the scenario)
+- **Transfer**: `toybox base64` the `.kev` over serial, with the transfer
+  window derived from the target-reported file size → host `traceprinter`
+  parse
+- **Verifier assertions**:
+  1. `TRACE_START_WAIT_DONE` (the startup script's start probe)
+  2. Trace duration elapsed (`-s N` + 30 s margin)
+  3. Target-reported non-empty `.kev` (`toybox wc -c`, rc 0) — this also
+     derives the transfer window
+  4. `toybox base64` payload non-empty + rc 0
+  5. Host `traceprinter -f` exit 0
+  6. Output contains `name:proc/boot/latchd`
+  7. Output contains THREAD events carrying latchd's pid (pid resolved
+     from the `PROCCREATE_NAME` block)
+  8. Non-empty `-- KERNEL EVENTS --` section
+- **CI exemption**: `verify-tracelogger-qemu` registered as SDP class in `tools/ci_exemptions.tsv`
+- **On-target wiring**: `on-target.yml` builds `ifs-qemu-trace` and runs `verify-tracelogger-qemu`
+- **Documentation**: registered in `tools/verify_judge_commands.py:67 DOCUMENTS`,
+  README §2 file tree, README §3.2 opt-in paragraph, CHANGELOG `[Unreleased]`
+- **Evidence**: captured via new `capture_evidence.py` scenario → `evidence_bundle.py build`
+- **Zero regression**: default governor IFS byte-identical (sha256 witness)
+- **Claim-lint**: clean (no WCET/certification/FDR claims; all timings labeled QEMU/TCG)
+
+**To capture trace evidence for the submission:**
+```bash
+source ~/qnx800/qnxsdp-env.sh
+make -C qnx evidence-governor   # (host-sim only, ~20s)
+make -C qnx evidence-governor-qemu GUEST_IMAGE=/abs/path/to/Image  # includes trace
+```
+The trace capture is part of the governor evidence family and does not require a separate `make` target.

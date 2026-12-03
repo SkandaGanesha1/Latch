@@ -1466,13 +1466,31 @@ latch_admissibility_t latch_manifest_validate(const latch_manifest_t *m, char *e
         return LATCH_ADMIT_VIOLATED;
     }
     /*
-     * THE AXIS BOUNDS MUST BE ORDERED.
+     * THE AXIS BOUNDS MUST BE ORDERED *AND* MUST SPAN SOMETHING.
      *
      * The axis's span is `max - min`, and it is what the actuator's
      * counts-per-unit calibration is derived from.  An axis whose bounds
      * run the wrong way has no span, and a plant description that cannot
      * describe a plant is not admissible -- so it is REJECTED here rather
      * than carried as a negative span.
+     *
+     * A ZERO span is the same defect wearing a different hat, and it was
+     * accepted until 2026-12-02: `min == max` describes an axis with NO
+     * travel at all.  The review's own Fix for this finding names it --
+     * "compute in 64-bit/wider arithmetic and reject unrepresentable or
+     * `max <= min`" -- and the 64-bit half was done, so only the
+     * `max <= min` half was left open.
+     *
+     * WHY A ZERO SPAN IS NOT MERELY COSMETIC.  The supervisor derives the
+     * actuation scale from the axis's two HALVES separately
+     * (`qnx/latchd.c`: `span_pos` from `axes[0].max`, `span_neg` from
+     * `-axes[0].min`), each with its own fallback to the envelope.  A
+     * zero-span axis therefore does NOT collapse the scale to zero -- it
+     * produces a scale built from ONE half of the axis and ONE half of
+     * the envelope, which is a calibration that matches no consistent
+     * description of the plant at all.  That is a signed contract
+     * describing a plant that does not exist, which is exactly what the
+     * loader is required to refuse.
      *
      * The loop is bounded by BOTH the manifest's own axis count and the
      * struct's capacity: `latch_manifest_validate()` is also called on
@@ -1486,6 +1504,14 @@ latch_admissibility_t latch_manifest_validate(const latch_manifest_t *m, char *e
             if (m->axes[i].min > m->axes[i].max) {
                 if (err_buf) snprintf(err_buf, err_len,
                                       "Axis %u has inverted bounds (min %d > max %d)",
+                                      (unsigned int)m->axes[i].id,
+                                      (int)m->axes[i].min, (int)m->axes[i].max);
+                return LATCH_ADMIT_VIOLATED;
+            }
+            if (m->axes[i].min == m->axes[i].max) {
+                if (err_buf) snprintf(err_buf, err_len,
+                                      "Axis %u has a zero span (min %d == max %d): an axis "
+                                      "with no travel cannot describe a plant",
                                       (unsigned int)m->axes[i].id,
                                       (int)m->axes[i].min, (int)m->axes[i].max);
                 return LATCH_ADMIT_VIOLATED;

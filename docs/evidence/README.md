@@ -42,6 +42,7 @@ summary written for you.
 | GOVERNOR on-target decision latency | `run max 80,911 cyc (1,294,576 ns ≈ 1.29 ms)` — a **TCG emulation observation, not a WCET** | `governor/governor-status-transition.txt` + `../GOVERNOR_JUDGE_READINESS.md` |
 | **U-4 decision-latency measurement** | The **trusted supervisor's own per-tick decision latency** — the time inside `latch_simplex_tick()` — sampled **once per tick**, aggregated in a histogram **on the target**, and read back through the output-only devctl `latchctl latency`. **2124938 supervisor ticks** sampled (every tick, including the pre-session idle path). Decision path: **p50 [320, 384) cyc ([5120, 6144) ns)**, **p99 [1536, 2048) cyc ([24576, 32768) ns)**; **exact** min / max 134 / 250010 cyc (2144 / 4000160 ns). A percentile here is a **bucket range**, not an exact value. The producer's **achieved** rate over the streaming window was **891.1/s against the 900 Hz the workload declares** — the rate is a **result** the harness checks, not an input copied out of the build. **This is a TCG OBSERVATION on the QEMU AArch64 `virt` target — NOT a WCET, and not a claim about physical hardware**: under TCG the supervisor shares host cores with the guest and with QEMU, so the maxima are the host's scheduling noise. The workload is a HOLD at 100 mrad | `governor/LATENCY.md` (regenerate with `make -C qnx evidence-governor-latency`) |
 | ~~Real-time latency benchmark~~ | **REJECTED** — the old `QNX WCET 61.08 us … 23,500 ticks` row was withdrawn: its generator inserted fixed values. Nothing in this archive quotes it. | `quarantine/README.txt` |
+| **Fuzz / ASan / UBSan campaign** | **300 mutants** through the manifest parser: **0 crashes, 4 accepts, 296 rejects, 0 timeout(s), 0 stderr-reported defect(s), 0 must-reject violation(s)**. The accepts are **NOT** failures — a byte corruption can leave a manifest admissible, and the harness does not require every mutant to be rejected; what it requires is that every mutant of a class that **had** to be rejected **was** rejected. Under **25 unit suites** built with `-fsanitize=address,undefined`: **0 memory errors, 0 undefined-behavior violations**, and the sanitized host-sim pipeline **agreed with the plain run** on every behaviour column. **This certifies nothing** — it is a measurement on one host | `derived/fuzz-summary-20261202.txt` (regenerate with `make -C qnx fuzz-summary-capture`) |
 ---
 
 ## 2. What is in here
@@ -67,8 +68,10 @@ docs/evidence/
   derived/
       RUN-OUTPUT-MANIFEST.md
       RUN-OUTPUT-MANIFEST.md.sha256
-      fuzz-summary-20261128.txt
-      fuzz-summary-20261128.txt.sha256
+      fuzz-campaign-20261202.log
+      fuzz-campaign-20261202.log.sha256
+      fuzz-summary-20261202.txt
+      fuzz-summary-20261202.txt.sha256
       host-sim-signature.txt
       host-sim-signature.txt.sha256
       on-target-metrics.txt
@@ -294,6 +297,18 @@ GUEST_IMAGE=/abs/path/to/linux-6.12/arch/arm64/boot/Image \
 #   report -- none of them is typed in by hand.
 GUEST_IMAGE=/abs/path/to/linux-6.12/arch/arm64/boot/Image \
   make -C qnx evidence-governor-latency
+
+# trace-qemu-verify.txt + trace-qemu-console.txt -- the OPT-IN
+#   kernel-event tracing (tracelogger) capture: the bounded governor
+#   scenario runs under tracelogger, the .kev is base64'd over the
+#   serial console (window derived from the target-reported size) and
+#   parsed on the host by traceprinter.  The console transcript is
+#   archived with the base64 payload ELIDED -- the marker carries the
+#   line/character counts and the decoded .kev's SHA-256, which the
+#   verifier printed.  The archive is written ONLY when the run
+#   passes.
+GUEST_IMAGE=/abs/path/to/linux-6.12/arch/arm64/boot/Image \
+  make -C qnx evidence-trace
 ```
 
 `governor-qemu-console.txt` is the full serial console of a GOVERNOR QEMU
@@ -332,6 +347,17 @@ physical hardware**; a percentile there is a bucket range, not an exact
 value, and the file says so in its own "HOW TO READ THE PERCENTILES"
 section. It replaces a WITHDRAWN claim, not a withdrawn measurement: the
 old "61 us WCET" row never had a reproducible source at all.
+
+`trace-qemu-verify.txt` is the OPT-IN kernel-event tracing capture:
+the verifier's own evidence lines (the target-reported `.kev` size,
+the decoded payload's SHA-256 and a bounded `traceprinter` excerpt)
+and its summary, ending in `PASS:`. `trace-qemu-console.txt` is the
+raw serial transcript behind it -- verbatim except the base64 payload
+runs, which are replaced by markers carrying their counts and the
+decoded `.kev`'s digest (megabytes of base64 do not belong in a git
+repository, and the digest binds the elided bytes to the parse).
+The trace itself is **QEMU/TCG** observation only: no WCET and no
+certification claim follows from it.
 
 The `history`, `tape` and `resolution` scenarios read the raw console
 logs of the bring-up from `/tmp` (override with `--raw-dir`). If those

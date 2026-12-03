@@ -33,6 +33,17 @@ __pycache__/
 *.pid
 qemu.pid
 
+# ... EXCEPT the evidence archive's campaign log.
+#
+# `*.log` above is about RUNTIME logs: the scratch output of a tool that is
+# about to be thrown away.  `docs/evidence/derived/fuzz-campaign-*.log` is
+# the opposite -- it is the ARCHIVED INPUT of the archived fuzz summary, and
+# the summary is a pure function of it, so the summary cannot be
+# re-derived and DIFFed without it.  A file that is on disk but not in the
+# repository is a lie nobody can see, which is the same class of defect the
+# bare `build/` pattern caused (see the note above).
+!docs/evidence/derived/fuzz-campaign-*.log
+
 # OS & Editor generated files
 .DS_Store
 Thumbs.db

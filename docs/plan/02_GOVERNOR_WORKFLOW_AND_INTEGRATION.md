@@ -1,4 +1,4 @@
-# 02 — GOVERNOR & HOMEOSTAT Workflow, Zero-Regression Integration, LLM Agent Loop & Ashby Ultrastability Engine
+# 02 — GOVERNOR & HOMEOSTAT Workflow, Zero-Regression Integration, LLM Agent Loop & the Ashby-Inspired Outer Loop
 
 **Generated:** 2026-11-23  
 **Status:** Validated Technical Architecture & Integration Blueprint  
@@ -11,7 +11,7 @@
 
 GOVERNOR extends the LATCH runtime assurance supervisor with an industrial-grade, 6-rung supervisory degradation ladder and multi-gate precheck pipeline. It bridges untrusted physical AI planning with real-time physical control without compromising microkernel guarantees. 
 
-**HOMEOSTAT** adds a cybernetic outer loop grounded in W. Ross Ashby’s 1948 mathematical ultrastability formulation, dynamically adapting safety envelopes in response to system stress, jitter, and rejection rates while strictly adhering to the zero-regression principle. **Status: implemented, wired into the supervisor, default-off, and proved by a runtime test — see §3.**
+**HOMEOSTAT** adds a cybernetic outer loop **inspired by** W. Ross Ashby’s 1948 ultrastability formulation — **Ashby-inspired, not Ashby-identical** (the differences are stated in §3.1) — dynamically adapting safety envelopes in response to system stress, jitter, and rejection rates while strictly adhering to the zero-regression principle. **Status: implemented, wired into the supervisor, default-off, and proved by a runtime test — see §3.**
 
 ---
 
@@ -26,7 +26,7 @@ GOVERNOR extends the LATCH runtime assurance supervisor with an industrial-grade
                                       ▼
                         ┌───────────────────────────┐
                         │    HOMEOSTAT ADVISOR      │
-                        │ (Ultrastable Outer Loop)  │
+                        │ (Contracting Outer Loop)  │
                         │ Tracks (per epoch):       │
                         │  - Rejection ratio R_rej  │
                         │  - Clamp fraction C_clamp │
@@ -72,7 +72,7 @@ GOVERNOR extends the LATCH runtime assurance supervisor with an industrial-grade
 
 ---
 
-## 3. HOMEOSTAT Cybernetic Ultrastability Engine
+## 3. HOMEOSTAT — the Ashby-Inspired Outer Loop
 
 > **Implementation status (2026-11-24): SHIPPED AND WIRED IN.**
 > The engine below is implemented in `qnx/gov_homeostat.c` / `qnx/gov_homeostat.h`
@@ -86,19 +86,35 @@ GOVERNOR extends the LATCH runtime assurance supervisor with an industrial-grade
 > is inert everywhere else and the archived host-sim evidence signature is
 > unchanged (`make -C qnx evidence-check` proves this).
 
-### 3.1 Ashby's Ultrastability Formulation
-W. Ross Ashby (1948) proved that an ultrastable system maintains essential variables within viable limits by automatically modifying its own internal parameters when external disturbances or unmodeled behaviors push variables beyond physiological bounds.
+### 3.1 The Inspiration: Ashby's Ultrastability Formulation — and Where LATCH Departs From It
 
-In physical AI systems, the AI model generates non-deterministic trajectory distributions. Under environmental stress, sensor noise, or prompt degradation, the AI's proposal error rate surges. HOMEOSTAT implements Ashby's ultrastable feedback loop inside the QNX supervisor process.
+W. Ross Ashby (1948) showed that a system whose essential variables can be held within viable limits by **modifying its own parameters** in response to disturbance can be made ultrastable — the design he then applied to Watt's homeostat amplifier and to his mechanical brain model.
 
-### 3.2 The Four Essential Variables ($E_v$) — as implemented
+**LATCH's HOMEOSTAT is Ashby-INSPIRED, not Ashby-identical.** The word "inspired" is load-bearing, and the departures are worth stating, because a reader who assumes the two are the same will misread what the loop can and cannot do:
+
+| | Ashby's ultrastability | LATCH's HOMEOSTAT |
+|---|---|---|
+| what is held in bounds | the system's own **essential variables** — a chosen behavioural state of the organism | the **velocity ceiling of one plant axis**, and nothing else |
+| what adapts | the system's own parameters, in principle without limit | **one** bounded Q8 scale, `S ∈ [floor_q8, 256]`, recomputed once per epoch |
+| direction of adaptation | bidirectional — parameters may grow or shrink | **contracting only**: the loop may lower the ceiling, and a clean epoch may restore it by at most `recovery_q8`; it can never raise the ceiling above the signed manifest limit |
+| observables | an open set chosen by the designer | **exactly four**, fixed in the signed contract: the proposal rejection ratio, the clamp fraction, the decision-latency spread, and the coherence-anomaly count |
+| arithmetic | not fixed by the formulation | bounded 64-bit integer only — no floating point, no heap, no I/O in the loop |
+| the plant | the whole organism | untouched: the loop changes what the supervisor **permits**, never what the guest proposes |
+
+The formulation HOMEOSTAT borrows is therefore a single idea: **a bounded outer loop that reacts to measured disturbance by narrowing the envelope the inner loop is allowed to use.** Everything Ashby's formulation leaves open — the choice of essential variables, the possibility of unbounded adaptation, the possibility of adapting in both directions — is closed here by the signed contract and by the fail-closed rule that the loop may only ever take authority away from the inner loop.
+
+In physical AI systems, the AI model generates non-deterministic trajectory distributions. Under environmental stress, sensor noise, or prompt degradation, the model's proposal error rate surges. HOMEOSTAT watches four measures of that surge and contracts the envelope the supervisor enforces, inside the QNX supervisor process, over signed data.
+
+### 3.2 The Four Observables — as implemented
+
+> **A naming note, because the vocabulary is borrowed.** Ashby's *essential variables* are the behavioural state of the organism that the ultrastable loop holds in bounds. The four quantities below are **not** those: they are four **supervisor telemetry aggregates** — how the inner loop is behaving — and the thing they hold in bounds is the **velocity ceiling**, not the organism's state. The term "Essential Variables" was used for them in earlier revisions of this document; it is retired here, because keeping Ashby's word for a different thing is exactly the kind of drift that turns "inspired" into "identical".
 
 The implementation uses **fixed-length epoch aggregates**, not exponential moving
 averages. All arithmetic is bounded 64-bit integer; there is no floating point,
 no heap and no I/O in the loop.
 
 Each epoch spans `homeostat.epoch_ticks` supervisor ticks and accumulates four
-Essential Variables. The epoch is closed by the **tick counter**, not by the
+observables. The epoch is closed by the **tick counter**, not by the
 number of proposals: a quiet epoch still closes, and every accumulator is reset
 when it does.
 

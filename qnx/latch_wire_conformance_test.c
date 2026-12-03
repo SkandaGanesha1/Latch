@@ -264,23 +264,32 @@ int main(void) {
            "new sequence number and coherence counter -- the restamp's CRC "
            "coverage must be the HOST's coverage");
 
-    /* --- 6. THE TWO SIDES DISAGREE ABOUT NOTHING ------------------------ */
+    /* --- 6. RESEALED SINGLE-BIT STRUCTURAL CASES ------------------------ */
     /*
-     * The universal form of the claim, over every byte of the frame.  A
+     * Exercise each bit in the CRC-covered bytes of one command frame. A
      * byte is corrupted, the CRC is recomputed over the CORRUPTED frame
      * (so the CRC is not what rejects it), and the two sides are asked
      * for their verdicts.  The host may add LATCH_FAULT_RESERVED for the
      * KIND rules; it may NOT add MAGIC or CRC where the guest found the
      * frame well formed, and it may NOT find the frame well formed where
-     * the guest rejected it.
+     * the guest rejected it. Invalid kind is a separate case: the host
+     * classifies it as MAGIC while the guest leaves kind validation to it.
      */
+    unsigned int structurally_accepted = 0u;
+    unsigned int structurally_rejected = 0u;
+    unsigned int resealed_cases = 0u;
     for (size_t offset = 0u; offset < LATCH_WIRE_V2_SIZE; ++offset) {
+        /* Resealing overwrites the CRC field, so flipping it would not
+         * exercise a changed frame. CRC corruption is tested above. */
+        if (offset >= 16u && offset < 20u) continue;
         for (uint8_t mask = 0x01u; mask != 0x00u; mask = (uint8_t)(mask << 1u)) {
-            uint16_t resealed;
+            uint32_t resealed;
             uint8_t reseal_input[28];
             size_t i;
             int guest_after;
             uint16_t host_after;
+
+            ++resealed_cases;
 
             memset(frame, 0, sizeof(frame));
             latch_wire_v2_pack(frame, LATCH_GOV_KIND_CMD_V2, 11u, 0u, 250,
@@ -307,6 +316,24 @@ int main(void) {
             host_after = governor_wire_v2_parse(frame, LATCH_WIRE_V2_SIZE,
                                                 &message);
 
+            if ((host_after & LATCH_FAULT_CRC) != 0u ||
+                guest_faults(guest_after) == LATCH_FAULT_CRC) {
+                report("resealed frame CRC", 0,
+                       "a resealed case was rejected for CRC");
+                return 1;
+            }
+            if (guest_after == 0) ++structurally_accepted;
+            else ++structurally_rejected;
+
+            if (frame[LATCH_WIRE_OFF_KIND] > GOVERNOR_WIRE_SHRINK_REQ) {
+                if (guest_after != 0 || (host_after & LATCH_FAULT_MAGIC) == 0u) {
+                    report("invalid kind", 0,
+                           "guest structure must pass and host must reject the kind");
+                    return 1;
+                }
+                continue;
+            }
+
             if (guest_after == 0 && (host_after & HOST_STRUCTURAL_FAULTS) != 0u) {
                 char detail[200];
                 snprintf(detail, sizeof(detail),
@@ -329,6 +356,18 @@ int main(void) {
         }
     }
 
+    report("resealed cases exercise both outcomes",
+           structurally_accepted > 0u && structurally_rejected > 0u,
+           "the cases must include structurally accepted and rejected frames");
+
+    /* The COUNT is reported, because the demo storyboard quotes it.  A
+     * number a reader quotes and a number the sweep computes have to be
+     * the same number, and the only way to guarantee that is to have the
+     * sweep print its own count. */
+    printf("[WIRE-CONFORMANCE] resealed single-bit cases: %u "
+           "(%u structurally accepted, %u structurally rejected)\n",
+           resealed_cases, structurally_accepted, structurally_rejected);
+
     if (g_failures != 0) {
         fprintf(stderr, "[WIRE-CONFORMANCE] FAIL: %d conformance "
                 "assertion(s) failed\n", g_failures);
@@ -337,6 +376,6 @@ int main(void) {
 
     puts("[WIRE-CONFORMANCE] PASS: the GUEST's packer/checker/restamp and "
          "the HOST's parser agree on the frame's magic, version, joint, "
-         "length, field layout and CRC coverage -- every byte, every mask");
+         "length, field layout and CRC coverage on the exercised cases");
     return 0;
 }
