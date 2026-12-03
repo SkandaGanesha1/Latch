@@ -3767,6 +3767,75 @@ These were established during the opt-in tracelogger integration (HEAD
   `$(BUILD_DIR)/latch_qemu_trace.build`. This is a known QNX mkifs
   limitation — variables only work in file entries like `${GUEST_IMAGE}`.
 
+### 4z. Facts about VALIDATING THIS TREE (a clone, not an archive)
+
+These were measured on 2026-12-03, while validating the commit that
+closed the empty-directory defect. They cost two full battery runs each,
+so read them before building a validation environment.
+
+- **A `git archive` SNAPSHOT IS NOT A VALIDATION ENVIRONMENT FOR THIS
+  TREE.**  A snapshot carries the FILES and no `.git`, and two things
+  break because of that:
+
+  - the consistency checker's `shipped_files()` cannot ask the tree's
+    own repository what it ships, so it has to ask git ABOUT the tree
+    (see below);
+  - `verify_evidence_bundle_is_live()` reads the archive's own git
+    history, and with no history it reports *"the commit that ADDED
+    docs/evidence/on-target/… is not in this checkout's history… fetch
+    the full history"* and fails.
+
+  **A REAL CLONE IS THE CI-FAITHFUL ENVIRONMENT.**  `git clone` of the
+  branch, checked out at the commit under test: 378 tracked files, no
+  untracked and no ignored files, and the consistency checker green
+  with **0 errors**. That is the environment CI gets, so it is the
+  environment a local validation must reproduce.
+
+- **THE SHIPPED FILE SET IS GIT'S SET, AND THE FALLBACK NOW ASKS GIT
+  ABOUT THE TREE.**  `shipped_files()` answers "what does this tree
+  publish?", and it must answer it with git's own exclusion rules,
+  because `.gitignore` is a DECLARATION and not a filesystem property.
+  A plain walk answers a DIFFERENT question — "what is on disk?" — and
+  the two coincide in a clean checkout, which is why the defect was
+  invisible for so long.
+
+  **THE DEFECT WAS MEASURED, NOT THEORISED.**  The mutation battery
+  PLANTS a canary at `.agents/skills/_latch_canary/SKILL.md` — a path
+  `.gitignore` excludes — carrying a recipe for the `clean` target,
+  which the shipped documentation never tells a reader to run. Against
+  a snapshot (no `.git`) the old plain-walk fallback saw the canary,
+  `clean` became a CI obligation, and the battery's BASELINE went
+  red: **the battery could not measure the tree it was built to
+  measure.** The fallback now creates a throwaway repository whose work
+  tree is the tree in hand and asks git about it, so a tree with no
+  repository answers the same question a tree with one answers. The
+  last resort — a machine with no git at all — is still a walk, and it
+  is documented as the weaker answer it is.
+
+  **THE OLD DOCSTRING WAS FALSE, AND IT MATTERED.**  It claimed the
+  fallback was safe because the battery's scratch copy "is built from
+  the SHIPPED set in the first place". It is not: the scratch copy is
+  `shutil.copytree(REPO_ROOT, dst, …)`, which copies the WHOLE WORKING
+  TREE. The fallback was unreachable in the battery only because the
+  copy happens to carry a `.git`.
+
+- **A STALE MUTATION IS A HOLE IN THE PROOF, AND A DOCUMENT THAT MAY NAME
+  THE SAME PATH MORE THAN ONCE MUST NOT PIN THE COUNT.**  The U-4
+  pointer mutation replaced one occurrence of
+  `` `docs/evidence/governor/LATENCY.md` `` in `docs/LATCH-implementation.md`
+  and expected the anchor to occur exactly once. The document grew a
+  SECOND pointer to the same archive file, so the battery reported the
+  mutation as **STALE** — and a stale mutation is a failure of the
+  battery, not a warning (§3).
+
+  **THE FIX IS THE REPO'S OWN "all" CONVENTION (§4g):** the anchor still
+  has to EXIST, but its count is not frozen. That is the only count
+  under which the mutation models the defect it names — the gate asks
+  "does the document point at the measurement?", so replacing ONE of
+  two pointers would leave the question answered and the mutation
+  uncaught. Replacing EVERY occurrence is what makes the document lose
+  its pointer.
+
 ---
 
 ## 5. What this project must never claim

@@ -54,6 +54,48 @@ _SKIP_REASONS = {}
 _SKIPS = []
 
 
+def _git_shipped_set(root, git_dir=None, work_tree=None, index_file=None):
+    """Ask git for the files this tree SHIPS, or None if it cannot answer.
+
+    With a real repository, `git ls-files --cached --others
+    --exclude-standard` answers the question exactly: the TRACKED files
+    plus the untracked files that are not ignored -- i.e. everything a
+    judge would receive.
+
+    Without a repository (a `git archive` snapshot, or any tree that has
+    no `.git`), the same question is asked of a THROWAWAY repository
+    whose work tree is the tree in hand.  The throwaway repository has
+    an empty index, so `--others` names every file the tree carries that
+    git's own exclusion rules do not exclude -- which is the same
+    question, answered by the same engine.
+
+    WHY GIT'S OWN RULES AND NOT A WALK.  `.gitignore` is not a list of
+    directory names: it has negations, `**` patterns, and per-directory
+    scopes, and re-implementing it here would be a SECOND
+    implementation of a rule that git already owns.  Delegating to git is
+    what makes the answer the SAME answer the real repository gives.
+    """
+    env = None
+    cmd = ["git"]
+    if git_dir is not None:
+        env = dict(os.environ)
+        env["GIT_DIR"] = git_dir
+        env["GIT_WORK_TREE"] = work_tree
+        env["GIT_INDEX_FILE"] = index_file
+        cmd += ["--git-dir", git_dir]
+    else:
+        cmd += ["-C", root]
+    cmd += ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=120, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    names = proc.stdout.decode("utf-8", "replace").split("\0")
+    return {name for name in names if name}
+
+
 def shipped_files(repo_root=None):
     """The files this tree ACTUALLY CONTAINS, as git sees them.
 
@@ -79,38 +121,72 @@ def shipped_files(repo_root=None):
     the single declaration of what is not shipped; nothing here is a
     hand-written list of directories.
 
-    THE FALLBACK, AND WHY IT IS SAFE
-    ---------------------------------
-    The mutation battery runs this checker against a SCRATCH COPY of the
-    repository, and the copy has no `.git` (a copy that carried the
-    real repository's history would be a copy nobody could throw away).
-    So there is a fallback: walk the tree.  It is safe because the
-    battery's copy is built from the SHIPPED set in the first place --
-    `tools/mutation_check.py` asks git for the same answer and copies
-    only those files -- so the walk in the scratch tree sees exactly the
-    files the git query sees in the real tree.
+    THE FALLBACK, AND WHY IT IS NOT A PLAIN WALK
+    --------------------------------------------
+    A tree with no `.git` -- a `git archive` snapshot, or any tree that
+    was handed over as a directory -- cannot answer "what does git
+    ship?" by asking git ABOUT ITSELF.  So there is a fallback, and it
+    asks git ABOUT THE TREE: a throwaway repository whose work tree is
+    the tree in hand, with an empty index, answers the SAME question
+    with git's OWN exclusion rules.
 
-    The two answers are the same set, by construction, and the battery's
-    BASELINE proves it: the baseline must pass in the scratch tree, and
-    the scratch tree carries a canary file in an ignored path that would
-    break the gate if the gate read the whole tree.
+    **A PLAIN WALK IS NOT THE SAME ANSWER, AND THE DIFFERENCE IS THE
+    WHOLE POINT.**  A walk sees git-IGNORED files -- `.agents/`, the
+    build outputs, `__pycache__` -- because the tree's `.gitignore` is a
+    DECLARATION, not a filesystem property.  So a walk answers a
+    DIFFERENT question: "what is on disk?", not "what does git ship?".
+    The two coincide in a clean checkout, which is why the defect was
+    invisible for so long, and they DIVERGE the moment the tree carries
+    anything ignored -- which is exactly what the mutation battery
+    plants, on purpose, as a canary.
+
+    **AND THE OLD DOCSTRING WAS FALSE.**  It claimed the fallback was
+    safe because "the battery's copy is built from the SHIPPED set in
+    the first place -- `tools/mutation_check.py` asks git for the same
+    answer and copies only those files".  It does not: the battery's
+    scratch copy is `shutil.copytree(REPO_ROOT, dst, ignore=...)`, which
+    copies the WHOLE WORKING TREE (and `.git` with it, deliberately).
+    The fallback was unreachable in the battery only because the copy
+    happens to carry a `.git`; and in a `git archive` snapshot -- where
+    there is no `.git` at all -- it fired and saw the battery's own
+    planted canary, and the battery's BASELINE went red.
+
+    So the fallback now asks git, not the filesystem.  The LAST resort,
+    for a machine with no git at all, is still a walk, and it is
+    documented as the weaker answer it is.
     """
     root = os.path.abspath(repo_root or REPO_ROOT)
-    try:
-        proc = subprocess.run(
-            ["git", "-C", root, "ls-files", "--cached", "--others",
-             "--exclude-standard", "-z"],
-            capture_output=True, timeout=120,
-        )
-    except (OSError, subprocess.SubprocessError):
-        proc = None
-    if proc is not None and proc.returncode == 0 and proc.stdout:
-        names = proc.stdout.decode("utf-8", "replace").split("\0")
-        return {name for name in names if name}
+    names = _git_shipped_set(root)
+    if names is not None:
+        return names
 
-    # The fallback: the tree as it stands, minus the build outputs and
-    # the tool caches.  (The battery's scratch tree is already reduced
-    # to the shipped set, so this yields the same answer there.)
+    # No repository of its own.  Ask git ABOUT THE TREE, with git's own
+    # exclusion rules, through a throwaway repository whose work tree is
+    # the tree in hand.
+    if not os.path.exists(os.path.join(root, ".git")):
+        tmp = tempfile.mkdtemp(prefix="latch-shipped-")
+        try:
+            git_dir = os.path.join(tmp, ".git")
+            index_file = os.path.join(tmp, "index")
+            try:
+                init = subprocess.run(["git", "init", "--quiet", tmp],
+                                      capture_output=True, timeout=120)
+            except (OSError, subprocess.SubprocessError):
+                init = None
+            if init is not None and init.returncode == 0:
+                names = _git_shipped_set(root, git_dir=git_dir,
+                                         work_tree=root,
+                                         index_file=index_file)
+                if names is not None:
+                    return names
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    # The LAST resort: git is not available at all.  This answers "what
+    # is on disk?", NOT "what does git ship?", and the tree's own
+    # `.gitignore` is not consulted -- so it is the weaker answer, and
+    # it is the only place in this tree where a hand-written list of
+    # directory names appears.
     out = set()
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root)
@@ -9002,6 +9078,187 @@ def verify_the_archive_carries_only_what_the_commit_can():
                "from the workstation that generated it.")
 
 
+def _scratch_shipped_probe_tree(root):
+    """Lay out a tree that answers "what does git ship?" unambiguously.
+
+    The tree carries FOUR files and ONE directory that matter:
+
+      * `.gitignore`      -- the declaration of what is NOT shipped;
+      * `tracked.txt`     -- a file git would publish;
+      * `untracked.txt`   -- an untracked file git would ALSO publish
+                             (`--others --exclude-standard` names it);
+      * `ignored.txt`     -- a file git would NOT publish;
+      * `ignored-dir/`    -- a directory git would NOT publish.
+
+    The two ignored paths are the whole point: a PLAIN WALK sees all
+    five, and git does not.  The difference between the two answers is
+    exactly what this probe measures.
+    """
+    with io.open(os.path.join(root, ".gitignore"), "w", encoding="utf-8") as f:
+        f.write("ignored.txt\nignored-dir/\n")
+    for name, body in (("tracked.txt", "tracked\n"),
+                       ("untracked.txt", "untracked\n"),
+                       ("ignored.txt", "ignored\n")):
+        with io.open(os.path.join(root, name), "w", encoding="utf-8") as f:
+            f.write(body)
+    os.makedirs(os.path.join(root, "ignored-dir"), exist_ok=True)
+    with io.open(os.path.join(root, "ignored-dir", "kept.txt"), "w",
+                 encoding="utf-8") as f:
+        f.write("ignored\n")
+
+
+def verify_the_shipped_set_is_the_git_set():
+    """The set of files this tree SHIPS is the set GIT says it ships.
+
+    WHY THIS EXISTS
+    ---------------
+    `shipped_files()` answers "what does this tree publish?".  The
+    answer drives the CI blind-spot gate, the claim lint and the WCET
+    gate, so an answer that is wrong in the wrong direction is a gate
+    whose verdict depends on the working directory.
+
+    **THE OLD FALLBACK WAS A PLAIN WALK, AND A PLAIN WALK ANSWERS A
+    DIFFERENT QUESTION.**  It answered "what is on disk?", not "what
+    does git ship?", because `.gitignore` is a DECLARATION and not a
+    filesystem property.  The two answers coincide in a clean checkout
+    -- which is why the defect was invisible -- and they DIVERGE the
+    moment the tree carries anything ignored.
+
+    **AND THE DIVERGENCE WAS MEASURED, NOT THEORISED.**  The mutation
+    battery plants a canary at `.agents/skills/_latch_canary/SKILL.md`
+    -- a path `.gitignore` excludes -- whose text is a `make clean`
+    recipe.  A `git archive` snapshot has no `.git`, so the fallback
+    fired, the canary was seen, `make clean` became a CI obligation,
+    and the battery's BASELINE went red: the battery could not even
+    measure the tree it was built to measure.
+
+    **THE OLD DOCSTRING WAS FALSE, AND IT MATTERED.**  It claimed the
+    fallback was safe because "the battery's copy is built from the
+    SHIPPED set in the first place -- `tools/mutation_check.py` asks
+    git for the same answer and copies only those files".  It does
+    not: the scratch copy is `shutil.copytree(REPO_ROOT, dst, ...)`,
+    which copies the WHOLE WORKING TREE.  The fallback was unreachable
+    in the battery only because the copy happens to carry a `.git`.
+
+    So the fallback now asks git ABOUT THE TREE, with git's own
+    exclusion rules, through a throwaway repository whose work tree is
+    the tree in hand.  The LAST resort -- for a machine with no git at
+    all -- is still a walk, and it is documented as the weaker answer
+    it is.
+
+    THE PROOF IS BEHAVIOURAL, AND IT IS TWO HALVES:
+
+      * a tree with NO repository answers the same question as a tree
+        WITH one (the fallback is the same answer, not a weaker one);
+      * and both answers EXCLUDE what `.gitignore` excludes.
+
+    A gate that read the source would be satisfied by a function nobody
+    calls, so this one calls the shipped `shipped_files()`.
+    """
+    probe = tempfile.mkdtemp(prefix="latch-shipped-probe-")
+    real = tempfile.mkdtemp(prefix="latch-shipped-probe-real-")
+    try:
+        _scratch_shipped_probe_tree(probe)
+        _scratch_shipped_probe_tree(real)
+
+        # The probe must NOT be inside a repository, or the fallback is
+        # never exercised and the probe measures nothing.
+        inside = subprocess.run(["git", "-C", probe, "rev-parse",
+                                 "--is-inside-work-tree"],
+                                capture_output=True, timeout=60)
+        if inside.returncode == 0:
+            fail("the shipped-set probe was laid out inside a git "
+                 "repository (%s), so the NO-REPOSITORY fallback cannot be "
+                 "measured.  Point TMPDIR at a directory that is not "
+                 "inside a repository."
+                 % inside.stdout.decode("utf-8", "replace").strip())
+            return
+
+        # --- HALF A: the NO-REPOSITORY fallback ---------------------
+        try:
+            no_repo = shipped_files(probe)
+        except Exception as exc:                              # noqa: BLE001
+            fail("shipped_files() raised %s on a tree with no repository, "
+                 "so the tree's shipped set cannot be answered at all."
+                 % exc)
+            return
+
+        for wanted in ("tracked.txt", "untracked.txt"):
+            if wanted not in no_repo:
+                fail("shipped_files() does not name %r in a tree that has "
+                     "no repository, so the fallback does not answer the "
+                     "question a judge asks -- it answers a different one. "
+                     "The fallback must ask GIT about the tree, with git's "
+                     "own exclusion rules." % wanted)
+                return
+        for unwanted in ("ignored.txt", "ignored-dir/kept.txt"):
+            if unwanted in no_repo:
+                fail("shipped_files() names %r in a tree that has no "
+                     "repository, even though the tree's own .gitignore "
+                     "excludes it.  A plain walk sees git-IGNORED files, so "
+                     "the fallback was answering \"what is on disk?\" "
+                     "instead of \"what does git ship?\".  This is the "
+                     "defect that made the mutation battery's BASELINE "
+                     "red against a `git archive` snapshot: the battery's "
+                     "own canary sat in an ignored path." % unwanted)
+                return
+
+        # --- HALF B: a REAL repository answers the SAME question ----
+        try:
+            init = subprocess.run(["git", "init", "--quiet", real],
+                                  capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError) as exc:
+            fail("git could not be run to build the shipped-set probe "
+                 "(%s), so the probe cannot compare the two answers."
+                 % exc)
+            return
+        if init.returncode != 0:
+            fail("git init failed in the shipped-set probe (%s), so the "
+                 "probe cannot compare the two answers."
+                 % init.stderr.decode("utf-8", "replace").strip())
+            return
+        add = subprocess.run(["git", "-C", real, "add", "--", ".gitignore",
+                              "tracked.txt"],
+                             capture_output=True, timeout=120)
+        if add.returncode != 0:
+            fail("git add failed in the shipped-set probe (%s), so the "
+                 "probe cannot compare the two answers."
+                 % add.stderr.decode("utf-8", "replace").strip())
+            return
+        try:
+            with_repo = shipped_files(real)
+        except Exception as exc:                              # noqa: BLE001
+            fail("shipped_files() raised %s on a tree with a repository "
+                 "(%s), so the tree's shipped set cannot be answered at "
+                 "all." % (exc, exc))
+            return
+
+        if with_repo != no_repo:
+            only_repo = sorted(with_repo - no_repo)
+            only_probe = sorted(no_repo - with_repo)
+            fail("the two answers to \"what does this tree ship?\" "
+                 "DISAGREE.  A tree with a repository answers %s and a "
+                 "tree without one answers %s (repository-only: %s; "
+                 "repository-free-only: %s).  The fallback must answer the "
+                 "SAME question the repository answers -- otherwise a gate "
+                 "that reads the shipped set has one verdict in a checkout "
+                 "and another in a snapshot."
+                 % (", ".join(sorted(with_repo)),
+                    ", ".join(sorted(no_repo)),
+                    ", ".join(only_repo) or "nothing",
+                    ", ".join(only_probe) or "nothing"))
+            return
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+        shutil.rmtree(real, ignore_errors=True)
+
+    pass_check("The shipped set is GIT's set: a tree with no repository "
+               "and a tree with one answer the same question the same way, "
+               "and both exclude what the tree's own .gitignore excludes "
+               "-- so the fallback is the same answer as the repository's, "
+               "not a weaker one.")
+
+
 def verify_evidence_archive():
     """The committed evidence archive must exist and must still say what it says.
 
@@ -15458,6 +15715,17 @@ def main():
     # directory) and failed on every clone and on CI.  See
     # `verify_the_archive_carries_only_what_the_commit_can()`.
     verify_the_archive_carries_only_what_the_commit_can()
+
+    # 8a-quater. The shipped set is GIT's set.
+    #
+    # Found on 2026-12-03: `shipped_files()`'s fallback for a tree with
+    # no `.git` was a PLAIN WALK, which answers "what is on disk?" and
+    # not "what does git ship?" -- so it saw the mutation battery's own
+    # canary, which sits in a git-IGNORED path, and the battery's
+    # BASELINE went red against a `git archive` snapshot.  The fallback
+    # now asks git ABOUT THE TREE, with git's own exclusion rules.  See
+    # `verify_the_shipped_set_is_the_git_set()`.
+    verify_the_shipped_set_is_the_git_set()
 
     # 8a. The evidence CAPTURE must declare the build it needs.
     #

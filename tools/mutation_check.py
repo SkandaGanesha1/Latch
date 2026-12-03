@@ -971,10 +971,30 @@ MUTATIONS = [
      [("`docs/evidence/governor/LATENCY.md`",
        "`docs/evidence/governor/LATENCY-SOMEDAY.md`")]),
 
+    # The count is "all" on purpose.  This mutation USED to pin the count
+    # at 1, and the document grew a SECOND pointer to the same archive
+    # file -- so the anchor became ambiguous and the battery reported the
+    # mutation as STALE.  A stale mutation is a hole in the proof, and
+    # this one had been open since commit 90cda33.
+    #
+    # WHY "all" IS THE RIGHT SHAPE HERE AND NOT A WEAKENING.  The gate
+    # asks the QUESTION "does the document point at the measurement?", and
+    # it answers it with `if u4_archive_rel not in doc`.  Replacing ONE of
+    # two pointers would leave the question answered and the mutation
+    # uncaught; replacing EVERY occurrence is what makes the document
+    # lose its pointer.  So "all" is not a loosening -- it is the only
+    # count under which the mutation models the defect it names.
+    #
+    # AND IT IS THE REPO'S OWN CONVENTION (AGENTS.md 4g): a count is a
+    # proxy for "this anchor is still the one I meant", and where the
+    # anchor is a path the document may name any number of times, "the
+    # anchor is still there" is the real property.  The anchor still has
+    # to EXIST -- a mutation whose anchor has been eaten by an unrelated
+    # edit is still reported as STALE.
     ("U-4: the implementation document loses its pointer at the measurement",
      "docs/LATCH-implementation.md",
      [("`docs/evidence/governor/LATENCY.md`",
-       "`docs/evidence/governor/LATENCY-SOMEDAY.md`")]),
+       "`docs/evidence/governor/LATENCY-SOMEDAY.md`", "all")]),
 
     ("U-4: the README copies a latency figure out of the measurement (the "
      "archive is regenerated, so the copy goes stale silently)",
@@ -5960,6 +5980,75 @@ MUTATIONS = [
        "            continue\n"
        "        lines.append(\"%s%s/\" % (prefix, n))\n",
        "        lines.append(\"%s%s/\" % (prefix, n))\n")]),
+
+    # ===================== SHIPPED-SET: GIT'S ANSWER =====================
+    #
+    # "WHAT DOES THIS TREE SHIP?" HAS EXACTLY ONE RIGHT ANSWER, AND IT IS
+    # GIT'S.  The consistency checker derives its obligations from the
+    # tree's SHIPPED file set -- the files a judge who clones the
+    # repository would receive -- and an answer that is wrong in the
+    # wrong direction is a gate whose verdict depends on the working
+    # directory.
+    #
+    # THE DEFECT WAS MEASURED, NOT THEORISED.  The mutation battery
+    # plants a canary at `.agents/skills/_latch_canary/SKILL.md` -- a
+    # path `.gitignore` excludes -- whose text is a `make clean` recipe.
+    # A `git archive` snapshot has no `.git`, so `shipped_files()`'s
+    # fallback fired; the fallback was a PLAIN WALK, and a plain walk
+    # sees git-IGNORED files; so the canary was seen, `make clean`
+    # became a CI obligation, and the battery's BASELINE went red: the
+    # battery could not even measure the tree it was built to measure.
+    #
+    # AND THE OLD DOCSTRING WAS FALSE about why this was safe.  It
+    # claimed the fallback was safe because the battery's scratch copy
+    # "is built from the SHIPPED set in the first place".  It is not:
+    # the scratch copy is `shutil.copytree(REPO_ROOT, dst, ...)`, which
+    # copies the WHOLE WORKING TREE.  The fallback was unreachable in
+    # the battery only because the copy happens to carry a `.git`.
+    #
+    # So the fallback now asks git ABOUT THE TREE, with git's own
+    # exclusion rules, through a throwaway repository whose work tree is
+    # the tree in hand.  FOUR mutations, one per rule, and each is
+    # caught by the BEHAVIOURAL probe in
+    # `verify_the_shipped_set_is_the_git_set()` -- a gate that called
+    # the shipped function on a scratch tree with a `.gitignore`, a
+    # tracked file, an untracked-not-ignored file and an ignored file.
+
+    ("SHIPPED-SET: the fallback no longer asks GIT about the tree, so a "
+     "tree with no repository answers \"what is on disk?\" instead of "
+     "\"what does git ship?\" -- and the mutation battery's own canary, "
+     "which sits in a git-IGNORED path, becomes part of the shipped set",
+     "tools/consistency_check.py",
+     [("    if not os.path.exists(os.path.join(root, \".git\")):\n"
+       "        tmp = tempfile.mkdtemp(prefix=\"latch-shipped-\")\n",
+       "    if os.path.exists(os.path.join(root, \".git\")):\n"
+       "        tmp = tempfile.mkdtemp(prefix=\"latch-shipped-\")\n")]),
+
+    ("SHIPPED-SET: the query drops --exclude-standard, so git-IGNORED "
+     "files are published -- and a judge's clone and the working tree "
+     "disagree about what the repository contains",
+     "tools/consistency_check.py",
+     [("    cmd += [\"ls-files\", \"--cached\", \"--others\", "
+       "\"--exclude-standard\", \"-z\"]\n",
+       "    cmd += [\"ls-files\", \"--cached\", \"--others\", \"-z\"]\n")]),
+
+    ("SHIPPED-SET: the query drops --others, so an untracked file that "
+     "is NOT ignored is NOT published -- and a file a judge would "
+     "receive silently vanishes from the gate's view of the tree",
+     "tools/consistency_check.py",
+     [("    cmd += [\"ls-files\", \"--cached\", \"--others\", "
+       "\"--exclude-standard\", \"-z\"]\n",
+       "    cmd += [\"ls-files\", \"--cached\", \"--exclude-standard\", "
+       "\"-z\"]\n")]),
+
+    ("SHIPPED-SET: the throwaway repository's WORK TREE is not the tree "
+     "in hand, so git is asked about some OTHER directory and the "
+     "answer names the wrong files",
+     "tools/consistency_check.py",
+     [("                names = _git_shipped_set(root, git_dir=git_dir,\n"
+       "                                         work_tree=root,\n",
+       "                names = _git_shipped_set(root, git_dir=git_dir,\n"
+       "                                         work_tree=os.path.dirname(root),\n")]),
 ]
 
 
@@ -5976,14 +6065,28 @@ def _ignore_build_dirs(directory, names):
     tree's SHIPPED file set -- the files git would publish -- with
     `git ls-files`, and the scratch copy has to answer that question the
     SAME way the real tree does, or the battery checks a different tree
-    than the gate does.  A scratch tree without `.git` would fall back to
-    a plain walk, and a plain walk sees the author's local, git-IGNORED
-    files: on 2026-11-30 that made the battery's BASELINE red on the
-    author's workstation and green in CI, which is the worst possible
-    shape for a proof.  With `.git` copied, both trees ask git the same
-    question and get the same answer.  The copy is read-only in practice
-    -- the battery never commits, never writes to `.git`, and throws the
-    whole scratch directory away at the end.
+    than the gate does.
+
+    **AND THIS PARAGRAPH USED TO CLAIM SOMETHING THAT WAS FALSE.**  It
+    said that a scratch tree without `.git` "would fall back to a plain
+    walk, and a plain walk sees the author's local, git-IGNORED files".
+    The first half was true and the second half was the DEFECT: the
+    fallback WAS a plain walk, and on 2026-11-30 that made the battery's
+    BASELINE red on the author's workstation and green in CI -- the worst
+    possible shape for a proof.  It was found for real on 2026-12-03: a
+    `git archive` snapshot has no `.git` at all, so the fallback fired
+    and saw the battery's OWN PLANTED CANARY (below), which sits in a
+    git-IGNORED path on purpose.
+
+    The fallback no longer walks.  It asks git ABOUT THE TREE, with
+    git's own exclusion rules, through a throwaway repository whose work
+    tree is the tree in hand -- so even a tree with no `.git` answers
+    "what does git ship?" and not "what is on disk?".  The `.git` copy is
+    still the right shape, because it makes the scratch copy answer the
+    question with the REAL repository's rules, tracked files and all.
+    The copy is read-only in practice -- the battery never commits,
+    never writes to `.git`, and throws the whole scratch directory away
+    at the end.
     """
     ignored = set()
     rel = os.path.relpath(directory, REPO_ROOT)
