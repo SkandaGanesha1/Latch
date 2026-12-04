@@ -39,6 +39,7 @@ summary written for you.
 | LFBK verdict control loop (W5) | The **trusted supervisor publishes its own verdict** (there is **no synthetic publisher** in the W5 image), the freestanding guest **decodes** it, **correlates** it with the proposal it answers — the session epoch is learned from the first verdict and pinned — and **STOPS proposing when it is told no**: `acc=8 rej=1 foreign=0 stale=0 dup=0 to=0 stop=reject`, `sent=13` and the supervisor received exactly those 13 frames, after which the lease expired and the ladder reached LATCH | `governor/feedback-transport.txt` + `governor/feedback-verdict-console.txt` |
 | In-guest language model (EXPERIMENTAL) | A **135M-parameter llama.cpp model running inside the Linux guest** proposes `-20 mrad`; the trusted supervisor accepts it in HP and applies `-8 mrad` (the signed acceleration limit from rest), and the lease is still held 25 s later while the model keeps thinking. The **same binary, model, grammar and contract** with only the PROMPT changed asks for `400 mrad` — inside the signed PERSON keep-out — and the supervisor **refuses** it (KEEPOUT), latches, and the plant does not move | `governor/infer-qemu.txt` + `governor/infer-qemu-console.txt` |
 | Security-policy generation audit | An **unrestricted** `secpolgenerate` ran beside the **235-frame** scripted scenario on the disposable audit image and reported the policy **delta** (2004 bytes), the ability-check **errors** and the **unused** rules. The written review dispositioned **16 delta entries, 0 accepted**, and **rejected** the one observed error's suggested fix — because that fix would grant the propose ability to every untyped process. `qnx/latch.secpol` was **untouched** by the audit itself; the one actionable finding (`qvm_host_t`'s unrestricted `settypeid` → `settypeid:latch_ingest_t`) was subsequently validated across all enforced QEMU profiles and applied (`docs/secpol-audit-review.md` §9) | `governor/secpol-audit.txt` + `../secpol-audit-review.md` |
+| Supervisor's live diagnostic channel | `slog2info -b latchd -W` followed the supervisor's `slog2` stream on the target and **7 assertion(s) passed**, including the NEGATIVE control: a follower that joined AFTERWARDS got **no replay** of the event. The trigger is the operator's own refused `latchctl grant-check`, so the event is the **least-privilege** property. **An observability channel: it does not make the supervisor safer, and no timing claim follows from it** | `governor/governor-slog2-verify.txt` (regenerate with `make -C qnx evidence-slog2`) |
 | Linux baseline | A **synthetic Python periodic loop** on this workstation's ordinary Linux scheduler (no `SCHED_FIFO`, no pinning, no RT policy): 1500 samples per configuration, idle and thread-stressed. **Not** the LATCH loop, **not** a "Linux GPOS" figure, **not** a WCET, and **not** a QNX-vs-Linux comparison — the QNX side of that comparison was fabricated and withdrawn | `baseline/linux_baseline_metrics.txt` (regenerate with `python3 tools/benchmark_linux_native.py`) |
 | GOVERNOR on-target decision latency | `run max 80,911 cyc (1,294,576 ns ≈ 1.29 ms)` — a **TCG emulation observation, not a WCET** | `governor/governor-status-transition.txt` + `../GOVERNOR_JUDGE_READINESS.md` |
 | **U-4 decision-latency measurement** | The **trusted supervisor's own per-tick decision latency** — the time inside `latch_simplex_tick()` — sampled **once per tick**, aggregated in a histogram **on the target**, and read back through the output-only devctl `latchctl latency`. **2124938 supervisor ticks** sampled (every tick, including the pre-session idle path). Decision path: **p50 [320, 384) cyc ([5120, 6144) ns)**, **p99 [1536, 2048) cyc ([24576, 32768) ns)**; **exact** min / max 134 / 250010 cyc (2144 / 4000160 ns). A percentile here is a **bucket range**, not an exact value. The producer's **achieved** rate over the streaming window was **891.1/s against the 900 Hz the workload declares** — the rate is a **result** the harness checks, not an input copied out of the build. **This is a TCG OBSERVATION on the QEMU AArch64 `virt` target — NOT a WCET, and not a claim about physical hardware**: under TCG the supervisor shares host cores with the guest and with QEMU, so the maxima are the host's scheduling noise. The workload is a HOLD at 100 mrad | `governor/LATENCY.md` (regenerate with `make -C qnx evidence-governor-latency`) |
@@ -106,6 +107,10 @@ docs/evidence/
       governor-qemu-console.txt.sha256
       governor-qemu-verify.txt
       governor-qemu-verify.txt.sha256
+      governor-slog2-console.txt
+      governor-slog2-console.txt.sha256
+      governor-slog2-verify.txt
+      governor-slog2-verify.txt.sha256
       governor-status-transition.txt
       governor-status-transition.txt.sha256
       governor-tape.csv
@@ -324,6 +329,20 @@ GUEST_IMAGE=/abs/path/to/linux-6.12/arch/arm64/boot/Image \
 #   passes.
 GUEST_IMAGE=/abs/path/to/linux-6.12/arch/arm64/boot/Image \
   make -C qnx evidence-trace
+
+# governor-slog2-verify.txt + governor-slog2-console.txt -- the
+#   supervisor's LIVE DIAGNOSTIC CHANNEL, on the target: an operator
+#   attaches `slog2info -b latchd -W` to the supervisor's `slog2`
+#   stream and SEES an event as it happens, and a follower which
+#   joins LATER gets NO replay of it (the negative control, without
+#   which "a line appeared" and "the line was delivered live"
+#   would be the same claim).  The trigger is the operator's own
+#   refused `latchctl grant-check`, so the event is the LEAST-
+#   PRIVILEGE property, not the motion envelope.  The file binds the
+#   HEAD commit AND the SHA-256 of every input that ran, and carries
+#   a "WHAT THIS DOES NOT PROVE" section.
+GUEST_IMAGE=/abs/path/to/linux-6.12/arch/arm64/boot/Image \
+  make -C qnx evidence-slog2
 ```
 
 `governor-qemu-console.txt` is the full serial console of a GOVERNOR QEMU
@@ -378,6 +397,19 @@ decoded `.kev`'s digest (megabytes of base64 do not belong in a git
 repository, and the digest binds the elided bytes to the parse).
 The trace itself is **QEMU/TCG** observation only: no WCET and no
 certification claim follows from it.
+
+`governor-slog2-verify.txt` is the supervisor's LIVE DIAGNOSTIC
+CHANNEL capture: the verifier's own summary (every assertion it
+made, each with its verdict), the HEAD commit, the SHA-256 of every
+input that ran, and a "WHAT THIS DOES NOT PROVE" section.
+`governor-slog2-console.txt` is the raw serial transcript behind it,
+verbatim. The property it establishes is that an operator can
+attach to the stream with `slog2info -b latchd -W` and see an event
+AS IT HAPPENS -- and that a follower which joins later does NOT get a
+replay of it. It is an **observability** channel: it does not make the
+supervisor safer, and the event it shows is the LEAST-PRIVILEGE
+refusal (the operator's `latchctl grant-check`), not the motion
+envelope.
 
 The `history`, `tape` and `resolution` scenarios read the raw console
 logs of the bring-up from `/tmp` (override with `--raw-dir`). If those

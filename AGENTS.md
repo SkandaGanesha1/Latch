@@ -4029,6 +4029,38 @@ so read them before building a validation environment.
   uncaught. Replacing EVERY occurrence is what makes the document lose
   its pointer.
 
+- **A SHIPPED DOCUMENT MUST NOT QUOTE A MUTATION COUNT, AND MUST NOT
+  WRITE A LITERAL `make <target>` INVOCATION.** Two separate gates
+  enforce this:
+
+  1. `verify_no_document_quotes_a_mutation_count()` scans every
+     non-changelog Markdown file for the phrase "N mutations" where
+     the sentence also names the battery. The mutation battery's size
+     is a fact about the CODE (it grows every time a gate is added);
+     a document that copies the number is wrong the moment the next
+     mutation lands. The changelog is the only exemption — it records
+     what was true AT THAT RELEASE.
+
+  2. The CI blind-spot gate (`verify_ci_reaches_every_obligation()`)
+     derives its obligation set from three sources: the Makefile's
+     real dependencies, the workflow's `run:` blocks, **and the
+     documentation**. Every `make -C qnx <target>` or `make <target>`
+     a reader is told to run becomes a CI obligation — if the
+     documentation tells a reader to run it, the reader WILL try, and
+     if it fails the documentation is a lie. This is how `stack-usage`
+     (the v13 audit's blind spot 6) entered the set: the architecture
+     notes told a reader to run it, and nothing ran it. A prose hint
+     ("Run 'make guest-initrd' first" in a recipe comment) is NOT a
+     dependency and is followed for CLASSIFICATION only; it does not
+     credit CI with a build it never performs.
+
+  **A DOCUMENT THAT QUOTES A MUTATION COUNT OR A LITERAL `make`
+  COMMAND IS A LIVE CLAIM THAT ROTS.** The fix is to POINT AT THE
+  COMMAND THAT DERIVES THE NUMBER (`python3 tools/mutation_check.py
+  --list`) or to remove the instruction if the target is not meant to
+  be run by readers. The `verify_no_baked_home_paths()` gate has the
+  same shape for paths.
+
 ---
 
 ## 5. What this project must never claim

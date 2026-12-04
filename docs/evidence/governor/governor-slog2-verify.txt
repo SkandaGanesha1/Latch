@@ -1,0 +1,72 @@
+==============================================================================
+LATCH slog2 -- THE SUPERVISOR'S LIVE DIAGNOSTIC CHANNEL, ON TARGET
+==============================================================================
+Date: 20261204-232919
+Host: Linux fedora 7.3.6-300.fc45.x86_64
+Platform: QNX OS/SDP 8.0 (procnto-smp-instr) on ARMv8-A QEMU `virt` (TCG)
+Profile: qnx/latch_qemu.build (the DEPLOYMENT image)
+Trigger: the operator's `latchctl grant-check`, refused with EPERM
+
+THE PROOF HAS TWO HALVES, AND NEITHER HALF ALONE IS ENOUGH:
+
+  * the POSITIVE half -- the event arrives WHILE the
+    `slog2info -b latchd -W` follower is attached.  `-W` is the
+    LIVE-only mode, so a line that appears after the trigger was
+    typed cannot have come from the older-log buffer;
+
+  * the NEGATIVE half -- a follower that joins AFTERWARDS does NOT
+    get a replay of it.  Without this half, "a line appeared" and
+    "the line was delivered live" would be the same claim.
+
+
+PROVENANCE -- the exact artefacts this capture ran:
+  Tree HEAD commit                           : 55bfa23c544c1eeffb6803f8accd5ed8d9c13a51
+  tools/verify_slog2_qemu.py                 SHA-256 : 2d846186090b375745c349fc2e9d2e262e9c89448b90c1c28e95bd6e828cef3f
+  qnx/latch_slog.c                           SHA-256 : f3ad92bb0f020eeacfce51d30a118ee58443687210d6a40824c1e198d3472917
+  qnx/latch_slog.h                           SHA-256 : bf87922337a76d84ea7924098c021cdeb45b4e754ca0a65afad0cff3b6edda0f
+  qnx/latchd.c                               SHA-256 : 4b29d177048048186510be994fa3515793e792b4e6ddc66b2d32535a34e76360
+  qnx/latch_qemu.build                       SHA-256 : e71dd6b71175973bf60f92c16b6321fa51c8ff0245374e6330ccce5e1df306bb
+  qnx/build/nto-aarch64-le/latch_qemu.ifs    SHA-256 : 877580981b92f5a7d602c03186cb957b5aa933d101915cdafef8abe91d5f2983
+
+  The HEAD commit identifies the COMMIT.  The digests above identify
+  the BYTES that ran: a working tree carrying uncommitted edits
+  produces different digests, and the digests are what a reader has
+  to check.
+
+WHAT THIS DOES NOT PROVE
+----------------------
+  * This is an OBSERVABILITY channel, and it does not make the
+    supervisor SAFER.  A diagnostic that arrives proves that the
+    supervisor told the operator; it says nothing about the envelope,
+    the dead-man or the actuator.  The motion authority is the signed
+    contract, and no log line can widen it.
+  * The event shown is the EPERM LATCH -- the operator's refused
+    `latchctl grant-check`.  That is the LEAST-PRIVILEGE property, not
+    the motion envelope: the demonstration is that an unprivileged
+    process cannot reach the actuator and that the refusal is
+    recorded.
+  * The capture is a QEMU/TCG observation.  It says nothing about the
+    timing of the channel on physical hardware, and it measures no
+    timing at all -- there is no latency figure in this file, and
+    none may be read into it.
+  * The handoff to the writer thread is a BOUNDED ring (64 slots) and
+    the drop counter is public.  A run that shows no dropped events
+    shows that THIS run dropped none; it does not show that the ring
+    can never overflow.
+  * The NEGATIVE CONTROL shows that a follower which joins later does
+    not get a replay.  It does not show that an event is never lost
+    BEFORE a follower attaches.
+
+--- the verifier's own summary ---
+=== QEMU AArch64 slog2 LIVE-FOLLOW Verification Summary ===
+  [PASS] the operator shell came up
+  [PASS] the `slog2info -b latchd -W` follower started
+  [PASS] the operator's `latchctl grant-check` was REFUSED (the least-privilege property that latches the fault)
+  [PASS] the `fault-latched` event arrived LIVE (newly latched 0x0800, the EPERM bit) while the `-W` follower was attached
+  [PASS] the supervisor counted the refusal (`EPERM Rejections : 1`)
+  [PASS] the supervisor's latched fault bits name EPERM
+  [PASS] the NEGATIVE CONTROL: a follower that joined AFTER the event did NOT get a replay of it (`-W` is live-only, and the event was consumed live)
+  transcript: governor/governor-slog2-console.txt (this capture's transcript)
+
+PASS: the supervisor's live diagnostic channel is provable on the target, and `slog2info -W` follows it LIVE.
+

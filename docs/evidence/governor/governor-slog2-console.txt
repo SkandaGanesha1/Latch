@@ -1,0 +1,219 @@
+##############################################################################
+# RAW SERIAL TRANSCRIPT -- the slog2 LIVE-FOLLOW capture (verbatim)
+##############################################################################
+
+no clock-frequency property in FDT!
+
+Enabling EL2 host hypervisor support (VHE)
+
+MMU: 16-bit ASID 40-bit PA TCR_EL1=00000012b5183519
+
+FOUND GICv2
+
+GICv2: 288 interrupts
+
+GICv2: routing SPIs to gic cpu 0
+
+cpu0: MPIDR=0000000080000000
+
+cpu0: MIDR=414fd0b1 Cortex-A76 r4p1
+
+cpu0: CWG=4 ERG=4 Dminline=4 Iminline=4 PIPT
+
+cpu0: CLIDR=82000023 LoUU=0 LoC=2 LoUIS=0
+
+cpu0: L1 Icache 64K linesz=64 set/way=256/4
+
+cpu0: L1 Dcache 64K linesz=64 set/way=256/4
+
+cpu0: L2 Unified 512K linesz=64 set/way=1024/8
+
+cpu0: GICv2 cpu interface 0
+
+Loading IFS...done
+
+cpu1: MPIDR=0000000080000001
+
+cpu1: MIDR=414fd0b1 Cortex-A76 r4p1
+
+cpu1: CWG=4 ERG=4 Dminline=4 Iminline=4 PIPT
+
+cpu1: CLIDR=82000023 LoUU=0 LoC=2 LoUIS=0
+
+cpu1: L1 Icache 64K linesz=64 set/way=256/4
+
+cpu1: L1 Dcache 64K linesz=64 set/way=256/4
+
+cpu1: L2 Unified 512K linesz=64 set/way=1024/8
+
+cpu1: GICv2 cpu interface 1
+
+cpu2: MPIDR=0000000080000002
+
+cpu2: MIDR=414fd0b1 Cortex-A76 r4p1
+
+cpu2: CWG=4 ERG=4 Dminline=4 Iminline=4 PIPT
+
+cpu2: CLIDR=82000023 LoUU=0 LoC=2 LoUIS=0
+
+cpu2: L1 Icache 64K linesz=64 set/way=256/4
+
+cpu2: L1 Dcache 64K linesz=64 set/way=256/4
+
+cpu2: L2 Unified 512K linesz=64 set/way=1024/8
+
+cpu2: GICv2 cpu interface 2
+
+cpu3: MPIDR=0000000080000003
+
+cpu3: MIDR=414fd0b1 Cortex-A76 r4p1
+
+cpu3: CWG=4 ERG=4 Dminline=4 Iminline=4 PIPT
+
+cpu3: CLIDR=82000023 LoUU=0 LoC=2 LoUIS=0
+
+cpu3: L1 Icache 64K linesz=64 set/way=256/4
+
+cpu3: L1 Dcache 64K linesz=64 set/way=256/4
+
+cpu3: L2 Unified 512K linesz=64 set/way=1024/8
+
+cpu3: GICv2 cpu interface 3
+
+
+
+System page at phys:0000000040014000 user:ffffff8040207000 kern:ffffff8040204000
+
+Starting next program at vffffff8060072c80
+
+syspage::hypinfo::flags=0x00000001
+
+================================================================
+
+ LATCH — Last Authority for Trusted Control Handoff (QNX 8.0)
+
+ Target: QEMU ARMv8 Virt Machine | 4x Cortex-A76 | EL2 VHE | GICv2
+
+================================================================
+
+latchd: Loaded manifest '/proc/boot/latch.manifest' (plant='servo-horn-1d', SHA-256=1a8e10234f8aabbd...)
+
+latchd: Operating in NO-I2C mock mode (-n)
+
+Unable to access "/dev/latch/proposal" (1)
+
+latchlog: Streaming evidence tape from '/dev/latch/actuator' to '/dev/shmem/latch_tape.csv' (interval=100 ms)...
+
+# echo LATCH_SLOG2_PROMPT_$?
+
+
+LATCH_SLOG2_PROMPT_0
+
+# /proc/boot/slog2info -b latchd -W & echo LATCH_SLOG2_FOLLOWER_STARTED_$?
+
+
+[1] 28681
+
+LATCH_SLOG2_FOLLOWER_STARTED_0
+
+# Jan 01 00:00:00.347                   latchd.12293                           0  -----ONLINE-----
+
+/proc/boot/latchctl grant-check ; echo LATCH_SLOG2_GRANT_CHECK_$?
+
+
+[AUTH] DENIED: Process lacks 'latch/actuator' ability (EPERM). Fail-closed.
+
+LATCH_SLOG2_GRANT_CHECK_2
+
+# Jan 01 00:00:04.092                   latchd.12293                latch*     1  tick=3616 event=fault-latched rung=0->0 faults=0x0800 latched=0x0800 new=0x0800 hard_fault=0 lease_expired=0
+
+/proc/boot/latchctl status ; echo LATCH_SLOG2_STATUS_$?
+
+
+=== LATCH Simplex Supervisor Status ===
+
+Tick Counter         : 4956 ticks
+
+Current Mode         : HP (High Performance)
+
+Actuator Angle       : 0 mrad
+
+Velocity / Omega     : 0 mrad/tick | 0 mrad/s
+
+Last Proposed Angle  : 0 mrad (seq=0)
+
+Decision Latency     : last = 0 cyc (0 ns) | max = 0 cyc (0 ns)
+
+Proposals Received   : 0
+
+Wire Faults Caught   : 0
+
+Envelope Vetoes      : 0
+
+Ring Drops / WCET    : 0 drops | 0 overruns
+
+Proposal Backlog     : peak 0 frames | 0 over limit
+
+EPERM Rejections     : 1
+
+Operator Hold Locked : NO
+
+Active Fault Bits    : 0x0000 (NONE)
+
+Latched Fault Bits   : 0x0800 (EPERM)
+
+Clean Streak         : 0 frames
+
+GOVERNOR             : disabled | rung=HP (0)
+
+V2 Session / Lease   : inactive | 0 ticks left | lease age 0 ticks
+
+Warm-up / Agent      : 0 heartbeats | state 0
+
+Recovery Clean       : 0 accepted commands
+
+Deadline Misses      : 0 overruns
+
+HOMEOSTAT            : disabled | scale_q8=256 (256=unity) | v_max ceiling=0 | stress epochs=0
+
+Lease Owner          : unset | producer tag 0 | session dead NO
+
+Foreign / Takeovers  : 0 frames | 0 takeovers
+
+Session Epoch        : unbound | 0x00000000
+
+RT Scheduling        : OK | contract=SCHED_FIFO 63 | obtained=63 | flags=0x00000000
+
+Rate / Shrink        : 0 tokens | active=0 v_max=0 scale_q8=255
+
+Coherence            : unset | counter=0
+
+Manifest SHA-256     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+
+LATCH_SLOG2_STATUS_0
+
+# /proc/boot/slay -9 slog2info ; echo LATCH_SLOG2_FOLLOWER_STOPPED_$?
+
+
+LATCH_SLOG2_FOLLOWER_STOPPED_1
+
+[1] + Killed               /proc/boot/slog2info -b latchd -W 
+
+# /proc/boot/slog2info -b latchd -W & echo LATCH_SLOG2_SECOND_FOLLOWER_$?
+
+
+[1] 69641
+
+LATCH_SLOG2_SECOND_FOLLOWER_0
+
+# Jan 01 00:00:00.347                   latchd.12293                           0  -----ONLINE-----
+
+/proc/boot/slay -9 slog2info ; echo LATCH_SLOG2_SECOND_STOPPED_$?
+
+
+LATCH_SLOG2_SECOND_STOPPED_1
+
+[1] + Killed               /proc/boot/slog2info -b latchd -W 
+
+#
+

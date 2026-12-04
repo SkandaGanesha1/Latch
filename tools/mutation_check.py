@@ -2270,6 +2270,165 @@ MUTATIONS = [
      [("        if anchor not in text:",
        "        if anchor not in artefact:")]),
 
+    # ===================== SLOG2-1: THE ARCHIVED LIVE CHANNEL ==================
+    #
+    # THIS FAMILY IS THE PROOF THAT THE SLOG2 ARCHIVE GATE CAN FAIL.
+    #
+    # THE DEFECT IS MEASURED, NOT IMAGINED.  The repository shipped
+    # `slogger2`, `slog2info` and the security policy that allows the
+    # channel, and the review of 2026-11-30 found that the claim "an
+    # operator can attach to the supervisor's live diagnostic stream" had
+    # NEVER been demonstrated on a target.  The module now exists and
+    # `make -C qnx verify-slog2-qemu` proves the claim -- but its transcript
+    # landed in the BUILD directory, which is gitignored, so the ARCHIVE held
+    # no slog2 evidence at all: **a proof a judge cannot read is not a proof.**
+    # The capture tool now writes the transcript and the report into
+    # `docs/evidence/governor/`, and the consistency gate checks the pair
+    # against the VERIFIER'S OWN SOURCE.
+    #
+    # WHY THIS FAMILY ATTACKS THE DERIVATIONS AND THE RULES, AND NOT THE
+    # ARCHIVE'S BYTES.  The archive's own bytes are protected by the bundle
+    # gate (A03 / EVD-1), which runs BEFORE this gate and fails on the first
+    # byte that does not match its detached hash.  A mutation of an archived
+    # file would therefore be caught there and would prove nothing about
+    # gate 28.  What gate 28 owns is the DERIVATION -- the assertion set, the
+    # sentinels, the needles and the marker all come out of the verifier's
+    # source with `ast` -- and the RULES that read the archive against that
+    # derivation.  So this family takes the derivation apart and takes the
+    # rules apart, in the two producers and in the gate.
+    #
+    # THE MUTATIONS ARE SIXTEEN, and they fall into three groups:
+    #
+    #   * THREE break the CAPTURE's input binding: the capture stops naming
+    #     the module, stops naming the verifier, or cuts the run's summary
+    #     out at a marker the verifier does not print.  A capture that binds
+    #     nothing, or that cuts the wrong block out of the shared stream,
+    #     archives a THINNER record than it claims to be.
+    #
+    #   * FIVE break the VERIFIER's derived facts: the EPERM bit, the live
+    #     event's token, one assertion's label, one sentinel's name, and the
+    #     summary header.  The gate derives every one of them from the
+    #     verifier's source, so a drift makes the archived bytes stop
+    #     matching the run that produced them.
+    #
+    #   * EIGHT break the GATE's own rules: the whitespace squash that makes
+    #     an 80-column console readable, the separation of the two windows,
+    #     the digest binding, the PASS requirement, the assertion-set
+    #     equality, the limits section, the commit provenance, and the
+    #     summary marker.
+    #
+    # A NOTE ON WHAT THIS FAMILY DOES NOT PROVE.  The battery mutates ONE
+    # file per mutation, so it cannot prove that gate 28 is still CALLED
+    # from `main()` -- removing the call would leave the tree green and
+    # there is no rule here that can catch it.  What the family does prove is
+    # that every DERIVATION and every RULE inside the gate is load-bearing:
+    # each mutation turns the good tree red, and the gate says WHICH part of
+    # the proof broke.
+    #
+    # The gate ALSO carries its own non-vacuity proof
+    # (`_verify_the_slog2_rule_is_non_vacuous()`), which exercises each rule
+    # against synthetic text the gate itself built.  Three of the mutations
+    # below are caught by THAT proof rather than by the rule they attack:
+    # they stop a rule from RUNNING, and the proof notices that the rule can
+    # no longer fail.  That is the intended behaviour -- a gate that can be
+    # weakened without anybody noticing is not a gate.
+
+    ("SLOG2-1: the capture stops binding the supervisor's diagnostic MODULE by "
+     "digest, so the archived report claims to be about code it does not name",
+     "tools/capture_evidence.py",
+     [("    (\"qnx/latch_slog.c\", \"qnx/latch_slog.c\"),\n", "")]),
+
+    ("SLOG2-1: the capture stops binding the VERIFIER by digest, so the report "
+     "no longer names the run that produced it",
+     "tools/capture_evidence.py",
+     [("    (\"tools/verify_slog2_qemu.py\", \"tools/verify_slog2_qemu.py\"),\n",
+       "")]),
+
+    ("SLOG2-1: the capture cuts the verifier's summary out of the shared stream "
+     "at a DIFFERENT marker, so it would cut the wrong block out of the run",
+     "tools/capture_evidence.py",
+     [("_SLOG2_SUMMARY_MARKER = \"=== QEMU AArch64 slog2 LIVE-FOLLOW Verification Summary ===\"",
+       "_SLOG2_SUMMARY_MARKER = \"=== QEMU AArch64 slog2 LIVE FOLLOW Verification Summary ===\"")]),
+
+    ("SLOG2-1: the verifier prints its summary under a DIFFERENT marker, so the "
+     "capture's cut-point and the run's own header can no longer agree",
+     "tools/verify_slog2_qemu.py",
+     [("print(\"\\n=== QEMU AArch64 slog2 LIVE-FOLLOW Verification Summary ===\")",
+       "print(\"\\n=== QEMU AArch64 slog2 LIVE FOLLOW Verification Summary ===\")")]),
+
+    ("SLOG2-1: the verifier's EPERM BIT drifts, so the gate looks for a latch "
+     "the supervisor never raises and the archived event stops matching",
+     "tools/verify_slog2_qemu.py",
+     [("NEEDLE_BIT = 0x0800", "NEEDLE_BIT = 0x0400")]),
+
+    ("SLOG2-1: the verifier's live-event TOKEN drifts, so the gate cannot find "
+     "the event the archived console actually carries",
+     "tools/verify_slog2_qemu.py",
+     [("NEEDLE_EVENT = \"event=fault-latched\"",
+       "NEEDLE_EVENT = \"event=fault-observed\"")]),
+
+    ("SLOG2-1: the verifier RENAMES one of its assertions, so the archived "
+     "report asserts a check the source no longer makes",
+     "tools/verify_slog2_qemu.py",
+     [("            checks.append((\"the operator shell came up\", True))",
+       "            checks.append((\"the operator shell responded\", True))")]),
+
+    ("SLOG2-1: the verifier RENAMES one of its sentinels, so the console's two "
+     "windows can no longer be located in the archived bytes",
+     "tools/verify_slog2_qemu.py",
+     [("\"LATCH_SLOG2_FOLLOWER_STARTED\", wait_s=10.0,",
+       "\"LATCH_SLOG2_FOLLOWER_BEGUN\", wait_s=10.0,")]),
+
+    ("SLOG2-1: the gate stops SQUASHING the console's whitespace, so the "
+     "80-column wrap hides the refusal the proof is about",
+     "tools/consistency_check.py",
+     [("    squashed = re.sub(r\"\\s+\", \"\", console_text)",
+       "    squashed = console_text")]),
+
+    ("SLOG2-1: the negative control's window is the FIRST follower's window, so "
+     "the 'no replay' check would be looking at the event's own delivery",
+     "tools/consistency_check.py",
+     [("    neg = (positions[\"negative_start\"], positions[\"negative_stop\"])",
+       "    neg = (positions[\"positive_start\"], positions[\"positive_stop\"])")]),
+
+    ("SLOG2-1: the gate stops requiring the report to bind an input by digest, "
+     "so the archive's provenance becomes a decoration",
+     "tools/consistency_check.py",
+     [("    for rel in required:\n        if not re.search(re.escape(rel) +",
+       "    for rel in required[:0]:\n        if not re.search(re.escape(rel) +")]),
+
+    ("SLOG2-1: the gate stops requiring every archived verdict to be a PASS, so "
+     "a report carrying a FAILING assertion would read as a proof",
+     "tools/consistency_check.py",
+     [("    failed = [label for verdict, label in verdicts if verdict == \"FAIL\"]",
+       "    failed = []")]),
+
+    ("SLOG2-1: the gate stops requiring the report to assert EVERY check the "
+     "verifier makes, so a report that dropped an assertion would still pass",
+     "tools/consistency_check.py",
+     [("    missing = [l for l in labels if l not in asserted]",
+       "    missing = []")]),
+
+    ("SLOG2-1: the gate looks for a LIMITS section the producer does not write, "
+     "so the archive's own statement of what it does not prove is not the one "
+     "the gate reads",
+     "tools/consistency_check.py",
+     [("    if \"WHAT THIS DOES NOT PROVE\" not in verify_text:",
+       "    if \"WHAT THIS DOES NOT PROVE (OR WHAT IT REALLY IS)\" not in verify_text:")]),
+
+    ("SLOG2-1: the gate looks for a COMMIT line the producer does not write, so "
+     "the capture's binding to this tree would stop being checked",
+     "tools/consistency_check.py",
+     [("    if not re.search(r\"Tree HEAD commit\\s*:\\s*[0-9a-fA-F]{40,64}\", verify_text):",
+       "    if not re.search(r\"Tree HEAD (unrecorded)\\s*:\\s*[0-9a-fA-F]{40,64}\", verify_text):")]),
+
+    ("SLOG2-1: the gate compares the archived summary marker against a "
+     "SPELLING the producer does not use, so the report's own summary block "
+     "stops matching the verifier's header",
+     "tools/consistency_check.py",
+     [("        \"summary_marker\": marker_v.strip(),",
+       "        \"summary_marker\": marker_v.strip() + \" \",")]),
+
     ("D-4: a SECOND video storyboard appears (two storyboards are two "
      "scripts, one of them stale, and an operator filming from the wrong "
      "file films a storyboard the code contradicts)",

@@ -344,3 +344,34 @@ exits non-zero WITHOUT touching `docs/evidence/`.
 |---|---|---|
 | 1 | `governor/trace/trace-qemu-verify.txt` | The banner (the profile, the trace window, the QEMU/TCG caveat and an explicit WHAT THIS DOES NOT PROVE), the verifier's own `[VERIFIER]` evidence lines (target-reported `.kev` size, decoded payload SHA-256, bounded `traceprinter` excerpt), and its summary ending in `PASS:` |
 | 2 | `governor/trace/trace-qemu-console.txt` | The raw serial transcript, verbatim except the base64 payload runs, which are replaced by markers carrying their line/character counts and the decoded `.kev`'s SHA-256 |
+
+---
+
+## Q. `make -C qnx evidence-slog2` — the supervisor's live diagnostic channel, on target
+
+Boots QEMU AArch64 `virt` against the **deployment** image
+(`qnx/latch_qemu.build`) and follows the supervisor's `slog2` stream
+with `slog2info -b latchd -W` (~3 min). NOT part of
+`make -C qnx evidence` (it boots QEMU). The archive is written ONLY
+when the run passes: a failed run exits non-zero WITHOUT touching
+`docs/evidence/`.
+
+The proof has **two halves**, and the second is the one that costs:
+
+| # | Output file | What it contains |
+|---|---|---|
+| 1 | `governor/governor-slog2-verify.txt` | The banner (the profile, the trigger, and the two halves of the proof), the **PROVENANCE** block (the HEAD commit **and** the SHA-256 of every input that ran, including the booted IFS), a **WHAT THIS DOES NOT PROVE** section, and the verifier's own summary — every assertion it made, each with its verdict, ending in `PASS:` |
+| 2 | `governor/governor-slog2-console.txt` | The **raw** serial transcript of the session, verbatim |
+
+**The POSITIVE half** is that the event arrives WHILE the `-W`
+follower is attached: `-W` is the LIVE-only mode, so a line that
+appears after the trigger was typed cannot have come from the
+older-log buffer. **The NEGATIVE half** is that a follower which
+joins AFTERWARDS does **not** get a replay of it — without that
+half, "a line appeared" and "the line was delivered live" would
+be the same claim.
+
+The trigger is the operator's own refused `latchctl grant-check`, so
+the event is the **least-privilege** property and not the motion
+envelope. This is an **observability** channel: it does not make the
+supervisor safer, and the capture measures no timing at all.

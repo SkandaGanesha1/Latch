@@ -14,6 +14,7 @@ Asserts zero architectural drift between:
 Zero external dependencies (uses standard library hashlib, json, os, re, sys).
 """
 
+import ast
 import calendar
 import datetime
 import hashlib
@@ -16696,6 +16697,23 @@ def main():
     # in it too.  See `verify_the_demo_beats_map_to_archived_artefacts()`.
     verify_the_demo_beats_map_to_archived_artefacts()
 
+    # 28. The supervisor's LIVE diagnostic channel is ARCHIVED.
+    #
+    # The repository shipped `slogger2`, `slog2info` and the policy that
+    # allows the channel, and the review of 2026-11-30 found that the
+    # claim "an operator can attach to the supervisor's live diagnostic
+    # stream" had never been demonstrated on a target.  The module now
+    # exists and `make -C qnx verify-slog2-qemu` proves the claim -- but
+    # its transcript landed in the BUILD directory, which is gitignored, so
+    # the ARCHIVE held no slog2 evidence at all.  This gate makes the
+    # capture MACHINE-CHECKED: the archived report's assertion set must
+    # EQUAL the set derived from the verifier's source, the report must
+    # bind the commit and every input by digest, and BOTH halves of the
+    # proof (the event arrived live; a later follower got no replay) must
+    # be measurable in the archived console's own bytes.
+    # See `verify_the_slog2_transcript_is_archived()`.
+    verify_the_slog2_transcript_is_archived()
+
     print("\n[SUCCESS] All architectural consistency checks PASSED with 0 "
           "errors.")
 
@@ -25390,6 +25408,679 @@ def verify_the_demo_beats_map_to_archived_artefacts():
                "artefact (%d beat(s), %d artefact(s), the index names every "
                "one of them)"
                % (checked, len({r[2] for r in map_rows})))
+
+
+# ==========================================================================
+# GATE 28: the supervisor's LIVE diagnostic channel is ARCHIVED.
+# ==========================================================================
+#
+# THE DEFECT THIS GATE EXISTS FOR.
+#
+# The repository shipped `slogger2`, `slog2info` and the security policy
+# that allows the channel, and the review of 2026-11-30 found that the
+# claim "an operator can attach to the supervisor's live diagnostic stream"
+# had never been demonstrated on a target.  The module now exists
+# (`qnx/latch_slog.c`), and `make -C qnx verify-slog2-qemu` proves the
+# claim -- but its transcript landed in the BUILD directory
+# (`qnx/build/slog2-follow-console.txt`), which is gitignored.  So the
+# ARCHIVE held no slog2 evidence at all: a judge could not read the proof,
+# and the proof could not be checked against the code that produced it.
+#
+# THE RULE: A GENERATED ARTEFACT NOBODY CAN READ IS NOT EVIDENCE, AND AN
+# ARTEFACT THAT DOES NOT BIND ITS INPUTS CANNOT BE CHECKED AGAINST THE
+# CODE.
+#
+# So the capture tool writes two artefacts --
+# `governor/governor-slog2-verify.txt` (the summary, the provenance and
+# the limits) and `governor/governor-slog2-console.txt` (the raw serial
+# transcript) -- and this gate checks that they are present, that they
+# agree with the verifier's SOURCE, and that the console really carries
+# the two halves of the proof.
+#
+# EVERY FACT IS DERIVED, NEVER TRANSCRIBED.
+#
+#   * the ASSERTION LABELS come out of the verifier's AST (the
+#     `checks.append` tuples), so a verifier that gains or loses an
+#     assertion is CAUGHT rather than silently re-based;
+#   * the SENTINEL TAGS come out of the verifier's AST (the `run(cmd, tag)`
+#     calls), so the windows the gate measures are the windows the
+#     verifier actually opened;
+#   * the EVENT NEEDLE and the EPERM BIT come out of the verifier's own
+#     `NEEDLE_EVENT` / `NEEDLE_BIT` constants;
+#   * the SUMMARY MARKER comes out of BOTH files -- the verifier's printed
+#     marker and the capture tool's cut-point -- and the gate requires
+#     them to be THE SAME, because two spellings would mean the capture
+#     cut the wrong block out of the shared stream;
+#   * the REQUIRED INPUTS are the files the channel is made of, found in
+#     the tree.
+#
+# The console is 80 columns wide and the wrap point can fall INSIDE a
+# needle, so every console match is made against a WHITESPACE-SQUASHED
+# copy -- the same rule the verifier itself uses.
+
+_SLOG2_VERIFIER_REL = "tools/verify_slog2_qemu.py"
+_SLOG2_CAPTURE_REL = "tools/capture_evidence.py"
+_SLOG2_VERIFY_ARTEFACT = "governor/governor-slog2-verify.txt"
+_SLOG2_CONSOLE_ARTEFACT = "governor/governor-slog2-console.txt"
+
+# The console's own refusal marker.  The gate holds the literal and
+# REQUIRES the verifier to hold the same one, so the two cannot drift into
+# their own private spellings.
+_SLOG2_AUTH_NEEDLE = "[AUTH]DENIED"
+
+# The verifier's sentinel tags, and the ROLE each plays in the proof.  The
+# role is the tag's SUFFIX, so the four windows the gate measures are the
+# four windows the verifier opened -- there is no hand-written command
+# string in the gate, and none can drift.
+_SLOG2_ROLES = (
+    ("_FOLLOWER_STARTED", "positive_start"),
+    ("_FOLLOWER_STOPPED", "positive_stop"),
+    ("_SECOND_FOLLOWER", "negative_start"),
+    ("_SECOND_STOPPED", "negative_stop"),
+    ("_GRANT_CHECK", "trigger"),
+)
+
+
+def _slog2_module_tree(rel):
+    """The parsed AST of a module, or None when it cannot be read/parsed."""
+    path = os.path.join(REPO_ROOT, rel)
+    if not os.path.isfile(path):
+        return None
+    with io.open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    try:
+        return ast.parse(text, filename=path)
+    except SyntaxError:
+        return None
+
+
+def _slog2_module_constants(tree):
+    """Every string constant in a module."""
+    out = []
+    if tree is None:
+        return out
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            out.append(node.value)
+    return out
+
+
+def _slog2_module_constant(tree, name):
+    """The value of a module-level `NAME = <literal>` assignment."""
+    if tree is None:
+        return None
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        for tgt in node.targets:
+            if isinstance(tgt, ast.Name) and tgt.id == name:
+                try:
+                    return ast.literal_eval(node.value)
+                except (ValueError, TypeError, SyntaxError):
+                    return None
+    return None
+
+
+def _slog2_derived_labels(tree):
+    """The assertion labels the verifier makes, in source order, de-duplicated.
+
+    The verifier appends `(label, ok)` tuples to its `checks` list.  The
+    label is the FIRST element of the tuple, and it is a string LITERAL --
+    possibly an implicitly-concatenated one, which the parser folds into a
+    single Constant.  So the labels are read out of the AST rather than
+    copied out of the source by hand: a hand-copied list rots the moment
+    the verifier gains or loses an assertion, and a gate that compares a
+    stale list with the archive would go green on a stale list.
+    """
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not (isinstance(func, ast.Attribute) and func.attr == "append"):
+            continue
+        if not (isinstance(func.value, ast.Name) and func.value.id == "checks"):
+            continue
+        if not node.args:
+            continue
+        tup = node.args[0]
+        if not (isinstance(tup, ast.Tuple) and tup.elts):
+            continue
+        first = tup.elts[0]
+        if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+            continue
+        found.append((node.lineno, first.value))
+    found.sort()
+    labels = []
+    for _lineno, label in found:
+        if label not in labels:
+            labels.append(label)
+    return labels
+
+
+def _slog2_derived_run_calls(tree):
+    """The verifier's `run(cmdline, tag, ...)` calls, in source order.
+
+    The tag is the SENTINEL the verifier waits for, and it is an
+    UPPERCASE underscore name by this verifier's own convention; the
+    filter keeps any unrelated `run(` call out of the derivation.
+    """
+    calls = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not (isinstance(func, ast.Name) and func.id == "run"):
+            continue
+        if len(node.args) < 2:
+            continue
+        cmd = node.args[0]
+        tag = node.args[1]
+        if not (isinstance(cmd, ast.Constant) and isinstance(cmd.value, str)):
+            continue
+        if not (isinstance(tag, ast.Constant) and isinstance(tag.value, str)):
+            continue
+        if not re.match(r"^[A-Z][A-Z0-9_]*$", tag.value):
+            continue
+        calls.append((node.lineno, cmd.value, tag.value))
+    calls.sort()
+    return [(cmd, tag) for _lineno, cmd, tag in calls]
+
+
+def _slog2_derived_roles(tree):
+    """The verifier's sentinel tags, and the ROLE each plays.
+
+    The role is the tag's SUFFIX, so the four windows the gate measures are
+    the four windows the verifier opened -- there is no hand-written
+    command string in the gate, and none can drift.
+    """
+    roles = {}
+    for _cmd, tag in _slog2_derived_run_calls(tree):
+        for suffix, role in _SLOG2_ROLES:
+            if tag.endswith(suffix):
+                if role in roles:
+                    return None, ("the verifier's `%s` sentinel is used by MORE "
+                                  "THAN ONE command, so the %s window is "
+                                  "ambiguous." % (suffix, role))
+                roles[role] = tag
+                break
+    missing = [role for _suffix, role in _SLOG2_ROLES if role not in roles]
+    if missing:
+        return None, ("the verifier prints no sentinel for the %s window(s). "
+                      "The archived console cannot be located in without "
+                      "them." % ", ".join(missing))
+    return roles, None
+
+
+def _slog2_derived_capture_inputs(tree):
+    """The `(label, path)` pairs the capture binds, DERIVED with `ast`."""
+    if tree is None:
+        return None
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        for tgt in node.targets:
+            if not (isinstance(tgt, ast.Name) and
+                    tgt.id == "_SLOG2_CAPTURE_INPUTS"):
+                continue
+            try:
+                value = ast.literal_eval(node.value)
+            except (ValueError, TypeError, SyntaxError):
+                return None
+            if not isinstance(value, list):
+                return None
+            out = []
+            for item in value:
+                if (isinstance(item, (list, tuple)) and len(item) == 2 and
+                        all(isinstance(x, str) for x in item)):
+                    out.append((item[0], item[1]))
+            return out
+    return None
+
+
+def _slog2_required_inputs():
+    """The paths the capture's input list must COVER.
+
+    Derived from the TREE, not written down: the verifier script itself,
+    and every `qnx/latch_slog.*` file that is not a host-side TEST file.
+    The test did not run on the target -- the consistency checker's own
+    probe exercises it instead -- so binding its digest here would claim a
+    role it does not have.
+    """
+    required = [_SLOG2_VERIFIER_REL]
+    qnx = os.path.join(REPO_ROOT, "qnx")
+    if os.path.isdir(qnx):
+        for name in sorted(os.listdir(qnx)):
+            if name.startswith("latch_slog.") and "_test." not in name:
+                required.append("qnx/" + name)
+    return required
+
+
+def _slog2_verifier_summary_marker(tree):
+    """The summary block's marker, DERIVED from the verifier's own print.
+
+    The capture tool cuts the verifier's summary out of the SHARED stream
+    (the verifier echoes the serial console on stdout AND writes it to the
+    transcript file), and it cuts it at THIS marker.  Two spellings would
+    mean the capture cut the wrong block -- or cut nothing -- so the gate
+    requires the two files to agree.
+    """
+    found = []
+    for s in _slog2_module_constants(tree):
+        if "Verification Summary" in s:
+            if s.strip() not in found:
+                found.append(s.strip())
+    if len(found) != 1:
+        return None
+    return found[0]
+
+
+def _slog2_epperm_latches(squashed, needle_bit):
+    """The offsets of the EPERM latches in the squashed console.
+
+    The needle is the `new=` field and NOT the `faults=` or `latched=`
+    fields: the property being proved is "the EPERM bit was NEWLY latched",
+    and `new=` is the only one of the three that says so.  The negative
+    control is scoped to this bit for the same reason the verifier scopes
+    it: after the EPERM latch the ladder may step, and a rung change is a
+    legitimate NEW event a later follower SHOULD see.
+    """
+    out = []
+    for m in re.finditer(r"new=0x([0-9a-fA-F]{4})(?![0-9a-fA-F])", squashed):
+        try:
+            value = int(m.group(1), 16)
+        except ValueError:
+            continue
+        if (value & needle_bit) != 0:
+            out.append(m.start())
+    return out
+
+
+def _slog2_console_windows(squashed, roles):
+    """The two windows of the proof, as `((start, stop), (start, stop))`.
+
+    The windows are bounded by the verifier's OWN SENTINELS -- the tag the
+    verifier waits for after each command -- so the window the gate
+    measures is the window the verifier opened.  The sentinel is matched
+    WITH ITS EXIT-CODE DIGIT, because the tag also appears in the ECHOED
+    command line, and matching that would report a window that had not
+    opened yet.
+    """
+    positions = {}
+    for role, tag in roles.items():
+        m = re.search(re.escape(tag) + r"_(\d)", squashed)
+        if not m:
+            return None
+        positions[role] = m.start()
+    pos = (positions["positive_start"], positions["positive_stop"])
+    neg = (positions["negative_start"], positions["negative_stop"])
+    if pos[0] >= pos[1] or neg[0] >= neg[1]:
+        return None
+    return pos, neg
+
+
+def _slog2_transcript_problems(verify_text, console_text, facts):
+    """The problems with a slog2 evidence pair, as a list of strings.
+
+    PURE: it takes the two artefacts' TEXT and the DERIVED facts, and it
+    answers with the list of things that are wrong with them.  Nothing here
+    touches the filesystem, so the gate's own probes can call it with
+    synthetic text -- which is what makes these rules PROVABLE rather than
+    merely asserted.
+    """
+    problems = []
+
+    labels = facts["labels"]
+    roles = facts["roles"]
+    needle_event = facts["needle_event"]
+    needle_bit = facts["needle_bit"]
+    summary_marker = facts["summary_marker"]
+    required = facts["required_inputs"]
+
+    # --- P1: the verify artefact carries the verifier's own summary -------
+    if summary_marker not in verify_text:
+        problems.append(
+            "the archived slog2 report does not carry the verifier's summary "
+            "block (%r). Without it the archive does not say what was "
+            "asserted." % summary_marker)
+
+    # --- P2: the ASSERTED SET equals the DERIVED set ---------------------
+    verdicts = re.findall(r"^\s*\[(PASS|FAIL)\] (.*)$", verify_text, re.M)
+    asserted = []
+    for _verdict, label in verdicts:
+        if label not in asserted:
+            asserted.append(label)
+    missing = [l for l in labels if l not in asserted]
+    extra = [l for l in asserted if l not in labels]
+    if missing:
+        problems.append(
+            "the archived slog2 report does not assert %s. The verifier's "
+            "source makes %d assertion(s) and the archive reports %d, so the "
+            "archive is a THINNER record than the run."
+            % (", ".join("`%s`" % l for l in missing), len(labels),
+               len(asserted)))
+    if extra:
+        problems.append(
+            "the archived slog2 report asserts %s, and the verifier's source "
+            "makes no such assertion. A report that claims more than the run "
+            "checked is a report nobody can check."
+            % ", ".join("`%s`" % l for l in extra))
+
+    # --- P3: every verdict is PASS ---------------------------------------
+    failed = [label for verdict, label in verdicts if verdict == "FAIL"]
+    if failed:
+        problems.append(
+            "the archived slog2 report carries %d FAILING assertion(s): %s. "
+            "A failing assertion is archived by a capture that fails closed, "
+            "so its presence means the report was not produced by that rule."
+            % (len(failed), ", ".join("`%s`" % l for l in failed)))
+
+    # --- P4: the limits are stated ---------------------------------------
+    if "WHAT THIS DOES NOT PROVE" not in verify_text:
+        problems.append(
+            "the archived slog2 report has no 'WHAT THIS DOES NOT PROVE' "
+            "section. A proof without its limits reads as a claim about more "
+            "than it establishes.")
+
+    # --- P5: the provenance binds the commit AND every required input ----
+    if not re.search(r"Tree HEAD commit\s*:\s*[0-9a-fA-F]{40,64}", verify_text):
+        problems.append(
+            "the archived slog2 report has no 'Tree HEAD commit' provenance "
+            "line carrying a commit SHA. A capture that does not name the "
+            "commit it ran at cannot be tied to this tree.")
+    for rel in required:
+        if not re.search(re.escape(rel) +
+                         r"[^\n]*?SHA-256\s*:\s*[0-9a-fA-F]{64}", verify_text):
+            problems.append(
+                "the archived slog2 report does not bind `%s` by SHA-256. The "
+                "report claims the channel works; the digest is what lets a "
+                "reader check the code it claims to be about." % rel)
+
+    # --- P6: the console carries the REFUSAL -----------------------------
+    squashed = re.sub(r"\s+", "", console_text)
+    if _SLOG2_AUTH_NEEDLE not in squashed:
+        problems.append(
+            "the archived slog2 console carries no `%s` refusal. The event "
+            "the channel delivered is the supervisor's refusal of the "
+            "operator's own `latchctl grant-check`, so a console without the "
+            "refusal does not show what was delivered."
+            % _SLOG2_AUTH_NEEDLE)
+
+    # --- P7/P8: the TWO HALVES, measured in the archived bytes -----------
+    windows = _slog2_console_windows(squashed, roles)
+    if windows is None:
+        problems.append(
+            "the archived slog2 console does not carry every sentinel the "
+            "verifier prints (%s), so the two windows of the proof cannot be "
+            "located in it. A console that cannot be located in is a console "
+            "nobody read."
+            % ", ".join("`%s`" % tag for tag in sorted(roles.values())))
+    else:
+        pos, neg = windows
+        latches = _slog2_epperm_latches(squashed, needle_bit)
+        in_pos = [p for p in latches if pos[0] <= p < pos[1]]
+        in_neg = [p for p in latches if neg[0] <= p < neg[1]]
+        if needle_event not in squashed[pos[0]:pos[1]]:
+            problems.append(
+                "the archived slog2 console carries no `%s` line inside the "
+                "FIRST follower's window. The positive half of the proof is "
+                "that the event arrived WHILE the `-W` follower was attached."
+                % needle_event)
+        if not in_pos:
+            problems.append(
+                "the archived slog2 console shows no EPERM latch (0x%04x) "
+                "inside the FIRST follower's window, so the event that was "
+                "delivered live is not in the transcript." % needle_bit)
+        if in_neg:
+            problems.append(
+                "the archived slog2 console shows %d EPERM latch(es) inside "
+                "the SECOND follower's window. The negative half of the proof "
+                "is that a follower which joins AFTERWARDS gets NO replay -- "
+                "and a replay here means the event was re-delivered, not that "
+                "it was delivered live." % len(in_neg))
+    return problems
+
+
+def _slog2_synthetic_console(facts, replay=False, drop_event=False,
+                             drop_auth=False):
+    """A synthetic console that satisfies (or deliberately breaks) the rules.
+
+    The point is that the gate's rules are PROVED against text the gate
+    itself built, so a rule that cannot fail is visible as such.
+    """
+    roles = facts["roles"]
+    bit = facts["needle_bit"]
+    event = ("# Jan 01 00:00:04.011 latchd.1 latch* 1 tick=3616 "
+             "event=fault-latched rung=0->0 faults=0x%04x latched=0x%04x "
+             "new=0x%04x hard_fault=0 lease_expired=0" % (bit, bit, bit))
+    lines = [
+        "# /proc/boot/slog2info -b latchd -W & echo %s_$?"
+        % roles["positive_start"],
+        "%s_0" % roles["positive_start"],
+        "# /proc/boot/latchctl grant-check ; echo %s_$?" % roles["trigger"],
+    ]
+    if not drop_auth:
+        lines.append("[AUTH] DENIED: Process lacks 'latch/actuator' ability "
+                     "(EPERM). Fail-closed.")
+    lines.append("%s_2" % roles["trigger"])
+    if not drop_event:
+        lines.append(event)
+    lines.extend([
+        "# /proc/boot/slay -9 slog2info ; echo %s_$?" % roles["positive_stop"],
+        "%s_1" % roles["positive_stop"],
+        "# /proc/boot/slog2info -b latchd -W & echo %s_$?"
+        % roles["negative_start"],
+        "%s_0" % roles["negative_start"],
+    ])
+    if replay:
+        lines.append(event)
+    lines.extend([
+        "# /proc/boot/slay -9 slog2info ; echo %s_$?" % roles["negative_stop"],
+        "%s_1" % roles["negative_stop"],
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def _slog2_synthetic_verify(facts, omit_label=None, add_label=None,
+                            fail_label=None, omit_limits=False,
+                            omit_head=False, omit_input=None):
+    """A synthetic archived report that satisfies (or breaks) the rules."""
+    lines = [
+        "=" * 78,
+        "LATCH slog2 -- THE SUPERVISOR'S LIVE DIAGNOSTIC CHANNEL, ON TARGET",
+        "=" * 78,
+        "",
+        "PROVENANCE -- the exact artefacts this capture ran:",
+    ]
+    if not omit_head:
+        lines.append("  %-42s : %s" % ("Tree HEAD commit", "0" * 40))
+    for label, rel in facts["capture_inputs"]:
+        if omit_input is not None and rel == omit_input:
+            continue
+        lines.append("  %-42s SHA-256 : %s" % (label, "a" * 64))
+    lines.append("")
+    if not omit_limits:
+        lines.extend([
+            "WHAT THIS DOES NOT PROVE",
+            "----------------------",
+            "  * This is an OBSERVABILITY channel, and it does not make the",
+            "    supervisor SAFER.",
+            "",
+        ])
+    lines.extend([
+        "--- the verifier's own summary ---",
+        facts["summary_marker"],
+    ])
+    for label in facts["labels"]:
+        if omit_label is not None and label == omit_label:
+            continue
+        verdict = "FAIL" if (fail_label is not None and
+                             label == fail_label) else "PASS"
+        lines.append("  [%s] %s" % (verdict, label))
+    if add_label is not None:
+        lines.append("  [PASS] %s" % add_label)
+    lines.extend([
+        "  transcript: governor/governor-slog2-console.txt",
+        "",
+        "PASS: the supervisor's live diagnostic channel is provable on the "
+        "target, and `slog2info -W` follows it LIVE.",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def _verify_the_slog2_rule_is_non_vacuous(facts):
+    """Prove that the slog2 archive rules CAN fail.
+
+    A gate that cannot fail is a gate that proves nothing, so every rule
+    here is exercised against synthetic text the gate itself built: a
+    clean pair must produce NO problems, and each deliberately broken pair
+    must produce at least one.  This runs UNCONDITIONALLY -- a proof that
+    only runs when the thing it proves is present is not a proof.
+    """
+    clean_v = _slog2_synthetic_verify(facts)
+    clean_c = _slog2_synthetic_console(facts)
+    problems = _slog2_transcript_problems(clean_v, clean_c, facts)
+    if problems:
+        fail("the slog2 archive gate's own CLEAN probe reports %d problem(s) "
+             "(%s). The gate would reject a correct pair, so it is not a gate "
+             "yet." % (len(problems), problems[0]))
+
+    cases = [
+        ("the archived report loses one assertion",
+         dict(omit_label=facts["labels"][0]), {}, True),
+        ("the archived report asserts an assertion the verifier does not make",
+         dict(add_label="an assertion nobody made"), {}, True),
+        ("one archived assertion is a FAIL",
+         dict(fail_label=facts["labels"][0]), {}, True),
+        ("the archived console carries no live event",
+         {}, dict(drop_event=True), True),
+        ("the archived console REPLAYS the event to the late follower",
+         {}, dict(replay=True), True),
+        ("the archived console carries no refusal",
+         {}, dict(drop_auth=True), True),
+        ("the archived report states no limits",
+         dict(omit_limits=True), {}, True),
+        ("the archived report names no commit",
+         dict(omit_head=True), {}, True),
+        ("the archived report binds no digest for the verifier",
+         dict(omit_input=_SLOG2_VERIFIER_REL), {}, True),
+    ]
+    for name, vkw, ckw, must_report in cases:
+        v = _slog2_synthetic_verify(facts, **vkw)
+        c = _slog2_synthetic_console(facts, **ckw)
+        found = _slog2_transcript_problems(v, c, facts)
+        if must_report and not found:
+            fail("the slog2 archive gate does NOT report %s. A rule that "
+                 "cannot fail is a rule that proves nothing." % name)
+
+
+def verify_the_slog2_transcript_is_archived():
+    """The supervisor's LIVE diagnostic channel is ARCHIVED, and the archive
+    agrees with the verifier's SOURCE.
+
+    See the block comment above for the rules and why each exists.
+    """
+    verifier_tree = _slog2_module_tree(_SLOG2_VERIFIER_REL)
+    if verifier_tree is None:
+        fail("%s is missing or cannot be parsed, so the archived slog2 "
+             "evidence cannot be checked against the code that produced it."
+             % _SLOG2_VERIFIER_REL)
+    capture_tree = _slog2_module_tree(_SLOG2_CAPTURE_REL)
+    if capture_tree is None:
+        fail("%s is missing or cannot be parsed, so the slog2 capture's own "
+             "input binding cannot be read." % _SLOG2_CAPTURE_REL)
+
+    labels = _slog2_derived_labels(verifier_tree)
+    if not labels:
+        fail("%s makes no assertion this gate can find (no `checks.append` "
+             "tuple with a string label). The gate compares the archived "
+             "report with the verifier's ASSERTION SET, so a verifier whose "
+             "assertions cannot be derived cannot be checked."
+             % _SLOG2_VERIFIER_REL)
+    roles, problem = _slog2_derived_roles(verifier_tree)
+    if problem:
+        fail(problem)
+    needle_event = _slog2_module_constant(verifier_tree, "NEEDLE_EVENT")
+    needle_bit = _slog2_module_constant(verifier_tree, "NEEDLE_BIT")
+    if not isinstance(needle_event, str) or not isinstance(needle_bit, int):
+        fail("%s does not define `NEEDLE_EVENT` and `NEEDLE_BIT` as literals, "
+             "so the gate cannot know what the live event looks like."
+             % _SLOG2_VERIFIER_REL)
+    if _SLOG2_AUTH_NEEDLE not in _slog2_module_constants(verifier_tree):
+        fail("%s no longer contains the refusal marker %r. The gate holds the "
+             "marker so the two cannot drift into their own private "
+             "spellings; if the verifier moved, move the gate's marker too."
+             % (_SLOG2_VERIFIER_REL, _SLOG2_AUTH_NEEDLE))
+
+    marker_v = _slog2_verifier_summary_marker(verifier_tree)
+    marker_c = _slog2_module_constant(capture_tree, "_SLOG2_SUMMARY_MARKER")
+    if not marker_v or not marker_c:
+        fail("the slog2 summary marker cannot be derived: the verifier's own "
+             "print is %r and the capture tool's cut-point is %r. Without one "
+             "of them the capture cannot be checked against the run."
+             % (marker_v, marker_c))
+    if marker_v.strip() != marker_c.strip():
+        fail("the capture tool cuts the verifier's summary at %r, and the "
+             "verifier prints %r. Two spellings mean the capture cuts the "
+             "wrong block out of the shared stream -- or cuts nothing."
+             % (marker_c, marker_v))
+
+    capture_inputs = _slog2_derived_capture_inputs(capture_tree)
+    if not capture_inputs:
+        fail("%s does not define `_SLOG2_CAPTURE_INPUTS` as a list of "
+             "`(label, path)` pairs, so the slog2 capture binds nothing."
+             % _SLOG2_CAPTURE_REL)
+    bound = {rel for _label, rel in capture_inputs}
+    required = _slog2_required_inputs()
+    unbound = [rel for rel in required if rel not in bound]
+    if unbound:
+        fail("the slog2 capture's own input list does not bind %s. A capture "
+             "that stopped binding the code it claims to be about archives a "
+             "THINNER record than it claims to be."
+             % ", ".join("`%s`" % r for r in unbound))
+
+    ev = os.path.join(REPO_ROOT, "docs", "evidence")
+    texts = {}
+    for rel in (_SLOG2_VERIFY_ARTEFACT, _SLOG2_CONSOLE_ARTEFACT):
+        path = os.path.join(ev, rel)
+        if not os.path.isfile(path):
+            fail("docs/evidence/%s is missing. The supervisor's live "
+                 "diagnostic channel is proved on the target by `make -C qnx "
+                 "verify-slog2-qemu`, but its transcript landed in the BUILD "
+                 "directory (which is gitignored), so without this capture the "
+                 "ARCHIVE holds no slog2 evidence at all: a proof a judge "
+                 "cannot read is not a proof." % rel)
+        with io.open(path, encoding="utf-8", errors="replace") as f:
+            texts[rel] = f.read()
+
+    facts = {
+        "labels": labels,
+        "roles": roles,
+        "needle_event": needle_event,
+        "needle_bit": needle_bit,
+        "summary_marker": marker_v.strip(),
+        "required_inputs": required,
+        "capture_inputs": capture_inputs,
+    }
+
+    # The proof that the rules can fail runs UNCONDITIONALLY -- before the
+    # artefacts are judged -- so a rule that stopped being able to fail
+    # cannot hide behind a green archive.
+    _verify_the_slog2_rule_is_non_vacuous(facts)
+
+    problems = _slog2_transcript_problems(
+        texts[_SLOG2_VERIFY_ARTEFACT], texts[_SLOG2_CONSOLE_ARTEFACT], facts)
+    if problems:
+        fail("%d problem(s) with the archived slog2 evidence: %s"
+             % (len(problems), "; ".join(problems)))
+
+    pass_check("the supervisor's LIVE diagnostic channel is archived, and the "
+               "archive agrees with the verifier's SOURCE: %d assertion(s) "
+               "derived from %s, %d input(s) bound by digest, the commit "
+               "named, the limits stated, and BOTH halves of the proof "
+               "measured in the archived console (the event arrived live; a "
+               "later follower got no replay)"
+               % (len(labels), _SLOG2_VERIFIER_REL, len(required)))
 
 
 if __name__ == "__main__":

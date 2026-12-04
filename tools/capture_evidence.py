@@ -1403,6 +1403,14 @@ def scenario_index(args):
             trace_kev = "{:,}".format(int(tm.group(1)))
         L.append("| Kernel-event tracing (opt-in TRACE variant, **QEMU/TCG**) | `tracelogger` captured a **%s-byte `.kev`** over the bounded scripted governor scenario; the payload crossed the serial console as `toybox base64` with the transfer window **derived from the target-reported size**, and the host's `traceprinter` parsed it: `name:proc/boot/latchd`, its THREAD lines, and a non-empty `-- KERNEL EVENTS --` section. **An observability artifact, not a timing claim: no WCET, no certification claim** | `governor/trace/trace-qemu-verify.txt` (regenerate with `make -C qnx evidence-trace`) |"
                  % trace_kev)
+    # The supervisor's LIVE diagnostic channel row.  The COUNT of assertions
+    # is READ BACK from the generated capture, never typed here: a hardcoded
+    # count would rot the moment the verifier gains or loses an assertion.
+    slog2_txt = read(os.path.join(out, "governor", "governor-slog2-verify.txt"))
+    if slog2_txt:
+        slog2_checks = len(re.findall(r"^\s*\[(?:PASS|FAIL)\] ", slog2_txt, re.M))
+        L.append("| Supervisor's live diagnostic channel | `slog2info -b latchd -W` followed the supervisor's `slog2` stream on the target and **%s assertion(s) passed**, including the NEGATIVE control: a follower that joined AFTERWARDS got **no replay** of the event. The trigger is the operator's own refused `latchctl grant-check`, so the event is the **least-privilege** property. **An observability channel: it does not make the supervisor safer, and no timing claim follows from it** | `governor/governor-slog2-verify.txt` (regenerate with `make -C qnx evidence-slog2`) |"
+                 % slog2_checks)
     # The Linux baseline is a GENERATED synthetic Python-loop measurement. Its
     # numbers move with the machine's load, so the index points at the file
     # rather than copying a figure -- the same discipline §6j applies to the
@@ -1613,6 +1621,20 @@ def scenario_index(args):
     L.append("#   passes.")
     L.append("GUEST_IMAGE=/abs/path/to/linux-6.12/arch/arm64/boot/Image \\")
     L.append("  make -C qnx evidence-trace")
+    L.append("")
+    L.append("# governor-slog2-verify.txt + governor-slog2-console.txt -- the")
+    L.append("#   supervisor's LIVE DIAGNOSTIC CHANNEL, on the target: an operator")
+    L.append("#   attaches `slog2info -b latchd -W` to the supervisor's `slog2`")
+    L.append("#   stream and SEES an event as it happens, and a follower which")
+    L.append("#   joins LATER gets NO replay of it (the negative control, without")
+    L.append("#   which \"a line appeared\" and \"the line was delivered live\"")
+    L.append("#   would be the same claim).  The trigger is the operator's own")
+    L.append("#   refused `latchctl grant-check`, so the event is the LEAST-")
+    L.append("#   PRIVILEGE property, not the motion envelope.  The file binds the")
+    L.append("#   HEAD commit AND the SHA-256 of every input that ran, and carries")
+    L.append("#   a \"WHAT THIS DOES NOT PROVE\" section.")
+    L.append("GUEST_IMAGE=/abs/path/to/linux-6.12/arch/arm64/boot/Image \\")
+    L.append("  make -C qnx evidence-slog2")
     L.append("```")
     L.append("")
     L.append("`governor-qemu-console.txt` is the full serial console of a GOVERNOR QEMU")
@@ -1667,6 +1689,19 @@ def scenario_index(args):
     L.append("repository, and the digest binds the elided bytes to the parse).")
     L.append("The trace itself is **QEMU/TCG** observation only: no WCET and no")
     L.append("certification claim follows from it.")
+    L.append("")
+    L.append("`governor-slog2-verify.txt` is the supervisor's LIVE DIAGNOSTIC")
+    L.append("CHANNEL capture: the verifier's own summary (every assertion it")
+    L.append("made, each with its verdict), the HEAD commit, the SHA-256 of every")
+    L.append("input that ran, and a \"WHAT THIS DOES NOT PROVE\" section.")
+    L.append("`governor-slog2-console.txt` is the raw serial transcript behind it,")
+    L.append("verbatim. The property it establishes is that an operator can")
+    L.append("attach to the stream with `slog2info -b latchd -W` and see an event")
+    L.append("AS IT HAPPENS -- and that a follower which joins later does NOT get a")
+    L.append("replay of it. It is an **observability** channel: it does not make the")
+    L.append("supervisor safer, and the event it shows is the LEAST-PRIVILEGE")
+    L.append("refusal (the operator's `latchctl grant-check`), not the motion")
+    L.append("envelope.")
     L.append("")
     L.append("The `history`, `tape` and `resolution` scenarios read the raw console")
     L.append("logs of the bring-up from `/tmp` (override with `--raw-dir`). If those")
@@ -2236,6 +2271,37 @@ def scenario_index(args):
     M.append("|---|---|---|")
     M.append("| 1 | `governor/trace/trace-qemu-verify.txt` | The banner (the profile, the trace window, the QEMU/TCG caveat and an explicit WHAT THIS DOES NOT PROVE), the verifier's own `[VERIFIER]` evidence lines (target-reported `.kev` size, decoded payload SHA-256, bounded `traceprinter` excerpt), and its summary ending in `PASS:` |")
     M.append("| 2 | `governor/trace/trace-qemu-console.txt` | The raw serial transcript, verbatim except the base64 payload runs, which are replaced by markers carrying their line/character counts and the decoded `.kev`'s SHA-256 |")
+    M.append("")
+    M.append("---")
+    M.append("")
+    M.append("## Q. `make -C qnx evidence-slog2` — the supervisor's live diagnostic channel, on target")
+    M.append("")
+    M.append("Boots QEMU AArch64 `virt` against the **deployment** image")
+    M.append("(`qnx/latch_qemu.build`) and follows the supervisor's `slog2` stream")
+    M.append("with `slog2info -b latchd -W` (~3 min). NOT part of")
+    M.append("`make -C qnx evidence` (it boots QEMU). The archive is written ONLY")
+    M.append("when the run passes: a failed run exits non-zero WITHOUT touching")
+    M.append("`docs/evidence/`.")
+    M.append("")
+    M.append("The proof has **two halves**, and the second is the one that costs:")
+    M.append("")
+    M.append("| # | Output file | What it contains |")
+    M.append("|---|---|---|")
+    M.append("| 1 | `governor/governor-slog2-verify.txt` | The banner (the profile, the trigger, and the two halves of the proof), the **PROVENANCE** block (the HEAD commit **and** the SHA-256 of every input that ran, including the booted IFS), a **WHAT THIS DOES NOT PROVE** section, and the verifier's own summary — every assertion it made, each with its verdict, ending in `PASS:` |")
+    M.append("| 2 | `governor/governor-slog2-console.txt` | The **raw** serial transcript of the session, verbatim |")
+    M.append("")
+    M.append("**The POSITIVE half** is that the event arrives WHILE the `-W`")
+    M.append("follower is attached: `-W` is the LIVE-only mode, so a line that")
+    M.append("appears after the trigger was typed cannot have come from the")
+    M.append("older-log buffer. **The NEGATIVE half** is that a follower which")
+    M.append("joins AFTERWARDS does **not** get a replay of it — without that")
+    M.append("half, \"a line appeared\" and \"the line was delivered live\" would")
+    M.append("be the same claim.")
+    M.append("")
+    M.append("The trigger is the operator's own refused `latchctl grant-check`, so")
+    M.append("the event is the **least-privilege** property and not the motion")
+    M.append("envelope. This is an **observability** channel: it does not make the")
+    M.append("supervisor safer, and the capture measures no timing at all.")
     M.append("")
     write(os.path.join(derived, "RUN-OUTPUT-MANIFEST.md"), "\n".join(M))
     print("[INDEX] %s" % os.path.relpath(
@@ -3588,6 +3654,217 @@ def scenario_governor_qemu(args):
               "\n".join(console) + "\n")
         print("[GOVERNOR-QEMU EVIDENCE] wrote %s" % os.path.join(out, "governor-qemu-verify.txt"))
         print("[GOVERNOR-QEMU EVIDENCE] wrote %s" % os.path.join(out, "governor-qemu-console.txt"))
+        ok = True
+        return 0
+    finally:
+        scratch_cleanup(tmp, ok)
+
+
+# --------------------------------------------------------------------------
+# scenario: slog2 (the supervisor's LIVE diagnostic channel, on target)
+# --------------------------------------------------------------------------
+
+# THE INPUTS THE slog2 CAPTURE RAN, AND THE DIGEST OF EACH.
+#
+# The list is DERIVED, not written down as prose: the verifier is the
+# script that ran, the C files are the ones that implement the channel, the
+# buildfile is the image that was booted, and the IFS is the image itself.
+#
+# The consistency checker reads THIS list out of this file with `ast`, so a
+# capture that stopped binding one of its inputs is CAUGHT rather than
+# quietly archived as a thinner record than it claims to be.  The checker
+# also requires the list to COVER the verifier and every `qnx/latch_slog.*`
+# file, so shrinking the list is a defect and not a simplification.
+_SLOG2_CAPTURE_INPUTS = [
+    ("tools/verify_slog2_qemu.py", "tools/verify_slog2_qemu.py"),
+    ("qnx/latch_slog.c", "qnx/latch_slog.c"),
+    ("qnx/latch_slog.h", "qnx/latch_slog.h"),
+    ("qnx/latchd.c", "qnx/latchd.c"),
+    ("qnx/latch_qemu.build", "qnx/latch_qemu.build"),
+    ("qnx/build/nto-aarch64-le/latch_qemu.ifs",
+     "qnx/build/nto-aarch64-le/latch_qemu.ifs"),
+]
+
+# The verifier's own summary block.  The console bytes and the summary share
+# ONE stream -- the verifier echoes the serial stream on stdout AND writes it
+# to the transcript file -- so the summary is cut out of the stream by this
+# marker rather than by a line count.
+_SLOG2_SUMMARY_MARKER = "=== QEMU AArch64 slog2 LIVE-FOLLOW Verification Summary ==="
+
+
+def scenario_slog2(args):
+    """The supervisor's LIVE diagnostic channel, ON THE TARGET.
+
+    The repository claimed a live diagnostic channel for a long time and
+    never demonstrated the FOLLOW mode on a target: the image shipped
+    `slogger2` and `slog2info`, the policy already allowed the channel, and
+    no `slog2` write existed anywhere in the tree.  The module now exists
+    (`qnx/latch_slog.c`), and `make -C qnx verify-slog2-qemu` proves the
+    claim on the target -- but its transcript landed in the BUILD directory
+    (`qnx/build/slog2-follow-console.txt`), which is gitignored, so the
+    ARCHIVE held no slog2 evidence at all.  A proof that lives in a build
+    output is not a proof a judge can read.
+
+    THE ARCHIVE IS ONLY WRITTEN WHEN THE RUN PASSES.  A failed run exits
+    non-zero WITHOUT touching docs/evidence/, so a broken build can never
+    replace good evidence with a partial transcript.  The failing run's own
+    transcript and report are still written, into a temporary directory, so
+    the failure can be diagnosed.
+
+    THE VERIFIER'S OUTPUT GOES TO A FILE, not through a pipe.  The verifier
+    echoes the whole serial stream on stdout AND writes it to the
+    transcript file, and `subprocess.run(..., stdout=PIPE)` followed by a
+    timeout RAISES and DISCARDS the captured output -- which would throw
+    away the one thing that has to survive a failure.
+    """
+    out = os.path.join(args.out, "governor")
+    os.makedirs(out, exist_ok=True)
+    qnx = os.path.join(REPO_ROOT, "qnx")
+
+    ifs = os.path.join(qnx, "build", "nto-aarch64-le", "latch_qemu.ifs")
+    if not os.path.isfile(ifs):
+        raise RuntimeError(
+            "the deployment IFS is missing: %s\n"
+            "  Build it with: make -C qnx ifs-qemu-aarch64 "
+            "GUEST_IMAGE=/path/to/Image" % ifs)
+
+    tmp = tempfile.mkdtemp(prefix="latch-slog2-evidence-")
+
+    ok = False
+    try:
+        transcript = os.path.join(tmp, "slog2.console.txt")
+        stdout_path = os.path.join(tmp, "slog2.stdout.txt")
+        env = dict(os.environ)
+        env["LATCH_SLOG2_IFS"] = ifs
+        env["LATCH_SLOG2_TRANSCRIPT"] = transcript
+        verifier = os.path.join(REPO_ROOT, "tools", "verify_slog2_qemu.py")
+        # `sh(capture=False)` leaves the child's stdout alone, and the
+        # shell's own redirection sends it to the FILE -- so a run that dies
+        # mid-way still leaves its output on disk.
+        cmd = 'python3 "%s" > "%s" 2>&1' % (verifier, stdout_path)
+        print("[SLOG2 EVIDENCE] python3 %s" % verifier)
+        p = sh(cmd, cwd=REPO_ROOT, env=env, capture=False)
+        stdout_text = ""
+        if os.path.isfile(stdout_path):
+            with io.open(stdout_path, encoding="utf-8", errors="replace") as f:
+                stdout_text = f.read()
+        if p.returncode != 0:
+            # FAIL CLOSED: the archive is NOT touched.
+            print(stdout_text[-4000:], file=sys.stderr)
+            print("[SLOG2 EVIDENCE FAIL] the on-target run failed; the evidence "
+                  "archive was NOT modified.  The failing run's own transcript "
+                  "is at %s" % transcript, file=sys.stderr)
+            return 1
+        if not os.path.isfile(transcript):
+            print("[SLOG2 EVIDENCE FAIL] the run produced no transcript; the "
+                  "evidence archive was NOT modified.", file=sys.stderr)
+            return 1
+
+        # ---- The verifier's own summary, cut out of the shared stream ----
+        idx = stdout_text.find(_SLOG2_SUMMARY_MARKER)
+        if idx < 0:
+            print("[SLOG2 EVIDENCE FAIL] the verifier produced no summary "
+                  "block; the evidence archive was NOT modified.",
+                  file=sys.stderr)
+            return 1
+        summary = stdout_text[idx:].rstrip()
+        if not re.search(r"^PASS: ", summary, re.M):
+            print("[SLOG2 EVIDENCE FAIL] the verifier's summary does not end "
+                  "in a PASS verdict; the evidence archive was NOT modified.\n%s"
+                  % summary[-2000:], file=sys.stderr)
+            return 1
+
+        with io.open(transcript, encoding="utf-8", errors="replace") as f:
+            console_text = f.read()
+
+        # The summary's transcript line points at the scratch copy, which does
+        # not survive a successful run -- so it is rewritten to name the
+        # ARCHIVED transcript.
+        summary = summary.replace(
+            transcript,
+            "governor/governor-slog2-console.txt (this capture's transcript)")
+
+        body = [
+            banner("LATCH slog2 -- THE SUPERVISOR'S LIVE DIAGNOSTIC CHANNEL, ON TARGET", [
+                "Date: %s" % stamp(),
+                "Host: %s" % " ".join(os.uname()[:3]),
+                "Platform: QNX OS/SDP 8.0 (procnto-smp-instr) on ARMv8-A QEMU `virt` (TCG)",
+                "Profile: qnx/latch_qemu.build (the DEPLOYMENT image)",
+                "Trigger: the operator's `latchctl grant-check`, refused with EPERM",
+                "",
+                "THE PROOF HAS TWO HALVES, AND NEITHER HALF ALONE IS ENOUGH:",
+                "",
+                "  * the POSITIVE half -- the event arrives WHILE the",
+                "    `slog2info -b latchd -W` follower is attached.  `-W` is the",
+                "    LIVE-only mode, so a line that appears after the trigger was",
+                "    typed cannot have come from the older-log buffer;",
+                "",
+                "  * the NEGATIVE half -- a follower that joins AFTERWARDS does NOT",
+                "    get a replay of it.  Without this half, \"a line appeared\" and",
+                "    \"the line was delivered live\" would be the same claim.",
+            ]),
+            "",
+            "PROVENANCE -- the exact artefacts this capture ran:",
+            "  %-42s : %s" % ("Tree HEAD commit", tree_head_sha()),
+        ]
+        for label, rel in _SLOG2_CAPTURE_INPUTS:
+            path = os.path.join(REPO_ROOT, rel)
+            if os.path.isfile(path):
+                body.append("  %-42s SHA-256 : %s" % (label, sha256_file(path)))
+            else:
+                body.append("  %-42s SHA-256 : MISSING" % label)
+        body.extend([
+            "",
+            "  The HEAD commit identifies the COMMIT.  The digests above identify",
+            "  the BYTES that ran: a working tree carrying uncommitted edits",
+            "  produces different digests, and the digests are what a reader has",
+            "  to check.",
+            "",
+            "WHAT THIS DOES NOT PROVE",
+            "----------------------",
+            "  * This is an OBSERVABILITY channel, and it does not make the",
+            "    supervisor SAFER.  A diagnostic that arrives proves that the",
+            "    supervisor told the operator; it says nothing about the envelope,",
+            "    the dead-man or the actuator.  The motion authority is the signed",
+            "    contract, and no log line can widen it.",
+            "  * The event shown is the EPERM LATCH -- the operator's refused",
+            "    `latchctl grant-check`.  That is the LEAST-PRIVILEGE property, not",
+            "    the motion envelope: the demonstration is that an unprivileged",
+            "    process cannot reach the actuator and that the refusal is",
+            "    recorded.",
+            "  * The capture is a QEMU/TCG observation.  It says nothing about the",
+            "    timing of the channel on physical hardware, and it measures no",
+            "    timing at all -- there is no latency figure in this file, and",
+            "    none may be read into it.",
+            "  * The handoff to the writer thread is a BOUNDED ring (64 slots) and",
+            "    the drop counter is public.  A run that shows no dropped events",
+            "    shows that THIS run dropped none; it does not show that the ring",
+            "    can never overflow.",
+            "  * The NEGATIVE CONTROL shows that a follower which joins later does",
+            "    not get a replay.  It does not show that an event is never lost",
+            "    BEFORE a follower attaches.",
+            "",
+            "--- the verifier's own summary ---",
+            summary,
+            "",
+        ])
+
+        write(os.path.join(out, "governor-slog2-verify.txt"),
+              "\n".join(body) + "\n")
+
+        console = [
+            "#" * 78,
+            "# RAW SERIAL TRANSCRIPT -- the slog2 LIVE-FOLLOW capture (verbatim)",
+            "#" * 78,
+            console_text.rstrip(),
+            "",
+        ]
+        write(os.path.join(out, "governor-slog2-console.txt"),
+              "\n".join(console) + "\n")
+        print("[SLOG2 EVIDENCE] wrote %s"
+              % os.path.join(out, "governor-slog2-verify.txt"))
+        print("[SLOG2 EVIDENCE] wrote %s"
+              % os.path.join(out, "governor-slog2-console.txt"))
         ok = True
         return 0
     finally:
@@ -5597,7 +5874,8 @@ def main():
                      choices=["on-target", "rederive-on-target", "tape", "host-sim",
                               "build", "history", "resolution", "index", "governor",
                               "governor-qemu", "secpol-audit", "infer",
-                              "feedback-transport", "governor-latency", "trace"],
+                              "feedback-transport", "governor-latency", "trace",
+                              "slog2"],
                      help="which capture to produce; default is --all")
     ap.add_argument("--all", action="store_true",
                     help="run every scenario except on-target (which needs QEMU "
@@ -5670,6 +5948,10 @@ def main():
             # scenario under tracelogger and transfers the .kev over serial
             # (~7 minutes).
             rc |= scenario_trace_qemu(args)
+        if scenario == "slog2":
+            # NOT part of --all: it boots QEMU and follows the supervisor's
+            # live `slog2` stream with `slog2info -W` (~3 minutes).
+            rc |= scenario_slog2(args)
         if scenario == "index" or (run_all and scenario is None):
             rc |= scenario_index(args)
         if scenario == "on-target":

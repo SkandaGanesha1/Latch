@@ -105,7 +105,7 @@ GUESTD_BIN    := $(OUT_DIR)/latch_guestd
 MANIFEST_OBJ  := $(OUT_DIR)/latch_manifest.o
 IPC_OBJ       := $(OUT_DIR)/latch_ipc.o
 
-.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check judge-commands-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check latch-wire-conformance-check latch-cpu-check latch-clock-check latch-slog-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check evidence-bundle verify-evidence-bundle secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check secpol-trace ifs-qemu-trace verify-tracelogger-qemu evidence-trace
+.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check judge-commands-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check latch-wire-conformance-check latch-cpu-check latch-clock-check latch-slog-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check evidence-bundle verify-evidence-bundle secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check secpol-trace ifs-qemu-trace verify-tracelogger-qemu evidence-trace evidence-slog2
 
 ifeq ($(GUESTD_OK),1)
 all: $(LATCHD_BIN) $(INGEST_BIN) $(LATCHCTL_BIN) $(LATCHLOG_BIN) $(VERIFY_BIN) $(GUESTD_BIN)
@@ -1647,6 +1647,25 @@ evidence-governor-latency: ifs-qemu-latency
 # marker that carries the counts and the decoded .kev's SHA-256.
 evidence-trace: ifs-qemu-trace
 	LATCH_TRACE_SECONDS="$(TRACE_SECONDS)" python3 $(EVIDENCE_TOOL) trace
+
+# The supervisor's LIVE diagnostic channel, ON TARGET (~3 min: one QEMU boot).
+#
+# `governor/governor-slog2-verify.txt` and `governor/governor-slog2-console.txt`
+# record that an operator can attach to the supervisor's `slog2` stream with
+# `slog2info -b latchd -W` and SEE an event as it happens -- and that a
+# follower which joins LATER does NOT get a replay of it.  That negative
+# control is what separates "a line appeared" from "the line was delivered
+# live"; without it the two would be the same claim.
+#
+# The proof used to live ONLY in the build directory
+# (`qnx/build/slog2-follow-console.txt`), which is gitignored, so the archive
+# held no slog2 evidence at all.
+#
+# NOT part of `evidence` (--all): it boots QEMU.  The capture tool writes the
+# archive ONLY when the run PASSES: a failed run exits non-zero WITHOUT
+# touching docs/evidence/.
+evidence-slog2: ifs-qemu-aarch64
+	python3 $(EVIDENCE_TOOL) slog2
 
 # The index and the run-output manifest.
 evidence-index:
