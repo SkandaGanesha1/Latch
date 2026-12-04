@@ -1,8 +1,15 @@
-# P0 baseline — 2026-12-04
+# P0 baseline — 2026-12-04 (integrated 2026-12-05)
 
 This is the **frozen starting state** for the METRONOME tier-0 plan
 (`00-goose-plan.md`). Everything the plan later claims is measured against
 this record. Nothing here is a prediction; every line was executed.
+
+> **The baseline was re-recorded after the `origin/main` integration on
+> 2026-12-05.** §2 records the ORIGINAL capture at `e956efc` (six gates
+> green, the anchor gate known-red with a named fix); §2.1 records the
+> INTEGRATED tree at `869419d`, where **all seven gates are green**. The
+> second table is the one Phase 1 measures against, because the first
+> one has a known-red gate in it.
 
 ## 1. The tree under test
 
@@ -89,6 +96,42 @@ number.
 | `make -C qnx governor-policy-check` | exit 0 |
 | `python3 tools/update_api_index.py --check` | **exit 0** — `[ANCHORS] OK` |
 | `python3 tools/consistency_check.py` | exit 1 on the first integrated run (the mutation-count gate, above), green after the documents were corrected |
+
+## 2.1 The integrated baseline — `869419d` (the one Phase 1 measures against)
+
+The commit under test is now the **merge** of this tree and `origin/main`:
+
+```
+869419d  Merge remote-tracking branch 'origin/main'
+├─ 45a8fe5  docs(plan): the critic's verdict was REJECT, and every finding is dispositioned
+├─ 98b423e  feat: the slog2 transcript was never archived, so the live diagnostic channel had no evidence
+├─ 55bfa23  docs(plan): the tier-0 plan of record, its baseline, and the research that binds it
+├─ e956efc  fix: the diagnostic write leaves the safety core, and the diagnosis that named the wrong tree
+└─ aa9bd11  fix: the judge-facing anchors have been stale since the review's own HEAD
+   (on origin/main)
+```
+
+**The merge took 0 conflicts** (`Auto-merging README.md`,
+`GOVERNOR_JUDGE_READINESS.md`, `tools/mutation_check.py` → `Merge made by
+the 'ort' strategy`), and it is a **merge rather than a rebase** because
+`AGENTS.md` §2.3 forbids history-altering commands in this repository.
+
+| # | Gate | Command | Exit |
+|---|---|---|---|
+| 1 | host suites | `make -C qnx check` | **0** |
+| 2 | sanitizers | `make -C qnx check-asan` | **0** |
+| 3 | governor e2e | `make -C qnx governor-e2e-check` | **0** |
+| 4 | homeostat e2e | `make -C qnx homeostat-e2e-check` | **0** |
+| 5 | policy | `make -C qnx governor-policy-check` | **0** |
+| 6 | consistency | `python3 tools/consistency_check.py` | **0** |
+| 7 | anchors | `python3 tools/update_api_index.py --check` | **0** — `[ANCHORS] OK` |
+
+**All seven are green.** The baseline worktree
+(`/tmp/opencode/latch-baseline`) was moved to this commit, so the
+default-profile tape diff in P1's gate compares against THIS tree.
+
+**What is still NOT run at this baseline** (unchanged): the full mutation
+battery (P5, under the lockfile), and the on-target QEMU captures (P5).
 
 ### What was NOT run at this baseline
 
