@@ -3945,12 +3945,100 @@ MUTATIONS = [
     # witness: the walk finds the canary's `make clean`, `clean` becomes
     # an obligation, and the blind-spot gate fails.  The canary is PLANTED
     # rather than inherited so the witness is the same on every machine.
+    #
+    # WHY THE ANCHOR MOVED, AND WHY THAT IS THE THIRD TIME
+    # ------------------------------------------------------
+    # This mutation used to anchor on
+    #
+    #     if proc is not None and proc.returncode == 0 and proc.stdout:
+    #
+    # -- a line that belonged to the OLD `shipped_files()`, which ran
+    # `git ls-files` inline and returned the walk's answer when that
+    # condition was false.  The 2026-12-03 rewrite of `shipped_files()`
+    # (commit `3d4e668`) moved the git query into its own module-level
+    # `_git_shipped_set()` and DELETED that line, so the anchor stopped
+    # existing and the battery reported the mutation as **STALE** -- and a
+    # stale mutation is a FAILURE of the battery and of CI, not a warning.
+    # It was found in CI, in the public artifact for run `47178451176`, on
+    # the very commit whose rewrite caused it.
+    #
+    # **THIS IS THE THIRD TIME, AND THE RULE IS NOW STATED.**  The first
+    # was the U-4 pointer mutation in `docs/LATCH-implementation.md` (§4z);
+    # the second was the `_ignore_build_dirs()` docstring, which claimed
+    # a fallback behaviour the code no longer had; the third is this one.
+    # All three are the same shape: **a refactor of a function that a
+    # mutation anchors on turns that mutation stale, and the battery
+    # correctly screams.**  The battery is not the thing that is broken.
+    # The remedy is to re-anchor the mutation onto the CURRENT code
+    # shape -- and to re-run the battery after ANY refactor of
+    # `tools/consistency_check.py` or `tools/capture_evidence.py`,
+    # because those two files carry the anchors.
+    #
+    # THE NEW ANCHOR, AND WHY IT IS THE RIGHT ONE
+    # --------------------------------------------
+    # The rule this mutation attacks is the FIRST rule: **the tree's own
+    # repository is asked for the answer.**  The new anchor is the call
+    # that asks it:
+    #
+    #     names = _git_shipped_set(root)
+    #
+    # neutered to `names = None`, so `shipped_files()` never consults the
+    # repository the tree carries.  In the battery's scratch copy -- which
+    # carries `.git` on purpose (`_ignore_build_dirs()` says so) -- the
+    # throwaway-repository branch is skipped as well, because that branch
+    # is the one for a tree with NO repository, so the answer degrades to
+    # the LAST RESORT: the plain walk.  And the plain walk sees the
+    # canary, whose path `.gitignore` excludes, so the CI blind-spot gate
+    # derives a `clean` obligation that no judge would ever see, and
+    # fails.
+    #
+    # So the witness is the CANARY, exactly as before -- and the
+    # behavioural gate `verify_the_shipped_set_is_the_git_set()` catches
+    # it too, because its second half asks a tree WITH a repository and
+    # finds the probe's git-IGNORED files in the answer.
+    #
+    # MEASURED, ON 2026-12-04, against the shipped tree with this
+    # mutation applied: git's answer and the walk's answer differ, the
+    # canary is in the walk's answer and NOT in git's, and the ONE CI
+    # obligation the walk adds and git does not is `clean` -- the target
+    # the shipped documentation never tells a reader to run.  So the
+    # canary is a genuine SECOND witness, independent of the behavioural
+    # gate: the CI blind-spot gate would fail with it too.
+    #
+    # **WHICH WITNESS FIRES FIRST, AND WHY A READER SHOULD KNOW.**  The
+    # behavioural gate is registered earlier in `main()` than the
+    # blind-spot gate, and `fail()` exits at the FIRST error -- so the
+    # diagnostic the battery prints is the behavioural gate's ("the two
+    # answers to \"what does this tree ship?\" DISAGREE"), and the
+    # blind-spot gate's own message is never reached.  That is the
+    # right order: the behavioural gate names the CAUSE, and the
+    # blind-spot gate names the CONSEQUENCE.  A reader who goes looking
+    # for the canary in the battery's transcript will not find it, and
+    # should not conclude that the canary is dead.
+    #
+    # (The file counts are deliberately NOT written down here: the git
+    # answer's size depends on what the author has untracked and
+    # unignored, and the walk's size depends on the author's LOCAL
+    # `.agents/` directory, so neither number is a property of the tree.)
+    #
+    # THIS IS DISTINCT FROM THE SHIPPED-SET FAMILY BELOW.  Those four
+    # attack the FALLBACK (the throwaway repository) and the QUERY; this
+    # one attacks the PRIMARY (the tree's own repository).  All five are
+    # needed: a gate that reads the working directory is wrong in three
+    # different ways, and each way has to be broken separately for the
+    # proof to mean anything.
     ("SHIPPED-FILES: the documentation set becomes the working directory "
      "again, so a local, git-IGNORED file creates a CI obligation that no "
      "judge would ever see",
      "tools/consistency_check.py",
-     [("    if proc is not None and proc.returncode == 0 and proc.stdout:",
-       "    if False and proc is not None and proc.returncode == 0 and proc.stdout:")]),
+     [("    root = os.path.abspath(repo_root or REPO_ROOT)\n"
+       "    names = _git_shipped_set(root)\n"
+       "    if names is not None:\n"
+       "        return names\n",
+       "    root = os.path.abspath(repo_root or REPO_ROOT)\n"
+       "    names = None\n"
+       "    if names is not None:\n"
+       "        return names\n")]),
 
     # ===================== FMEA: THE DERIVED DETECTION COLUMN ============
     #
