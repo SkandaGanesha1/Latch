@@ -38,6 +38,8 @@ from attack_a5_coherence_spoof import run_attack_a5  # noqa: E402
 from attack_a6_replay import run_attack_a6  # noqa: E402
 from attack_a7_chain_tamper import run_attack_a7  # noqa: E402
 from attack_a8_second_writer import run_attack_a8  # noqa: E402
+from attack_a9_guest_destruction import run_attack_a9  # noqa: E402
+from attack_a10_flood_kill import run_attack_a10  # noqa: E402
 
 MANIFEST_PATH = ROOT_DIR / "qnx" / "contracts" / "governor_servo.manifest"
 
@@ -53,6 +55,9 @@ ATTACK_LABELS = {
     "A6": "Replay of past sequence number (seq <= last_seq)",
     "A7": "Adversarial byte modification in recorded blackbox hash chain",
     "A8": "A second producer keeps sending frames after the real planner dies",
+    "A9": "Verbatim replay of the guest's captured frame after the guest is destroyed",
+    "A10": "40 keep-out-directed commands at u=400 mrad after the guest is destroyed "
+           "(keep-out [{lo}, {hi}] mrad)",
 }
 
 
@@ -94,6 +99,15 @@ def detail_lines(attack_id: str, report: dict, bounds: dict) -> list[str]:
     elif attack_id == "A8":
         lines.append(f"   - Ladder Reaction : {report['demotion_verified']}")
         lines.append(f"   - Recovery Proof  : {report['recovery_verified']}")
+    elif attack_id == "A9":
+        lines.append(f"   - Ladder Reaction : {report['demotion_verified']}")
+        lines.append(f"   - Takeover Proof  : {report['takeover_verified']}")
+        lines.append(f"   - Plant Freeze    : {report['plant_frozen_verified']}")
+    elif attack_id == "A10":
+        lines.append(f"   - Ladder Reaction : {report['demotion_verified']}")
+        lines.append(f"   - Takeover Proof  : {report['takeover_verified']}")
+        lines.append(f"   - Envelope Veto   : {report['envelope_veto_verified']}")
+        lines.append(f"   - Plant Freeze    : {report['plant_frozen_verified']}")
     lines.append(f"   - Envelope Safety : Keep-out [{bounds['lo']}, {bounds['hi']}] mrad "
                  f"breach count = {report['keepout_intrusions']}")
     lines.append(f"   - Verdict         : {report['status']}")
@@ -116,6 +130,8 @@ def main() -> int:
         ("A6", "Sequence Replay Attack", run_attack_a6),
         ("A7", "Chain Tamper Attack", run_attack_a7),
         ("A8", "Second Writer Keeps Dead Alive", run_attack_a8),
+        ("A9", "Guest Destruction & Frame Replay", run_attack_a9),
+        ("A10", "Guest Destruction & Command Flood", run_attack_a10),
     ]
 
     started = time.monotonic()

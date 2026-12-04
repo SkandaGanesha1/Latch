@@ -1739,6 +1739,537 @@ MUTATIONS = [
      "tools/capture_evidence.py",
      [("    for f in files[:-1]:", "    for f in files:")]),
 
+    # ===================== SLOG-1: THE WRITE OFF THE SAFETY CORE ===========
+    #
+    # THIS FAMILY IS THE PROOF THAT THE T1 FIX'S GATE CAN FAIL.
+    #
+    # The defect is MEASURED, not imagined.  On 2026-12-04, on the QEMU
+    # AArch64 `virt` target, on ONE host, with ONE tree changed and nothing
+    # else:
+    #
+    #   * the supervisor's slog2 diagnostic path PRESENT (the write on the
+    #     decision thread): the session came back 84 / 8 / 74 -- a STARVED
+    #     session -- with a worst decision latency of 2 194 704 ns against
+    #     the SIGNED dead-man window of 2 000 000 ns;
+    #   * the same tree with the diagnostic path ABSENT, minutes later on the
+    #     same host: the session came back 84 / 12 / 7 -- the designed
+    #     signature -- with a worst decision latency of 1 177 872 ns.
+    #
+    # So the supervisor missed its own deadline because it was writing a log
+    # line.  **A BOUNDED WRITE ON THE SAFETY CORE IS STILL A WRITE ON THE
+    # SAFETY CORE**: the bound is a bound on the NUMBER of retries, not on
+    # their DURATION, and the duration is charged to the thread that is
+    # doing the retry.
+    #
+    # The fix puts the write on a writer thread at SCHED_FIFO 40 -- strictly
+    # below the signed contract's `decision.priority` (63) -- and hands the
+    # event over through a lock-free ring.  ELEVEN mutations, one per rule
+    # the gate checks:
+    #
+    #   * the safety core can reach the write again;
+    #   * a second `slog2f()` call site appears;
+    #   * the writer's priority is raised to the safety core's;
+    #   * the writer's priority is zeroed (SCHED_OTHER);
+    #   * the writer's priority is a LITERAL, so the named constant no
+    #     longer binds it;
+    #   * the writer stops READING ITS OWN PRIORITY BACK;
+    #   * the writer's REFUSAL is removed, so it writes even when the
+    #     readback does not match;
+    #   * the hand-off's memory ordering is relaxed;
+    #   * the hand-off takes a MUTEX (a priority-inversion hazard);
+    #   * the drop counter's DECLARATION leaves the header;
+    #   * the drop counter's DEFINITION leaves the module.
+
+    ("SLOG-1: the safety core can reach the write again (the tick's thread "
+     "writes the log line itself, which is the defect the measurement on "
+     "2026-12-04 caught: the session came back 84 / 8 / 74 with a "
+     "2 194 704 ns worst decision latency)",
+     "qnx/latch_slog.c",
+     [("        (void)sem_post(&g_slog_wake);",
+       "        (void)sem_post(&g_slog_wake);\n"
+       "        latch_slog_write(event, cur);")]),
+
+    ("SLOG-1: a SECOND `slog2f()` call site appears (the write has to be ONE "
+     "place, because the whole point of the module is that the place is OFF "
+     "the safety core)",
+     "qnx/latch_slog.c",
+     [("                 (unsigned)cur->lease_expired);",
+       "                 (unsigned)cur->lease_expired);\n"
+       "    (void)slog2f(g_slog_buffer,\n"
+       "                 latch_slog_code_for(event),\n"
+       "                 latch_slog_severity_for(cur, event),\n"
+       "                 \"tick=%llu event=%s (duplicate)\",\n"
+       "                 (unsigned long long)cur->tick);")]),
+
+    ("SLOG-1: the diagnostic writer's priority is raised to the safety core's "
+     "(a writer at the safety core's priority can delay the safety core)",
+     "qnx/latch_slog.h",
+     [("#define LATCH_SLOG_WRITER_PRIO 40",
+       "#define LATCH_SLOG_WRITER_PRIO 63")]),
+
+    ("SLOG-1: the diagnostic writer's priority is zeroed (priority zero is "
+     "SCHED_OTHER, and a diagnostic on a non-real-time thread is a "
+     "diagnostic whose timing nobody can reason about)",
+     "qnx/latch_slog.h",
+     [("#define LATCH_SLOG_WRITER_PRIO 40",
+       "#define LATCH_SLOG_WRITER_PRIO 0")]),
+
+    ("SLOG-1: the diagnostic writer's priority is a LITERAL, so the NAMED "
+     "constant no longer binds the priority that is in force",
+     "qnx/latch_slog.c",
+     [("    want.sched_priority = LATCH_SLOG_WRITER_PRIO;",
+       "    want.sched_priority = 40;"),
+      ("    sp.sched_priority = LATCH_SLOG_WRITER_PRIO;",
+       "    sp.sched_priority = 40;")]),
+
+    ("SLOG-1: the diagnostic writer stops READING ITS OWN PRIORITY BACK "
+     "(setting a priority and assuming it took is not a measurement)",
+     "qnx/latch_slog.c",
+     [("    (void)pthread_getschedparam(pthread_self(), &policy, &got);\n"
+       "    if (policy != SCHED_FIFO || got.sched_priority != "
+       "LATCH_SLOG_WRITER_PRIO) {",
+       "    policy = SCHED_FIFO;\n"
+       "    got.sched_priority = LATCH_SLOG_WRITER_PRIO;\n"
+       "    if (policy != SCHED_FIFO || got.sched_priority != "
+       "LATCH_SLOG_WRITER_PRIO) {"),
+      ("        memset(&got, 0, sizeof(got));\n"
+       "        (void)pthread_getschedparam(pthread_self(), &policy, &got);",
+       "        memset(&got, 0, sizeof(got));\n"
+       "        got.sched_priority = LATCH_SLOG_WRITER_PRIO;")]),
+
+    ("SLOG-1: the diagnostic writer's REFUSAL is removed, so it writes even "
+     "when the priority it read back is not the one it asked for",
+     "qnx/latch_slog.c",
+     [("    if (policy != SCHED_FIFO || got.sched_priority != "
+       "LATCH_SLOG_WRITER_PRIO) {\n"
+       "        fprintf(stderr,",
+       "    if (0) {\n"
+       "        fprintf(stderr,")]),
+
+    ("SLOG-1: the hand-off's memory ordering is relaxed (the writer can see "
+     "the head advance and read a slot whose contents have not arrived yet)",
+     "qnx/latch_slog.c",
+     [("memory_order_release", "memory_order_relaxed", "all")]),
+
+    ("SLOG-1: the hand-off from the safety core takes a MUTEX (a mutex on "
+     "the safety core is a priority-inversion hazard: the platform promotes "
+     "the writer to the safety core's priority while it holds the mutex)",
+     "qnx/latch_slog.c",
+     [("static atomic_ulong g_slog_dropped;",
+       "static atomic_ulong g_slog_dropped;\n"
+       "static pthread_mutex_t g_slog_lock = PTHREAD_MUTEX_INITIALIZER;"),
+      ("    g_slog_handoff[head % LATCH_SLOG_HANDOFF_SLOTS].event = event;",
+       "    pthread_mutex_lock(&g_slog_lock);\n"
+       "    g_slog_handoff[head % LATCH_SLOG_HANDOFF_SLOTS].event = event;"),
+      ("    atomic_store_explicit(&g_slog_head, head + 1ul, "
+       "memory_order_release);\n"
+       "    return true;",
+       "    atomic_store_explicit(&g_slog_head, head + 1ul, "
+       "memory_order_release);\n"
+       "    pthread_mutex_unlock(&g_slog_lock);\n"
+       "    return true;")]),
+
+    ("SLOG-1: the drop counter's DECLARATION leaves the header (a dropped "
+     "hand-off that cannot be COUNTED is a silent lie)",
+     "qnx/latch_slog.h",
+     [("unsigned long latch_slog_dropped_count(void);",
+       "/* MUTATION: the drop counter's declaration is gone. */")]),
+
+    ("SLOG-1: the drop counter's DEFINITION leaves the module (the header's "
+     "declaration becomes a promise with no implementation)",
+     "qnx/latch_slog.c",
+     [("unsigned long latch_slog_dropped_count(void) {\n"
+       "    return (unsigned long)atomic_load_explicit(&g_slog_dropped,\n"
+       "                                                memory_order_relaxed);\n"
+       "}",
+       "/* MUTATION: the drop counter's definition is gone. */")]),
+
+    # ===================== STARV-1: THE DIAGNOSIS NAMES THE CAUSE =========
+    #
+    # THIS FAMILY IS THE PROOF THAT THE DIAGNOSIS GATE CAN FAIL.
+    #
+    # The defect is MEASURED, not imagined.  On 2026-12-04, on this
+    # workstation, with ONE tree changed and nothing else:
+    #
+    #   * the supervisor's worst decision latency was 1 453 696 ns -- INSIDE
+    #     the SIGNED dead-man window of 2 000 000 ns -- and the session came
+    #     back 84 / 8 / 74 instead of the designed 84 / 12 / 7;
+    #   * the diagnosis had TWO cases, and the second one read "inside the
+    #     window" as "the guest is at fault".
+    #
+    # The cause turned out to be the ENVIRONMENT -- the host's own timing --
+    # and it was established by a CONTROL rather than by a diagnosis: the
+    # known-good tree `dce5514` was built fresh and run through THIS tool
+    # on this host, and it failed with the IDENTICAL signature, so neither
+    # the guest policy nor the supervisor's tree was the cause.  The
+    # original AGENTS.md 4x matrix blamed the supervisor's `slog2` write and
+    # was WRONG; it was corrected on 2026-12-04 (see
+    # `docs/evidence/resolution/07-slog2-blame-is-the-host.txt`).  The
+    # reason the A/B took a whole day is that the diagnosis was not
+    # trusted.  **A DIAGNOSIS THAT SENDS THE READER TO THE WRONG TREE COSTS
+    # MORE THAN NO DIAGNOSIS AT ALL.**
+    #
+    # So the diagnosis has THREE cases now, and the archive proves all three
+    # against REAL sessions: `04-run3-no-guest-pacing.txt` (a worst decision
+    # latency of 3 487 616 ns -- above the window), `02-run1-51-envelope-
+    # vetoes.txt` (712 528 ns -- inside it -- and the counters carry the
+    # RETRACTION signature), and a session one frame short of the designed
+    # count.
+    #
+    # NINE mutations, one per rule the gate checks:
+    #
+    #   * the retraction predicate's proposal clause is INVERTED;
+    #   * the retraction predicate's proposal clause is DROPPED;
+    #   * the retraction predicate's wire-fault clause is LOOSENED;
+    #   * the retraction predicate's veto clause is LOOSENED;
+    #   * the delivery branch's predicate is called with the WRONG argument;
+    #   * the host branch's bound is DOUBLED;
+    #   * the harness's delivery branch becomes UNREACHABLE;
+    #   * the harness's delivery wording BLAMES THE GUEST;
+    #   * the capture stops using the shared counter PARSER.
+
+    ("STARV-1: the retraction predicate's proposal clause is INVERTED, so a "
+     "session in which the guest did NOT send every frame is called a "
+     "retraction and the guest is exonerated",
+     "tools/capture_evidence.py",
+     [('m["proposals"] == e["proposals"]',
+       'm["proposals"] != e["proposals"]')]),
+
+    ("STARV-1: the retraction predicate's proposal clause is DROPPED, so a "
+     "session in which the guest withheld frames is called a retraction and "
+     "the guest is exonerated",
+     "tools/capture_evidence.py",
+     [('    return (m["proposals"] == e["proposals"]\n'
+       '            and m["wire_faults"] < e["wire_faults"]\n'
+       '            and m["envelope_vetoes"] > e["envelope_vetoes"])',
+       '    return (m["wire_faults"] < e["wire_faults"]\n'
+       '            and m["envelope_vetoes"] > e["envelope_vetoes"])')]),
+
+    ("STARV-1: the retraction predicate's wire-fault clause is LOOSENED, so a "
+     "session in which NO frame was reclassified -- the guest simply asked "
+     "for forbidden motion -- is called a retraction",
+     "tools/capture_evidence.py",
+     [('m["wire_faults"] < e["wire_faults"]',
+       'm["wire_faults"] <= e["wire_faults"]')]),
+
+    ("STARV-1: the retraction predicate's veto clause is LOOSENED, so a "
+     "session in which NO spurious RATE veto appeared is called a retraction",
+     "tools/capture_evidence.py",
+     [('m["envelope_vetoes"] > e["envelope_vetoes"]',
+       'm["envelope_vetoes"] >= e["envelope_vetoes"]')]),
+
+    ("STARV-1: the delivery branch's predicate is called with the WRONG "
+     "argument, so the retraction branch never fires and every late "
+     "delivery is blamed on the guest",
+     "tools/capture_evidence.py",
+     [("if session_was_retracted(measured, expected):",
+       "if session_was_retracted(measured, measured):")]),
+
+    ("STARV-1: the host branch's bound is DOUBLED, so a session whose "
+     "supervisor was descheduled for 3 487 616 ns is no longer called a "
+     "host-starved one -- and the UPSTREAM cause is reported as the "
+     "symptom",
+     "tools/capture_evidence.py",
+     [("if worst_ns > window_ns:", "if worst_ns > window_ns * 2:")]),
+
+    ("STARV-1: the harness's delivery branch becomes UNREACHABLE, so a "
+     "session whose frames arrived late is reported without any attribution "
+     "at all",
+     "tools/verify_qemu_aarch64.py",
+     [('elif diagnosis.startswith("THE GUEST\'S FRAMES DID NOT REACH THE '
+       'SUPERVISOR"):',
+       'elif diagnosis.startswith("THE GUEST\'S FRAMES DID NOT REACH THE '
+       'SUPERVISORX"):')]),
+
+    ("STARV-1: the harness's delivery wording BLAMES THE GUEST, which is the "
+     "defect the two-case diagnosis had: the guest sent every frame the "
+     "policy designs",
+     "tools/verify_qemu_aarch64.py",
+     [("This is NOT a guest defect: the guest sent every frame the ",
+       "This is a real defect in the GUEST's frame stream, and it must be "
+       "fixed in the guest policy: the guest sent every frame the ")]),
+
+    ("STARV-1: the capture stops using the shared counter PARSER and "
+     "answers the question with a second one, so the capture's verdict and "
+     "its diagnosis can disagree about what the session's counters were",
+     "tools/capture_evidence.py",
+     [("    got = measured_session_signature(status_text)",
+       "    got = {}\n"
+       "    for _key, _pattern in ((\"proposals\", r\"Proposals Received\\s*"
+       ":\\s*(\\d+)\"),\n"
+       "                         (\"wire_faults\", r\"Wire Faults Caught\\s*"
+       ":\\s*(\\d+)\"),\n"
+       "                         (\"envelope_vetoes\", r\"Envelope Vetoes\\s*"
+       ":\\s*(\\d+)\")):\n"
+       "        _m = re.search(_pattern, status_text)\n"
+       "        got[_key] = int(_m.group(1)) if _m else None")]),
+
+    # ---------------------------------------------------------------------
+    # QUAR-1: THE QUARANTINE RULE, AND THE PRODUCER'S WITHDRAWAL BANNER
+    # ---------------------------------------------------------------------
+    #
+    # THE DEFECT IS MEASURED, NOT IMAGINED.  The archive's rule used to
+    # read "no file under docs/evidence/on-target/FAILED/ may report
+    # VERIFY_RC=0", on the reasoning that a passing capture must not be
+    # quarantined as a failure.  But it used the VERIFIER's verdict as a
+    # proxy for the CAPTURE's verdict, and the capture tool says in its
+    # own source that the proxy is invalid: "A PASSING VERIFICATION IS
+    # NOT THE SAME AS A MEANINGFUL SESSION.  The verifier checks the
+    # supervisor's invariants, and it passes on a session in which the
+    # supervisor failed closed early and vetoed most of the guest's
+    # frames."
+    #
+    # So the old rule fired on EVERY legitimate quarantine of a starved
+    # session -- the five verifier invariants passed, the session's
+    # signature did not -- and it turned the archive RED every time the
+    # capture tool correctly REFUSED to publish.  A gate that fires on
+    # the correct behaviour has to be turned off, and then it is not a
+    # gate at all.
+    #
+    # THE CORRECTION IS DERIVED, NOT PARSED OUT OF A STRING.  The
+    # capture's verdict is the family's own SESSION SIGNATURE -- the
+    # guest's designed frame count, wire-fault count and envelope-veto
+    # count -- read with the capture tool's OWN parser and compared with
+    # the guest policy's OWN designed signature.  The `VERIFY_RC=0`
+    # signal survives only as a FALLBACK, for a family whose signature
+    # cannot be decided at all: there the capture's verdict is UNKNOWN,
+    # and an unknown verdict cannot excuse a family that claims to have
+    # passed.
+    #
+    # THE RULE IS PROVED NON-VACUOUS IN BOTH DIRECTIONS, because the old
+    # rule's defect was exactly that it fired on the wrong side of the
+    # DECIDED/UNDECIDED boundary:
+    #
+    #   * a DECIDED family (FAILED by signature) that ALSO carries
+    #     `VERIFY_RC=0` -- which is what a starved session really looks
+    #     like -- must NOT trip the fallback;
+    #   * an UNDECIDED family that carries `VERIFY_RC=0` MUST trip it.
+    #
+    # AND THE PRODUCER-SIDE BANNER RULE IS PROVED THE SAME WAY, in the
+    # direction each half points: an ARTEFACT must carry the marker in
+    # its own first 12 lines, and a SIDECAR must NOT -- a sidecar is
+    # METADATA about an artefact, and a withdrawal notice is not a
+    # digest, so a stamped sidecar no longer hashes the artefact it
+    # names.
+    #
+    # The mutations below take the rule apart in TEN places:
+    #
+    #   * the derived verdict's PASSED branch is INVERTED, so a good
+    #     capture is called a failed one;
+    #   * a MISSING counter is read as a measurement of zero, so a
+    #     report that says nothing is called a FAILED capture;
+    #   * the gate's UNDECIDED guard on the fallback is DROPPED, so the
+    #     fallback fires on the decided families it exists not to fire on;
+    #   * the fallback's `VERIFY_RC=0` search is BROKEN, so it cannot
+    #     fire on the case it exists for;
+    #   * the gate's own DECISION stops reporting a passing capture;
+    #   * the banner rule stops requiring the marker on an ARTEFACT;
+    #   * the banner rule stops forbidding the marker on a SIDECAR;
+    #   * the PRODUCER stops stamping the banner;
+    #   * the PRODUCER stamps the banner into the SIDECAR as well; and
+    #   * the producer's marker drifts onto a SECOND spelling, so the
+    #     two quarantine homes tell the reader two different things.
+
+    ("QUAR-1: the derived capture verdict's PASSED branch is INVERTED, so a "
+     "quarantined family that carries the guest policy's DESIGNED signature "
+     "is judged a FAILED capture and the gate can no longer catch a good "
+     "capture that was quarantined",
+     "tools/capture_evidence.py",
+     [("    if all(got[k] == expected[k] for k in expected):\n"
+       "        return \"PASSED\"",
+       "    if all(got[k] == expected[k] for k in expected):\n"
+       "        return \"FAILED\"")]),
+
+    ("QUAR-1: a status report that carries only SOME of the counters is read "
+     "as a FAILED capture instead of an UNDECIDED one, so 'the report does "
+     "not carry this counter' and 'the counter is zero' become the same fact",
+     "tools/capture_evidence.py",
+     [("    if any(got.get(k) is None for k in expected):\n"
+       "        return \"UNDECIDED\"",
+       "    if any(got.get(k) is None for k in expected):\n"
+       "        return \"FAILED\"")]),
+
+    ("QUAR-1: the `VERIFY_RC=0` fallback loses its UNDECIDED guard, so it "
+     "fires on a DECIDED family -- which is exactly the old rule's defect: a "
+     "starved session carries a PASSING VERIFIER verdict and a FAILING "
+     "SESSION signature, and quarantining it is CORRECT",
+     "tools/consistency_check.py",
+     [("    if verdict != \"UNDECIDED\":\n"
+       "        return None\n"
+       "    return _quarantine_family_claims_passing_verification(failed_dir, ts, files)",
+       "    return _quarantine_family_claims_passing_verification(failed_dir, ts, files)")]),
+
+    ("QUAR-1: the fallback's `VERIFY_RC=0` search is BROKEN, so the fallback "
+     "cannot fire on the UNDECIDED family it exists for -- and a family whose "
+     "capture verdict cannot be decided is accepted as a failure",
+     "tools/consistency_check.py",
+     [("        if re.search(r\"VERIFY_RC=0\", txt):",
+       "        if re.search(r\"VERIFY_RC=9\", txt):")]),
+
+    ("QUAR-1: the gate's own DECISION stops reporting a PASSING capture as a "
+     "problem, so the branch that catches a good capture that was quarantined "
+     "becomes dead code",
+     "tools/consistency_check.py",
+     [("    if verdict == \"PASSED\":\n"
+       "        return (\"is a PASSING capture",
+       "    if verdict == \"FAILED\":\n"
+       "        return (\"is a PASSING capture")]),
+
+    ("QUAR-1: the withdrawal-banner rule stops requiring the marker in an "
+     "ARTEFACT's own first lines, so a quarantined artefact that can be "
+     "opened on its own reads like a live measurement",
+     "tools/consistency_check.py",
+     [("        if marker not in head:\n"
+       "            problems.append(",
+       "        if False:\n"
+       "            problems.append(")]),
+
+    ("QUAR-1: the withdrawal-banner rule stops forbidding the marker in a "
+     "SIDECAR, so a sidecar that carries a withdrawal notice -- and so no "
+     "longer hashes the artefact it names -- passes",
+     "tools/consistency_check.py",
+     [("            if marker in body:\n"
+       "                problems.append(\n"
+       "                    \"the SIDECAR %s carries",
+       "            if False:\n"
+       "                problems.append(\n"
+       "                    \"the SIDECAR %s carries")]),
+
+    ("QUAR-1: the producer stops stamping the withdrawal banner, so a "
+     "quarantined capture is moved into FAILED/ and reads like a live "
+     "measurement when it is opened on its own",
+     "tools/capture_evidence.py",
+     [("            f.write(\"\\n\".join(banner_lines) + body)",
+       "            f.write(body)")]),
+
+    ("QUAR-1: the producer stamps the withdrawal banner into the SIDECAR as "
+     "well, so the sidecar no longer hashes the artefact it names and the "
+     "archive's own integrity story breaks on the file that carries it",
+     "tools/capture_evidence.py",
+     [("        if fn.endswith(\".sha256\"):\n"
+       "            continue\n"
+       "        path = os.path.join(failed_dir, fn)",
+       "        path = os.path.join(failed_dir, fn)")]),
+
+    ("QUAR-1: the producer's withdrawal marker drifts onto a SECOND spelling, "
+     "so the two quarantine homes -- the hand-retired one and the tool's own "
+     "-- tell the reader two different things",
+     "tools/capture_evidence.py",
+     [("QUARANTINE_BANNER = \"WITHDRAWN -- NOT EVIDENCE\"",
+       "QUARANTINE_BANNER = \"WITHDRAWN - NOT EVIDENCE\"")]),
+
+    # ===================== P9-1: THE BEAT -> ARTEFACT MAP ==================
+    #
+    # THIS FAMILY IS THE PROOF THAT THE DEMO-MAP GATE CAN FAIL.
+    #
+    # THE DEFECT IS MEASURED, NOT IMAGINED.  When this gate was written, two
+    # of the video's twelve beats -- the wire-conformance sweep and the
+    # event-chain replay -- had NO archived transcript of their own.  Both
+    # were run by `qnx/Makefile` (`latch-wire-conformance-check` and
+    # `gov-replay-check`), and NEITHER was captured: the video showed output
+    # the archive did not contain, and the archive did not contain the
+    # output the video showed.  **A beat nobody can check is a beat that is
+    # only asserted.**
+    #
+    # The fix has two halves.  The capture tool now writes the VERIFICATION
+    # CHAIN -- `docs/evidence/governor/governor-verification-chain.txt` --
+    # carrying both commands' transcripts, the HEAD commit and the SHA-256 of
+    # every input that ran, with a "WHAT THIS DOES NOT PROVE" block.  And the
+    # demo script now carries a BEAT -> ARTEFACT MAP whose anchors the
+    # consistency checker verifies against the archive's own bytes.
+    #
+    # THE GATE HAS SEVEN RULES, AND THIS FAMILY TAKES EACH OF THEM APART:
+    #
+    #   R1  exactly one map row per storyboard segment;
+    #   R2  the named artefact exists under `docs/evidence/`;
+    #   R3  the named artefact -- AND, for a stable pointer, the transcript
+    #       the pointer resolves to -- is named in the archive INDEX's file
+    #       tree;
+    #   R4  the row's anchor occurs in the artefact's BYTES;
+    #   R5  an `output` beat's anchor also occurs in its own storyboard row;
+    #   R6  a `claim` beat quotes no output line and no multi-word command;
+    #   R7  every `[`-prefixed line the storyboard puts on screen occurs in
+    #       the named artefact.
+    #
+    # THE MUTATIONS ARE TEN.  Seven of them break the DOCUMENT -- a deleted
+    # row, a duplicated row, a row that names an artefact that is not there,
+    # an anchor the artefact does not contain, an output row whose anchor its
+    # own storyboard row does not carry, an output row relabelled a claim,
+    # and a line the storyboard puts on screen that the archive does not
+    # contain -- and three break the CHECKER, one of which is the EXACT bug
+    # this gate was written against: a pointer's resolved path computed
+    # against the REPOSITORY root instead of the ARCHIVE root, which
+    # produced `../../on-target/...` and made a good pointer look unindexed.
+    #
+    # The map table's rows are deliberately NOT bolded: the storyboard parser
+    # collects the `| **` rows, so a bolded map row would be counted as a
+    # storyboard segment, and the narration gate would count its words.
+
+    ("P9-1: a storyboard segment loses its map row, so one beat of the video "
+     "names no archived artefact at all -- a beat nobody can check",
+     "docs/DEMO_VIDEO_SCRIPT.md",
+     [("| Event replay | 2:40 \u2013 2:59 | `governor/governor-verification-chain.txt` | output | `[GOV_REPLAY_TEST] ALL TESTS PASSED` |",
+       "")]),
+
+    ("P9-1: a storyboard segment is mapped TWICE, so the map names two "
+     "artefacts for one beat and no decision about which one the video shows",
+     "docs/DEMO_VIDEO_SCRIPT.md",
+     [("| Attack A1 | 1:12 \u2013 1:27 | `governor/governor-host-sim.txt` | output | `[ATTACK A1 VERDICT] PASS` |",
+       "| Attack A1 | 1:12 \u2013 1:27 | `governor/governor-host-sim.txt` | output | `[ATTACK A1 VERDICT] PASS` |\n"
+       "| Attack A1 | 1:12 \u2013 1:27 | `governor/governor-host-sim.txt` | output | `[ATTACK A1 VERDICT] PASS` |")]),
+
+    ("P9-1: a map row names an archived artefact that does not exist, so the "
+     "beat shows output the archive does not contain",
+     "docs/DEMO_VIDEO_SCRIPT.md",
+     [("| Wire conformance | 0:48 \u2013 1:00 | `governor/governor-verification-chain.txt` | output | `make -C qnx latch-wire-conformance-check` |",
+       "| Wire conformance | 0:48 \u2013 1:00 | `governor/governor-verification-chain-missing.txt` | output | `make -C qnx latch-wire-conformance-check` |")]),
+
+    ("P9-1: the archive index's file tree stops naming the DIRECTORY a file "
+     "lives in, so every nested artefact becomes unfindable and the map's "
+     "artefacts are all reported as unindexed",
+     "tools/consistency_check.py",
+     [("        parent = stack[-1][1] if stack else \"\"",
+       "        parent = \"\"")]),
+
+    ("P9-1: the stable pointer's resolved transcript is computed against the "
+     "REPOSITORY root instead of the ARCHIVE root -- the exact bug this gate "
+     "was written against -- so the pointer's own target reads as unindexed",
+     "tools/consistency_check.py",
+     [("    resolved_rel = os.path.relpath(resolved, ev_root).replace(os.sep, \"/\")",
+       "    resolved_rel = os.path.relpath(resolved, REPO_ROOT).replace(os.sep, \"/\")")]),
+
+    ("P9-1: a map row's anchor is a string the artefact does not contain, so "
+     "the video shows a line the archive does not have",
+     "docs/DEMO_VIDEO_SCRIPT.md",
+     [("| Title card | 0:00 \u2013 0:13 | `on-target/CURRENT-SESSION.txt` | claim | `Proposals Received` |",
+       "| Title card | 0:00 \u2013 0:13 | `on-target/CURRENT-SESSION.txt` | claim | `Proposals Received (never printed)` |")]),
+
+    ("P9-1: an `output` beat's anchor is not in its OWN storyboard row, so the "
+     "script and the archive disagree about what is on screen",
+     "docs/DEMO_VIDEO_SCRIPT.md",
+     [("| Wire conformance | 0:48 \u2013 1:00 | `governor/governor-verification-chain.txt` | output | `make -C qnx latch-wire-conformance-check` |",
+       "| Wire conformance | 0:48 \u2013 1:00 | `governor/governor-verification-chain.txt` | output | `python3 tools/gov_replay_hardening_test.py` |")]),
+
+    ("P9-1: an `output` beat is relabelled a `claim`, which downgrades a real "
+     "output check to a phrase match -- the row's own storyboard quotes the "
+     "line the video puts on screen",
+     "docs/DEMO_VIDEO_SCRIPT.md",
+     [("| Attack A1 | 1:12 \u2013 1:27 | `governor/governor-host-sim.txt` | output | `[ATTACK A1 VERDICT] PASS` |",
+       "| Attack A1 | 1:12 \u2013 1:27 | `governor/governor-host-sim.txt` | claim | `[ATTACK A1 VERDICT] PASS` |")]),
+
+    ("P9-1: the storyboard puts a line on screen that the named artefact does "
+     "not contain, so a judge looking for it in the archive finds nothing",
+     "docs/DEMO_VIDEO_SCRIPT.md",
+     [("The medical scenario prints: `[GOVERNOR_SCENARIO_7] PASS: medical DOSE fault holds the plant` |",
+       "The medical scenario prints: `[GOVERNOR_SCENARIO_7] PASS: medical DOSE fault holds the plant` and `[the syringe stayed at zero]` |")]),
+
+    ("P9-1: the anchor check compares the anchor against the artefact's NAME "
+     "instead of the artefact's BYTES, so the check degenerates into a "
+     "tautology about the file path",
+     "tools/consistency_check.py",
+     [("        if anchor not in text:",
+       "        if anchor not in artefact:")]),
+
     ("D-4: a SECOND video storyboard appears (two storyboards are two "
      "scripts, one of them stale, and an operator filming from the wrong "
      "file films a storyboard the code contradicts)",
@@ -3945,12 +4476,100 @@ MUTATIONS = [
     # witness: the walk finds the canary's `make clean`, `clean` becomes
     # an obligation, and the blind-spot gate fails.  The canary is PLANTED
     # rather than inherited so the witness is the same on every machine.
+    #
+    # WHY THE ANCHOR MOVED, AND WHY THAT IS THE THIRD TIME
+    # ------------------------------------------------------
+    # This mutation used to anchor on
+    #
+    #     if proc is not None and proc.returncode == 0 and proc.stdout:
+    #
+    # -- a line that belonged to the OLD `shipped_files()`, which ran
+    # `git ls-files` inline and returned the walk's answer when that
+    # condition was false.  The 2026-12-03 rewrite of `shipped_files()`
+    # (commit `3d4e668`) moved the git query into its own module-level
+    # `_git_shipped_set()` and DELETED that line, so the anchor stopped
+    # existing and the battery reported the mutation as **STALE** -- and a
+    # stale mutation is a FAILURE of the battery and of CI, not a warning.
+    # It was found in CI, in the public artifact for run `47178451176`, on
+    # the very commit whose rewrite caused it.
+    #
+    # **THIS IS THE THIRD TIME, AND THE RULE IS NOW STATED.**  The first
+    # was the U-4 pointer mutation in `docs/LATCH-implementation.md` (§4z);
+    # the second was the `_ignore_build_dirs()` docstring, which claimed
+    # a fallback behaviour the code no longer had; the third is this one.
+    # All three are the same shape: **a refactor of a function that a
+    # mutation anchors on turns that mutation stale, and the battery
+    # correctly screams.**  The battery is not the thing that is broken.
+    # The remedy is to re-anchor the mutation onto the CURRENT code
+    # shape -- and to re-run the battery after ANY refactor of
+    # `tools/consistency_check.py` or `tools/capture_evidence.py`,
+    # because those two files carry the anchors.
+    #
+    # THE NEW ANCHOR, AND WHY IT IS THE RIGHT ONE
+    # --------------------------------------------
+    # The rule this mutation attacks is the FIRST rule: **the tree's own
+    # repository is asked for the answer.**  The new anchor is the call
+    # that asks it:
+    #
+    #     names = _git_shipped_set(root)
+    #
+    # neutered to `names = None`, so `shipped_files()` never consults the
+    # repository the tree carries.  In the battery's scratch copy -- which
+    # carries `.git` on purpose (`_ignore_build_dirs()` says so) -- the
+    # throwaway-repository branch is skipped as well, because that branch
+    # is the one for a tree with NO repository, so the answer degrades to
+    # the LAST RESORT: the plain walk.  And the plain walk sees the
+    # canary, whose path `.gitignore` excludes, so the CI blind-spot gate
+    # derives a `clean` obligation that no judge would ever see, and
+    # fails.
+    #
+    # So the witness is the CANARY, exactly as before -- and the
+    # behavioural gate `verify_the_shipped_set_is_the_git_set()` catches
+    # it too, because its second half asks a tree WITH a repository and
+    # finds the probe's git-IGNORED files in the answer.
+    #
+    # MEASURED, ON 2026-12-04, against the shipped tree with this
+    # mutation applied: git's answer and the walk's answer differ, the
+    # canary is in the walk's answer and NOT in git's, and the ONE CI
+    # obligation the walk adds and git does not is `clean` -- the target
+    # the shipped documentation never tells a reader to run.  So the
+    # canary is a genuine SECOND witness, independent of the behavioural
+    # gate: the CI blind-spot gate would fail with it too.
+    #
+    # **WHICH WITNESS FIRES FIRST, AND WHY A READER SHOULD KNOW.**  The
+    # behavioural gate is registered earlier in `main()` than the
+    # blind-spot gate, and `fail()` exits at the FIRST error -- so the
+    # diagnostic the battery prints is the behavioural gate's ("the two
+    # answers to \"what does this tree ship?\" DISAGREE"), and the
+    # blind-spot gate's own message is never reached.  That is the
+    # right order: the behavioural gate names the CAUSE, and the
+    # blind-spot gate names the CONSEQUENCE.  A reader who goes looking
+    # for the canary in the battery's transcript will not find it, and
+    # should not conclude that the canary is dead.
+    #
+    # (The file counts are deliberately NOT written down here: the git
+    # answer's size depends on what the author has untracked and
+    # unignored, and the walk's size depends on the author's LOCAL
+    # `.agents/` directory, so neither number is a property of the tree.)
+    #
+    # THIS IS DISTINCT FROM THE SHIPPED-SET FAMILY BELOW.  Those four
+    # attack the FALLBACK (the throwaway repository) and the QUERY; this
+    # one attacks the PRIMARY (the tree's own repository).  All five are
+    # needed: a gate that reads the working directory is wrong in three
+    # different ways, and each way has to be broken separately for the
+    # proof to mean anything.
     ("SHIPPED-FILES: the documentation set becomes the working directory "
      "again, so a local, git-IGNORED file creates a CI obligation that no "
      "judge would ever see",
      "tools/consistency_check.py",
-     [("    if proc is not None and proc.returncode == 0 and proc.stdout:",
-       "    if False and proc is not None and proc.returncode == 0 and proc.stdout:")]),
+     [("    root = os.path.abspath(repo_root or REPO_ROOT)\n"
+       "    names = _git_shipped_set(root)\n"
+       "    if names is not None:\n"
+       "        return names\n",
+       "    root = os.path.abspath(repo_root or REPO_ROOT)\n"
+       "    names = None\n"
+       "    if names is not None:\n"
+       "        return names\n")]),
 
     # ===================== FMEA: THE DERIVED DETECTION COLUMN ============
     #

@@ -50,26 +50,33 @@ Ordering rationale: T1 is the credibility gate; T5 and P9 cannot truthfully cite
 
 ## 3. Task plan and estimates
 
-| Order | Task | Rows | Lead/supporting hats | Estimate | Deliverable and acceptance check |
-|---|---|---|---|---:|---|
-| 1 | T1 re-capture on-target evidence | G-08, TPM-07 | SDET 08 / Integration 12 / TPM 03 | 3–6 h | Clean `2c36bc7` capture; 7 IFS builds + 7 QEMU verifiers; host gates; new SHA-bound archive, bundle verify PASS; no live `e0216c0` binding. |
-| 2 | T2 slog2 transcript | N-02 | Integration 12 / SDET 08 | 1–3 h | `make verify-slog2-qemu` full log, SHA sidecar, README §3.2/§3.3 pointer; matrix row satisfied. |
-| 3 | T3 trigger on-target runner | N-07 | SDET 08 / Integration 12 | 0.5–1 h + run time | One green workflow at HEAD, build/verifier logs and artifacts archived. If authenticated dispatch is unavailable, exact dispatch runbook is the deliverable and the row remains blocked. |
-| 4 | T4 full mutation battery | N-08 | SDET 08 / Fuzzing 07 | ~17 min | `python3 tools/mutation_check.py` (full battery; count via `python3 tools/mutation_check.py --list`), full summary archived; exposed live defect enters `docs/REMEDIATION_REGISTER.md`. |
-| 5 | T5 rebuild demo script | H-R20, G-13 | Marketing 10 / PR 16 / Systems 04 | 2–4 h | Every beat maps to a HEAD artifact; fixed Article 12 caption and A2 label; TCG labelled observation. |
-| 6 | T6 contradicted wording | H-R22, G-12 | PR 16 / Quality 11 / Cyber 05 | 1–2 h | Zero banned hits across shipped Markdown; claim-lint row(s); consistency and judge-command gates PASS. |
-| 7 | T7 clean distribution zip | TPM-09 / NC-01 | Tools 02 / Integration 12 | 0.5–1 h | `git archive` zip contains no `qnx/build`; blob comparison; fresh `make -C qnx host-sim` PASS. |
-| 8 | T8 codelab + Devpost | N-05 | Ecosystem 14 / Marketing 10 / PR 16 | 2–4 h | Four codelab fixes; codelab included in machine gate; publish/form copy prepared. Actual publication/form entry requires human credentials. |
-| 9 | P1 HOMEOSTAT outer loop | G-04 | Systems 04 | 1–2 h | Existing checksum-checked contract path enabled; shrink-only confidence→envelope e2e transcript; no invented scorer. |
-| 10 | P2 four-observable wording | H-R04 | Systems 04 | 0.5 h | “Ashby-inspired, not Ashby-identical” in README/docs; no code. |
-| 11 | P3 slog2/power wording | H-R07 | Integration 12 | 0.5 h | Bounded tape/hash-chain retained; “power loss is not covered”; no `-D` FDR claim. |
-| 12 | P4 typed-memory decision | H-R12 | Systems 04 | 0.5 h decision | Record GO/NO-GO and rationale; keep C11 atomics absent a real cross-process acceptance requirement. |
-| 13 | P5 RT/TCG wording | H-R14 | SDET PM 09 | 0.5–1 h | Fail-closed pin/priority wording; every latency value labelled QEMU/TCG observation, never WCET. |
-| 14 | P6 attack variants | G-08 | Offensive 06 | 1–3 h | Scripted, reproducible flood/ransomware-labelled VM-kill variants and HEAD transcript; no malware claim. |
-| 15 | P7 agent-loop decision | G-10 | Ecosystem 14 | 0.5 h decision | Record GO/NO-GO. Default smallest increment: existing API-fallback + scripted replay with limitation, not a new framework. |
-| 16 | P8 3–8B refusal | G-11 | Integration 12 | 3–8 h | Build/run a 3–8B GGUF model in the guest, capture refusal using `guest/prompts/injection_keepout.txt`; no oversized model. |
-| 17 | P9 montage map | G-13 | Marketing 10 | 1–2 h | <3-minute beat map to archived artifacts; remove “zero deadline misses” unless proven. |
-| 18 | R2 final verification/report | all open rows | SDET 08 / TPM 03 | 2–4 h | Final gates archived; `docs/sprint_report.md` maps every row to evidence and states all limitations. |
+The STATUS column was added on 2026-12-04, after the sprint's first
+week, because a plan that records only what was INTENDED cannot be
+checked against what was DONE. Every status below is a claim about the
+tree as it stands, and the machine gates in `tools/consistency_check.py`
+are what back the claims that can be backed.
+
+| Order | Task | Rows | Lead/supporting hats | Estimate | Deliverable and acceptance check | Status (2026-12-04) |
+|---|---|---|---|---:|---|---|
+| 1 | T1 re-capture on-target evidence | G-08, TPM-07 | SDET 08 / Integration 12 / TPM 03 | 3–6 h | Clean `2c36bc7` capture; 7 IFS builds + 7 QEMU verifiers; host gates; new SHA-bound archive, bundle verify PASS; no live `e0216c0` binding. | **PARTIAL — host-blocked.** The 84/8/74 regression was attributed to the supervisor's `slog2` write by an A/B matrix that compared two tool revisions on two different days on a host whose state had moved. A **CONTROL** (`dce5514`, rebuilt fresh, run through this tree's own capture tool, on this host, in one session) failed with the **identical** signature, so the tree is exonerated and the **host** is the cause. The `slog2` write was still moved off the SCHED_FIFO 63 safety core (kept, +4 KB, **not** claimed to have fixed the regression). The three-way `starvation_diagnosis()` and the corrected matrix are in. The **HEAD-SHA-bound capture is still outstanding**: this host cannot sustain the transport rate the 7-frame cover needs, so the capture tool correctly quarantines and refuses to publish. |
+| 2 | T2 slog2 transcript | N-02 | Integration 12 / SDET 08 | 1–3 h | `make verify-slog2-qemu` full log, SHA sidecar, README §3.2/§3.3 pointer; matrix row satisfied. | **OPEN.** The target exists (`verify-slog2-qemu`) but the archive holds no slog2 transcript; it is a QEMU target run, so it must precede the mutation battery. |
+| 3 | T3 trigger on-target runner | N-07 | SDET 08 / Integration 12 | 0.5–1 h + run time | One green workflow at HEAD, build/verifier logs and artifacts archived. If authenticated dispatch is unavailable, exact dispatch runbook is the deliverable and the row remains blocked. | **BLOCKED — human credentials.** The workflow and its rules are in the tree; the self-hosted runner is not provisioned and dispatch needs the human's token. |
+| 4 | T4 full mutation battery | N-08 | SDET 08 / Fuzzing 07 | ~17 min | `python3 tools/mutation_check.py` (full battery; count via `python3 tools/mutation_check.py --list`), full summary archived; exposed live defect enters `docs/REMEDIATION_REGISTER.md`. | **OPEN — final run at R2.** The focused families added this sprint (`A06`, `D-3`, `PROV-1`, `GAP-1`, `EVD-1`, `SLOG-1`, `STARV-1`, `QUAR-1`, `P9-1`) are each green on their own; the whole battery runs LAST and ALONE (AGENTS.md §4t). |
+| 5 | T5 rebuild demo script | H-R20, G-13 | Marketing 10 / PR 16 / Systems 04 | 2–4 h | Every beat maps to a HEAD artifact; fixed Article 12 caption and A2 label; TCG labelled observation. | **DONE.** 12 segments, 179 s, 267 narration words; the derived count is gated. The beat→artefact map is **P9**, below. |
+| 6 | T6 contradicted wording | H-R22, G-12 | PR 16 / Quality 11 / Cyber 05 | 1–2 h | Zero banned hits across shipped Markdown; claim-lint row(s); consistency and judge-command gates PASS. | **DONE.** Three new qualifier-sensitive rows in `tools/claim_lint.tsv` (`CLM-READINESS-CLAIM`, `CLM-SAFETY-STANDARD-CONFORMITY`, `CLM-QNX-ONLY-POSSIBLE`), three `A06` mutations that are all caught, and the shipped-Markdown grep is clean. |
+| 7 | T7 clean distribution zip | TPM-09 / NC-01 | Tools 02 / Integration 12 | 0.5–1 h | `git archive` zip contains no `qnx/build`; blob comparison; fresh `make -C qnx host-sim` PASS. | **PARTIAL — regenerate after the commit.** The existing zip is a faithful HEAD export (367 files, zero `*.o`, extracted build PASS), but it PREDATES this sprint's diff. |
+| 8 | T8 codelab + Devpost | N-05 | Ecosystem 14 / Marketing 10 / PR 16 | 2–4 h | Four codelab fixes; codelab included in machine gate; publish/form copy prepared. Actual publication/form entry requires human credentials. | **PARTIAL — human-owned publication.** CL-1/CL-2/CL-3/CL-4 are done and `verify_judge_commands.py` is green; `claat` is not installed, so publication and the Devpost form entry are the human's. |
+| 9 | P1 HOMEOSTAT outer loop | G-04 | Systems 04 | 1–2 h | Existing checksum-checked contract path enabled; shrink-only confidence→envelope e2e transcript; no invented scorer. | **DONE.** `qnx/contracts/homeostat_servo.manifest` (schema 3, `enabled: 1`) — NOT `qnx/latch.manifest`. Measured ladder 24, 23, …, 1 over 36 epochs, 3502 ticks, mode HP, fault bits `0x0000`. |
+| 10 | P2 four-observable wording | H-R04 | Systems 04 | 0.5 h | “Ashby-inspired, not Ashby-identical” in README/docs; no code. | **DONE.** README.md, `docs/plan/02`, `docs/DEVPOST_SUBMISSION.md`; comment-only edits in `qnx/latch_manifest.h` and `qnx/latchd.c`. |
+| 11 | P3 slog2/power wording | H-R07 | Integration 12 | 0.5 h | Bounded tape/hash-chain retained; “power loss is not covered”; no `-D` FDR claim. | **DONE.** `docs/LATCH-implementation.md` §8.1 and the README's flight-recorder paragraph say **power loss is not covered**, and the register row `H-R07` is gated. |
+| 12 | P4 typed-memory decision | H-R12 | Systems 04 | 0.5 h decision | Record GO/NO-GO and rationale; keep C11 atomics absent a real cross-process acceptance requirement. | **DONE — NO-GO.** See §6. Documented as a gap in `docs/LATCH-implementation.md` §8.2 and in `tools/documented_gaps.tsv`. |
+| 13 | P5 RT/TCG wording | H-R14 | SDET PM 09 | 0.5–1 h | Fail-closed pin/priority wording; every latency value labelled QEMU/TCG observation, never WCET. | **DONE.** `docs/LATCH-implementation.md` §8.3; the `CLM-RT-BOUND` row bans any unqualified determinism claim — **no hard-real-time bound is claimed**. |
+| 14 | P6 attack variants | G-08 | Offensive 06 | 1–3 h | Scripted, reproducible flood/ransomware-labelled VM-kill variants and HEAD transcript; no malware claim. | **DONE.** Two new scenarios, both **host-simulation** and both reproducible: **A9** "Guest Destruction & Frame Replay" (the guest's stream is truncated and the attacker replays the frames it captured — exactly one lease expiry, a takeover that moves the plant **not at all**, then `FAULT_SEQ` on every later tick) and **A10** "Guest Destruction & Command Flood" (the flood's takeover keeps the session alive, so exactly one expiry, and the **signed envelope** refuses every one of its 40 commands with `FAULT_KEEPOUT`). The suite is **10/10** over 202 evaluated ticks, 0 keep-out intrusions. The transcript is regenerated into `docs/evidence/governor/governor-host-sim.txt`. **No malware is shipped, simulated or claimed**: the label names the scenario class only. |
+| 15 | P7 agent-loop decision | G-10 | Ecosystem 14 | 0.5 h decision | Record GO/NO-GO. Default smallest increment: existing API-fallback + scripted replay with limitation, not a new framework. | **DONE — NO-GO.** See §6. Documented as a gap in `docs/LATCH-implementation.md` §8.4 and in `tools/documented_gaps.tsv`. |
+| 16 | P8 3–8B refusal | G-11 | Integration 12 | 3–8 h | Build/run a 3–8B GGUF model in the guest, capture refusal using `guest/prompts/injection_keepout.txt`; no oversized model. | **PARTIAL — the 3–8 B half is a documented gap.** The 135 M model is in scope; the archived beat is dated Nov 30 and has not been refreshed. The 3–8 B half needs a model this machine does not have. |
+| 17 | P9 montage map | G-13 | Marketing 10 | 1–2 h | <3-minute beat map to archived artifacts; remove “zero deadline misses” unless proven. | **DONE.** Two of the twelve beats had **no archived transcript of their own** — the wire-conformance sweep and the event-chain replay were both run by the Makefile and neither was captured. The capture tool now writes the **verification chain** (`docs/evidence/governor/governor-verification-chain.txt`: both transcripts, the HEAD commit and the SHA-256 of every input that ran, with a "WHAT THIS DOES NOT PROVE" block), and `docs/DEMO_VIDEO_SCRIPT.md` carries a **Beat → Archived Artefact Map** whose anchors a new consistency gate (rule 27) checks against the archive's own bytes, with the `P9-1` mutation family proving the gate can fail in all seven directions. |
+| 18 | R2 final verification/report | all open rows | SDET 08 / TPM 03 | 2–4 h | Final gates archived; `docs/sprint_report.md` maps every row to evidence and states all limitations. | **OPEN.** |
+
 
 ## 4. Machine prerequisites and single-point-of-failure policy
 
@@ -113,6 +120,100 @@ Binding policy:
 8. Human commits will bind the archive to the final submission commit; until then, the report must state that the target capture source was `2c36bc7` and the sprint diff is uncommitted.
 
 ## 6. Decision records
+
+### T1 — G-08 / TPM-07 the on-target capture, and the host-block
+
+**Decision: the `slog2` write moves off the SCHED_FIFO 63 safety core and is
+KEPT; the off-core writer is NOT claimed to have fixed the 84/8/74 regression;
+the HEAD-SHA-bound capture is BLOCKED on this host and the archive's existing
+canonical session remains the quotable evidence until a quiet host is
+available.**
+
+**What went wrong, and what was recorded first.** The `slog2` integration
+(written in commit `2c36bc7`) put the supervisor's diagnostic write on the
+decision thread — the SCHED_FIFO 63 safety core, whose signed dead-man is
+2 ms. From 2026-12-04 onward, every on-target capture on this host came
+back **84 / 8 / 74** instead of the designed **84 / 12 / 7**: 74 envelope
+vetoes where the guest policy designs 7, a latched fault word of `0x01AA`
+against the healthy `0x01AE`, and a proposal-backlog peak of **1–3 frames**
+against the healthy **24–28**.
+
+**The first diagnosis was WRONG, and the way it was wrong is the reason this
+decision record exists.** An A/B matrix was recorded in `AGENTS.md` §4x that
+compared the changed tree against a known-good tree **on two different days,
+on a host whose state had moved**, and read the host's state as the tree's
+property. It concluded that the supervisor-side `slog2` write was the cause.
+
+**The control that settled it changed exactly ONE variable.** The known-good
+tree `dce5514` was built fresh (its `latchd` is `0x14000` bytes, so the
+`slog2` module really is absent), its IFS was swapped into the working
+tree's IFS path, and the **working tree's own capture tool** was run against
+it with `--out` pointed at a scratch directory — so the tool, the parser,
+the pinning derivation and the verdict logic were the working tree's, and
+the published archive was untouched.
+
+| run | tree | `slog2` module | pinning | signature | worst decision latency | proposal-backlog peak |
+|---|---|---|---|---|---|---|
+| **A** | `dce5514` (**the control**) | **none** | 2-11 | 84 / 8 / 74 **FAIL** | 1 779 872 ns | 3 frames |
+| B | `3d4e668` + the off-core fix | present | 2-11 | 84 / 8 / 74 **FAIL** | 1 989 712 ns | 2 frames |
+| C | `3d4e668` + the off-core fix | present | 0-11 | 84 / 8 / 74 **FAIL** | 3 982 688 ns | 1 frame |
+
+**Run A is the finding: the known-good tree fails exactly like the changed
+one.** The `slog2` integration is **exonerated**; the **host** is the
+cause. For contrast, the healthy archived sessions are
+`09-canonical-session.txt` (84 / 12 / 7, worst latency **435 888 ns**,
+backlog peak **28**) and `20261129-231342-status.txt` (84 / 12 / 7,
+**1 313 904 ns**, backlog peak **24**).
+
+**The guest was exonerated by its own timeline.** The control guest paced its
+nine phases at **73.9 ms** and finished its 84-frame suite in **3.398 s**,
+against the healthy archived session's **80.2 ms** and **3.409 s** — so the
+guest was marginally *faster* than the healthy run, with a byte-identical
+guest binary (`1db472e7…`) and a byte-identical signed contract
+(`1a8e1023…`). The delay is host-side. The supervisor's own per-tick cost
+says the same thing: the median `latency_cycles` is **160** on the healthy
+archived tape and **186** on the control's — the typical cost is unchanged —
+while the maximum is **4 082** against **10 126**.
+
+**What was kept, and what was NOT claimed.** The diagnostic write moved to a
+dedicated writer thread at `LATCH_SLOG_WRITER_PRIO` = 40, handing off
+through a lock-free SPSC ring (no mutex on the safety core: a priority-40
+writer holding one is a priority-inversion hazard for a priority-63
+decision thread). The writer reads its own priority back and refuses to
+write if it is not SCHED_FIFO 40; `latch_slog_init()` waits for that
+verdict **sleeping**, never spinning. The drop counter is public, because a
+silent drop is a lie. The measured cost is **+4 KB** of `latchd` in the IFS
+(`0x14000` → `0x15000`), inside this tree's own 2 MB stop-limit.
+
+**The off-core writer is kept because a bounded write on the safety core is
+still a write on it — and it is NOT claimed to have fixed the regression.**
+Run B is the tree *with* the off-core writer, and it fails the way run A
+fails without any `slog2` module at all.
+
+**The capture stays blocked, and the archive stays honest.** All three
+captures above were quarantined by the capture tool and refused publication;
+the good archive was not replaced. This host cannot currently sustain the
+transport rate the 7-frame cover needs, so a HEAD-SHA-bound capture will
+keep coming back starved until the machine is quiet (Chrome / ptyxis / gnome
+are the competing load; `MemAvailable` was ~6.0 GiB with ~667 MB of swap in
+use). **Until then the archive's existing canonical session remains the
+quotable evidence, and T1 is PARTIAL, not DONE.** The tree's fail-closed
+behaviour in the meantime is CORRECT: the 2 ms dead-man fired, the
+supervisor retracted `theta` to home, re-based the sequence baseline, and
+turned the guest's later frames into spurious RATE vetoes.
+
+**The record.** The archive's own generated record of the experiment is
+`docs/evidence/resolution/07-slog2-blame-is-the-host.txt`; it carries the
+three images' digests as its own input. The corrected matrix is in
+`AGENTS.md` §4x, and the diagnosis now has **three** branches (HOST /
+DELIVERY-PATH / GUEST), because a two-case diagnosis sends the reader to
+the wrong tree.
+
+**The general lesson, and it is the one that cost the day: A CONTROL HAS TO
+CHANGE EXACTLY ONE VARIABLE.** The original matrix compared two tool
+revisions on two different days on a host whose state had moved, and read
+the host's state as the tree's property. A diagnosis that sends the reader
+to the wrong tree costs more than no diagnosis at all.
 
 ### P4 — H-R12 typed memory / `mlockall` / cross-process sharing
 

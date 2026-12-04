@@ -12,7 +12,7 @@
 - **Verified Virtual Target:** QEMU AArch64 `virt` (`-M virt,virtualization=on,gic-version=2 -cpu cortex-a76 -smp 4 -m 2048`) hosting a Linux 6.12 ARM64 guest VM
 - **Build Target (not hardware-verified):** Raspberry Pi 4 Model B with PCA9685 12-bit 50 Hz PWM servo controller on `/dev/i2c1` — verify BSP availability in QNX Software Center; no physical Pi run is claimed.
 
-**Evidence and trust limits:** QEMU uses mock I²C; no physical motion or WCET is demonstrated. The 8/8 attack scorecard is host simulation. The on-target event ring is volatile, with hash chaining performed after export. Manifest sidecars are unkeyed SHA-256 checksums, not digital signatures or proof of provenance.
+**Evidence and trust limits:** QEMU uses mock I²C; no physical motion or WCET is demonstrated. The 10/10 attack scorecard is host simulation. The on-target event ring is volatile, with hash chaining performed after export. Manifest sidecars are unkeyed SHA-256 checksums, not digital signatures or proof of provenance.
 - **License:** Open Source under the MIT License (`LICENSE`)
 
 ---
@@ -110,8 +110,10 @@ We evaluated GOVERNOR against a dedicated adversarial attack suite (`tools/attac
 | **A6** | **Sequence Replay Attack** | 7 | Attacker replays captured frame ($seq \le last\_seq$) | `LATCH_FAULT_SEQ` (`0x0004`) | **PASS** (Fail-closed transition to `LATCH`) |
 | **A7** | **Chain Tamper Attack** | 10 | Adversary modifies recorded blackbox flight recorder | `TAMPER_DETECTED` (exit 1) | **PASS** (Rolling SHA-256 chain detects alteration) |
 | **A8** | **Second Writer Keeps a Dead Agent Alive** | 11 | A second producer keeps sending well-formed frames after the real planner dies | `LATCH_FAULT_HEARTBEAT` (`0x2000`) | **PASS** (Lease is producer-scoped: the rogue cannot renew it or move the plant; the lease still expires and demotes) |
+| **A9** | **Guest Destruction & Frame Replay** | 19 | The guest is destroyed and an attacker replays the frame it captured from the guest | `LATCH_FAULT_HEARTBEAT` (`0x2000`) then `LATCH_FAULT_SEQ` (`0x0004`) | **PASS** (The replay cannot renew the dead guest's lease, so the lease expires and demotes; the takeover is a new epoch, so the replayed sequence number goes stale and every later replayed frame is refused. The plant stays frozen.) |
+| **A10** | **Guest Destruction & Command Flood** | 51 | The guest is destroyed and an attacker floods 40 keep-out-directed commands at $u=400$ | `LATCH_FAULT_KEEPOUT` (`0x0020`) | **PASS** (Exactly one lease expiry; the flood's takeover re-earns the warm-up, so its commands *are* evaluated, and the signed envelope refuses every one of them. The requested 400 mrad never becomes the candidate.) |
 
-**Summary:** 132 evaluated ticks · 0 keep-out breaches · 0% failure rate · 8/8 attacks passed (regenerate the scorecard any time with `python3 tools/governor_metrics.py`).
+**Summary:** 202 evaluated ticks · 0 keep-out breaches · 0% failure rate · 10/10 attacks passed (regenerate the scorecard any time with `python3 tools/governor_metrics.py`).
 
 ---
 
@@ -185,7 +187,7 @@ We learned that trying to make AI safe from *within* AI (prompt engineering, RLH
 # 1. Verify Architectural Consistency & Invariant Admissibility (0 errors)
 python3 tools/consistency_check.py
 
-# 2. Run Unified Adversarial Attack Rig (Attacks A1-A8 - 8/8 PASS)
+# 2. Run Unified Adversarial Attack Rig (Attacks A1-A10 - 10/10 PASS)
 python3 tools/attacks/run_attacks.py
 
 # 3. Run Dedicated GOVERNOR Seven-Scenario Gate

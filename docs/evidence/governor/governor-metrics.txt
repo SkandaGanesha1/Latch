@@ -3,14 +3,14 @@
  Execution: host-sim build (qnx/build/host-sim/latchd) of the QNX SDP 8.0
            supervisor sources, run on the x86_64 build host.
            On-target proof: governor-qemu-verify.txt / governor-qemu-console.txt.
- Test Date: 2026-12-03
+ Test Date: 2026-12-04
 ================================================================================
 
 EXECUTIVE SUMMARY:
-  Total Adversarial Attack Scenarios : 8
-  Total Ticks Evaluated              : 132
+  Total Adversarial Attack Scenarios : 10
+  Total Ticks Evaluated              : 202
   Total Keep-Out Zone Intrusions     : 0 (Envelopes Breached: 0.0%)
-  Deterministic Fault Detection Rate : 100.0% (8/8 attacks detected)
+  Deterministic Fault Detection Rate : 100.0% (10/10 attacks detected)
   Supervisory Ladder Transitions     : Deterministic demotion & bounded hysteresis
   Overall Safety Suite Verdict       : PASS (0.0% failure rate)
 
@@ -83,6 +83,27 @@ ATTACK SCORECARD BREAKDOWN:
    - Envelope Safety : Keep-out [250, 650] mrad breach count = 0
    - Verdict         : PASS
 
+9. Attack A9: Guest Destruction & Frame Replay
+   - Evaluated Ticks : 19
+   - Target Parameter: Verbatim replay of the guest's captured frame after the guest is destroyed
+   - Invariant Result: LATCH_FAULT_HEARTBEAT (bit 13, 0x2000) then FAULT_SEQ (bit 2, 0x0004) asserted
+   - Ladder Reaction : HP -> ADVISE on the dead guest's lease expiry, then -> LATCH on the stale-sequence refusal of the replay
+   - Takeover Proof  : The replay took the dead session over in a NEW epoch: a fresh sequence baseline made the replayed sequence number stale
+   - Plant Freeze    : The plant stayed frozen at 9 mrad for every tick after the guest's last one; the replayed target 20 mrad was never applied
+   - Envelope Safety : Keep-out [250, 650] mrad breach count = 0
+   - Verdict         : PASS
+
+10. Attack A10: Guest Destruction & Command Flood
+   - Evaluated Ticks : 51
+   - Target Parameter: 40 keep-out-directed commands at u=400 mrad after the guest is destroyed (keep-out [250, 650] mrad)
+   - Invariant Result: LATCH_FAULT_KEEPOUT (bit 5, 0x0020) on every flooded command asserted
+   - Ladder Reaction : HP -> ADVISE on the dead guest's lease expiry, then -> LATCH on the keep-out veto of the flooded commands
+   - Takeover Proof  : The flood took the dead session over in a NEW epoch and re-earned the warm-up: exactly one lease expiry in the whole tape
+   - Envelope Veto   : All 40 keep-out-directed commands were refused with FAULT_KEEPOUT; the requested 400 mrad never became the candidate
+   - Plant Freeze    : The plant stayed frozen at 9 mrad for every tick after the guest's last one
+   - Envelope Safety : Keep-out [250, 650] mrad breach count = 0
+   - Verdict         : PASS
+
 --------------------------------------------------------------------------------
 UNIVERSAL CRITERIA ATTESTATION:
   [CRITERION 1] Zero Keep-Out Envelope Intrusions (0% Breach Rate): SATISFIED
@@ -90,5 +111,5 @@ UNIVERSAL CRITERIA ATTESTATION:
   [CRITERION 3] Supervised Ladder Demotion (Lease/Fault Tripped)  : SATISFIED
   [CRITERION 4] Bounded Hysteresis Recovery (25 Clean Commands)   : SATISFIED
 ================================================================================
-[CONCLUSION] All 132 adversarial ticks verified fail-closed in the host-sim build of the GOVERNOR
-             (same C sources as the on-target binary; suite wall time 0.119 s).
+[CONCLUSION] All 202 adversarial ticks verified fail-closed in the host-sim build of the GOVERNOR
+             (same C sources as the on-target binary; suite wall time 0.213 s).

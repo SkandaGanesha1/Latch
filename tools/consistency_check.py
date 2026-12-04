@@ -963,6 +963,25 @@ def _c_inline_func_body(src: str, name: str):
     return None
 
 
+# THE ONE FUNCTION-DEFINITION PATTERN.
+#
+# A gate that finds a function has to find a DEFINITION and not a CALL, or
+# it reads a call site's arguments as a body.  The anchor is a LINE that
+# starts with the return type, and the definition has to END with `{`, so
+# a call -- which ends with `;` -- cannot match.
+#
+# THE RETURN TYPE MAY BE MORE THAN ONE WORD.  `unsigned long foo(void)` is
+# as much a definition as `void foo(void)`, and a pattern that accepted
+# only one word could not see the first -- which is how a gate ends up
+# reporting "the header's declaration is a promise with no
+# implementation" about a function that is right there.
+_C_FUNCTION_DEF_RE = (
+    r"(?m)^[ \t]*(?:static[ \t]+)?(?:const[ \t]+)?"
+    r"(?:[A-Za-z_][A-Za-z0-9_]*[ \t\*]+)+"
+    r"([A-Za-z_][A-Za-z0-9_]*)[ \t]*\([^;{]*\)[ \t\r\n]*\{"
+)
+
+
 def _c_function_body(src: str, name: str):
     """Return the text of one C function's BODY, or None.
 
@@ -973,24 +992,22 @@ def _c_function_body(src: str, name: str):
     The body is returned WITHOUT the enclosing braces, so a caller can
     match statements inside it without matching the function's own block.
     """
-    m = re.search(r"(?m)^[ \t]*(?:static[ \t]+)?(?:const[ \t]+)?"
-                  r"[A-Za-z_][A-Za-z0-9_]*[ \t\*]+"
-                  + re.escape(name) + r"[ \t]*\([^;{]*\)[ \t\r\n]*\{",
-                  src)
-    if not m:
+    for m in re.finditer(_C_FUNCTION_DEF_RE, src):
+        if m.group(1) != name:
+            continue
+        i = src.index("{", m.start())
+        depth = 0
+        j = i
+        n = len(src)
+        while j < n:
+            if src[j] == "{":
+                depth += 1
+            elif src[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    return src[i + 1:j]
+            j += 1
         return None
-    i = src.index("{", m.start())
-    depth = 0
-    j = i
-    n = len(src)
-    while j < n:
-        if src[j] == "{":
-            depth += 1
-        elif src[j] == "}":
-            depth -= 1
-            if depth == 0:
-                return src[i + 1:j]
-        j += 1
     return None
 
 
@@ -1025,6 +1042,114 @@ def _c_block_after(src: str, marker: str):
                 return src[i + 1:j]
         j += 1
     return None
+
+
+def _c_select_branches(src: str, defined):
+    """Return the C code that is ACTIVE under a given set of macros.
+
+    A source file that carries both a target half and a host half is TWO
+    programs, and a gate that reads the file as one program reasons about a
+    program that does not exist.  This helper keeps the lines that the
+    preprocessor would keep, and drops the ones it would drop, so the gate
+    can ask "what does the TARGET build contain?" -- which is the question
+    that matters for anything that only runs on the target.
+
+    `defined` is the set of macros that ARE defined.  `#ifdef NAME` and
+    `#ifndef NAME` are evaluated exactly.  An `#if` / `#elif` whose
+    expression the helper cannot evaluate is treated as INACTIVE and is
+    REPORTED, because a branch the gate cannot read is a branch the gate
+    cannot check -- and a gate that silently ignores it is a gate with a
+    hole in it.
+
+    The returned text keeps the directives as blank lines, so a caller can
+    still count them.
+    """
+    out = []
+    # Each frame is [active, taken, parent_active].
+    stack = []
+    unevaluated = []
+
+    for line in src.splitlines():
+        m = re.match(r"^\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)$",
+                     line)
+        if not m:
+            if all(f[0] for f in stack):
+                out.append(line)
+            else:
+                out.append("")
+            continue
+
+        kind = m.group(1)
+        rest = m.group(2).strip()
+
+        if kind == "ifdef":
+            parent = all(f[0] for f in stack)
+            val = rest.split()[0] if rest.split() else ""
+            active = parent and (val in defined)
+            stack.append([active, active, parent])
+        elif kind == "ifndef":
+            parent = all(f[0] for f in stack)
+            val = rest.split()[0] if rest.split() else ""
+            active = parent and (val not in defined)
+            stack.append([active, active, parent])
+        elif kind == "if":
+            parent = all(f[0] for f in stack)
+            unevaluated.append(rest)
+            stack.append([False, False, parent])
+        elif kind == "elif":
+            if not stack:
+                continue
+            frame = stack[-1]
+            parent = frame[2]
+            unevaluated.append(rest)
+            frame[0] = False
+            frame[1] = False
+        elif kind == "else":
+            if not stack:
+                continue
+            frame = stack[-1]
+            frame[0] = frame[2] and not frame[1]
+            frame[1] = True
+        elif kind == "endif":
+            if stack:
+                stack.pop()
+
+    return "\n".join(out), unevaluated
+
+
+def _c_reachable_functions(src: str, roots):
+    """Return the set of functions REACHABLE from `roots`, within `src`.
+
+    The reachability is a direct call graph over the functions `src`
+    defines: a function is reachable if some reachable function CALLS it.
+
+    The question this answers is "can the safety core reach the write?",
+    and the answer has to be about the CALL GRAPH rather than about a
+    string: a module that offers an event to a ring and a module that
+    writes the line itself look identical to a grep and are opposites to
+    each other.
+    """
+    defined = {}
+    for m in re.finditer(_C_FUNCTION_DEF_RE, src):
+        name = m.group(1)
+        if name in defined:
+            continue
+        body = _c_function_body(src, name)
+        if body is not None:
+            defined[name] = body
+
+    seen = set()
+    frontier = [r for r in roots if r in defined]
+    while frontier:
+        name = frontier.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        body = defined.get(name, "")
+        for call in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", body):
+            if call in defined and call not in seen:
+                frontier.append(call)
+    return seen
 
 
 def _join_continuations(text):
@@ -9259,6 +9384,370 @@ def verify_the_shipped_set_is_the_git_set():
                "not a weaker one.")
 
 
+def _quarantine_family_stamps(failed_dir):
+    """The timestamped families under a quarantine directory, with their files.
+
+    A FAMILY is one capture: the files that share a `YYYYMMDD-HHMMSS` stamp.
+    The family -- not the file -- is the unit of judgement, because a
+    capture's verdict is a property of the SESSION, and the session's
+    counters live in ONE file of the family while the verifier's verdict
+    lives in another.
+    """
+    families = {}
+    if not os.path.isdir(failed_dir):
+        return families
+    for fn in sorted(os.listdir(failed_dir)):
+        m = re.match(r"^(\d{8}-\d{6})-", fn)
+        if m:
+            families.setdefault(m.group(1), []).append(fn)
+    return families
+
+
+def _quarantine_family_verdict(failed_dir, ts, cap_q, expected):
+    """Did the CAPTURE that produced this family PASS?
+
+    Returns "PASSED", "FAILED" or "UNDECIDED".
+
+    THE CAPTURE'S VERDICT IS NOT THE VERIFIER'S VERDICT.  The verifier
+    (`latch_verify`) checks the SUPERVISOR's invariants, on the verifier's
+    OWN frames; the capture checks the SESSION's signature -- the guest's
+    designed frame count, wire-fault count and envelope-veto count.  A
+    starved session carries `VERIFY_RC=0` AND a signature that does not
+    match, so any rule that uses the verifier's verdict as a proxy for the
+    capture's verdict fires on every legitimate quarantine.
+
+    The verdict is therefore DERIVED: the family's own status report is
+    read with the capture tool's OWN parser and compared with the guest
+    policy's OWN designed signature.  A family with no readable status
+    report is UNDECIDED -- not PASSED and not FAILED -- because "the
+    report does not carry this counter" and "the counter is zero" are
+    different facts.
+    """
+    status_path = os.path.join(failed_dir, ts + "-status.txt")
+    if not os.path.isfile(status_path):
+        return "UNDECIDED"
+    with io.open(status_path, encoding="utf-8", errors="replace") as f:
+        st = f.read()
+    return cap_q.quarantine_verdict(st, expected)
+
+
+def _quarantine_family_claims_passing_verification(failed_dir, ts, files):
+    """Does any non-sidecar file of this family report `VERIFY_RC=0`?
+
+    This is the FALLBACK signal, and it only means something for a family
+    whose capture verdict could not be decided at all.  For a decided
+    family it is the wrong question: a starved session legitimately
+    carries a passing verifier verdict AND a failing session signature.
+    """
+    for fn in files:
+        if fn.endswith(".sha256"):
+            continue
+        path = os.path.join(failed_dir, fn)
+        if not os.path.isfile(path):
+            continue
+        with io.open(path, encoding="utf-8", errors="replace") as f:
+            txt = f.read()
+        if re.search(r"VERIFY_RC=0", txt):
+            return fn
+    return None
+
+
+def _quarantine_family_fallback(failed_dir, ts, files, verdict):
+    """The file that trips the `VERIFY_RC=0` fallback, or None.
+
+    THE FALLBACK ONLY APPLIES TO A FAMILY WHOSE VERDICT COULD NOT BE
+    DECIDED.  This is the whole correction, and it is one line:
+
+    a DECIDED family -- a family whose session signature says FAILED --
+    is a legitimate quarantine, whatever its verifier said.  A starved
+    session carries `VERIFY_RC=0` AND a signature that does not match,
+    because the verifier checks the SUPERVISOR's invariants and the
+    capture checks the SESSION's meaning.  The old rule asked the
+    verifier's question of every family, so it fired on every legitimate
+    quarantine of a starved session and turned the archive red each time
+    the capture tool correctly refused to publish.
+    """
+    if verdict != "UNDECIDED":
+        return None
+    return _quarantine_family_claims_passing_verification(failed_dir, ts, files)
+
+
+def _quarantine_family_problem(failed_dir, ts, files, cap_q, expected):
+    """The problem with a quarantined family, or None if it is correctly held.
+
+    THE GATE'S OWN DECISION, AS A FUNCTION, so that it can be proved
+    non-vacuous.  A decision that lives inline in a gate body cannot be
+    exercised against a synthetic family, and a rule that can only be
+    exercised by an archive that happens to be in the wrong state is a
+    rule nobody can prove.
+    """
+    verdict = _quarantine_family_verdict(failed_dir, ts, cap_q, expected)
+    if verdict == "PASSED":
+        return ("is a PASSING capture -- the session's signature is %s, "
+                "which IS the guest policy's designed signature -- so a "
+                "passing capture must not be quarantined as a failure. "
+                "Delete the family, or fix the capture that produced it."
+                % ", ".join("%s=%s" % (k, expected[k]) for k in sorted(expected)))
+    if verdict == "UNDECIDED":
+        offender = _quarantine_family_fallback(failed_dir, ts, files, verdict)
+        if offender:
+            return ("reports VERIFY_RC=0 in %s, and its family's session "
+                    "signature could not be decided (no readable status "
+                    "report), so it cannot be shown to be a FAILED capture "
+                    "-- a passing capture must not be quarantined as a "
+                    "failure." % offender)
+    return None
+
+
+def _quarantine_banner_problems(dirpath, marker):
+    """The withdrawal-banner problems in a quarantined family, as a list.
+
+    Returns a list of human-readable problem strings; an EMPTY list means
+    the family is correctly marked.
+
+    TWO RULES, AND THEY POINT IN OPPOSITE DIRECTIONS:
+
+      * an ARTEFACT must carry the marker in its own first 12 lines -- a
+        quarantined artefact that can be opened on its own reads like a
+        live measurement, and the withdrawal notice has to be IN it;
+      * a SIDECAR must NOT carry it -- a `.sha256` sidecar is METADATA
+        about an artefact (a digest of it), and a withdrawal notice is
+        not a digest.  A sidecar that carries the banner no longer hashes
+        the artefact it names, so the archive's own integrity story
+        breaks on the very file that is supposed to carry it.
+    """
+    problems = []
+    if not os.path.isdir(dirpath):
+        return ["the family directory %s does not exist" % dirpath]
+    for fn in sorted(os.listdir(dirpath)):
+        path = os.path.join(dirpath, fn)
+        if not os.path.isfile(path):
+            continue
+        with io.open(path, encoding="utf-8", errors="replace") as f:
+            body = f.read()
+        if fn.endswith(".sha256"):
+            if marker in body:
+                problems.append(
+                    "the SIDECAR %s carries the withdrawal banner, so it no "
+                    "longer hashes the artefact it names -- a sidecar is "
+                    "metadata about an artefact, and a withdrawal notice is "
+                    "not a digest." % fn)
+            continue
+        head = "\n".join(body.splitlines()[:12])
+        if marker not in head:
+            problems.append(
+                "the artefact %s does not carry the withdrawal banner in its "
+                "first 12 lines -- a quarantined artefact that can be opened "
+                "on its own reads like a live measurement." % fn)
+    return problems
+
+
+def _verify_the_quarantine_rule_is_non_vacuous(cap_q, expected):
+    """Prove that the quarantine rule can FAIL, on a tree with no quarantine.
+
+    A gate that cannot fail is a gate that proves nothing, and this rule
+    has to be provable on a tree that carries NO quarantined family --
+    which is the normal state of a healthy archive.  So the rule builds
+    synthetic families in a scratch directory and asks its OWN helpers
+    about them:
+
+      * a family whose status report carries the guest policy's designed
+        signature must be judged PASSED -- so the gate's "a passing capture
+        must not be quarantined" branch can fire;
+      * a family whose status report differs in exactly ONE counter must
+        be judged FAILED -- so the gate accepts a legitimate quarantine of
+        a starved session;
+      * a family with NO readable status report must be judged UNDECIDED
+        -- so the `VERIFY_RC=0` fallback applies to it.
+
+    THE FALLBACK IS PROVED IN BOTH DIRECTIONS, because the old rule's
+    defect was exactly that it fired on the wrong side of that boundary:
+
+      * a DECIDED family (FAILED by signature) that ALSO carries
+        `VERIFY_RC=0` -- which is what a starved session really looks
+        like -- must NOT trip the fallback, and the GATE'S OWN DECISION
+        must return no problem for it;
+      * an UNDECIDED family that carries `VERIFY_RC=0` MUST trip it, and
+        the GATE'S OWN DECISION must report a problem for it.
+
+    THE BANNER RULE IS PROVED IN BOTH DIRECTIONS TOO: a correctly
+    stamped family must raise no problem, a family whose artefact is not
+    stamped must raise one, and a family whose SIDECAR is stamped must
+    raise one -- because a sidecar that carries the withdrawal banner no
+    longer hashes the artefact it names.
+
+    The probes are built from the guest policy's OWN signature, so they
+    move with the guest and cannot rot into a stale expectation.
+    """
+    _scratch_q = tempfile.mkdtemp(prefix="latch-quarantine-probe-")
+    try:
+        def _write_probe(name, body):
+            with io.open(os.path.join(_scratch_q, name), "w",
+                         encoding="utf-8") as f:
+                f.write(body)
+
+        _probe_pass = dict(expected)
+        _probe_fail = dict(expected)
+        _probe_fail["envelope_vetoes"] = _probe_fail["envelope_vetoes"] + 1
+
+        # (1) a family whose signature is the designed one.
+        _write_probe("20200101-000000-status.txt",
+                     cap_q.synthetic_status_text(_probe_pass))
+        _write_probe("20200101-000000-verify.txt", "VERIFY_RC=0\n")
+        v = _quarantine_family_verdict(_scratch_q, "20200101-000000",
+                                       cap_q, expected)
+        if v != "PASSED":
+            fail("the quarantine rule's own probe did NOT classify a "
+                 "family carrying the guest policy's designed signature "
+                 "as a PASSED capture (it said %s) -- so the rule cannot "
+                 "catch a good capture that was quarantined, which is the "
+                 "whole point of it." % v)
+        if _quarantine_family_claims_passing_verification(
+                _scratch_q, "20200101-000000",
+                _quarantine_family_stamps(_scratch_q)["20200101-000000"]
+        ) is None:
+            fail("the quarantine rule's own probe did NOT find the "
+                 "`VERIFY_RC=0` in its synthetic family -- so the "
+                 "fallback signal the rule reads is not being read.")
+        # ...and the GATE'S OWN DECISION must report a problem for it.
+        if _quarantine_family_problem(
+                _scratch_q, "20200101-000000",
+                _quarantine_family_stamps(_scratch_q)["20200101-000000"],
+                cap_q, expected) is None:
+            fail("the quarantine rule's own probe did NOT report a problem "
+                 "for a family carrying the guest policy's designed "
+                 "signature -- so the gate would accept a PASSING capture "
+                 "that was quarantined as a failure.")
+
+        # (2) a DECIDED family that ALSO carries `VERIFY_RC=0` -- a
+        #     starved session, which is what the tool really quarantines.
+        _write_probe("20200101-000001-status.txt",
+                     cap_q.synthetic_status_text(_probe_fail))
+        _write_probe("20200101-000001-verify.txt", "VERIFY_RC=0\n")
+        v = _quarantine_family_verdict(_scratch_q, "20200101-000001",
+                                       cap_q, expected)
+        if v != "FAILED":
+            fail("the quarantine rule's own probe did NOT classify a "
+                 "family whose envelope-veto count differs from the "
+                 "designed one as a FAILED capture (it said %s) -- so the "
+                 "rule would reject a legitimate quarantine of a starved "
+                 "session." % v)
+        # THE DECIDED FAMILY MUST NOT TRIP THE FALLBACK.  This is the
+        # direction the OLD rule got wrong, and it is the direction that
+        # matters: the old rule fired here, on every legitimate
+        # quarantine, and turned the archive red each time the capture
+        # tool correctly refused to publish a starved session.
+        _files_1 = _quarantine_family_stamps(_scratch_q)["20200101-000001"]
+        if _quarantine_family_fallback(_scratch_q, "20200101-000001",
+                                       _files_1, "FAILED") is not None:
+            fail("the quarantine rule's own probe DID trip the "
+                 "`VERIFY_RC=0` fallback for a DECIDED family -- so the "
+                 "rule fires on the correct behaviour, which is exactly "
+                 "the defect the old rule had.")
+        if _quarantine_family_problem(_scratch_q, "20200101-000001",
+                                      _files_1, cap_q, expected) is not None:
+            fail("the quarantine rule's own probe DID report a problem for "
+                 "a DECIDED family that carries `VERIFY_RC=0` -- so the "
+                 "gate would reject a legitimate quarantine of a starved "
+                 "session.")
+
+        # (3) an UNDECIDED family -- no readable status report.
+        _write_probe("20200101-000002-verify.txt", "VERIFY_RC=0\n")
+        v = _quarantine_family_verdict(_scratch_q, "20200101-000002",
+                                       cap_q, expected)
+        if v != "UNDECIDED":
+            fail("the quarantine rule's own probe did NOT classify a "
+                 "family with no readable status report as UNDECIDED (it "
+                 "said %s) -- so a report that says nothing would be read "
+                 "as a measurement." % v)
+        _files_2 = _quarantine_family_stamps(_scratch_q)["20200101-000002"]
+        if _quarantine_family_claims_passing_verification(
+                _scratch_q, "20200101-000002", _files_2) is None:
+            fail("the quarantine rule's own probe did NOT find the "
+                 "`VERIFY_RC=0` in its UNDECIDED synthetic family -- so "
+                 "the fallback cannot fire on the case it exists for.")
+        if _quarantine_family_fallback(_scratch_q, "20200101-000002",
+                                       _files_2, "UNDECIDED") is None:
+            fail("the quarantine rule's own probe did NOT trip the "
+                 "`VERIFY_RC=0` fallback for an UNDECIDED family -- so the "
+                 "fallback cannot fire on the case it exists for.")
+        if _quarantine_family_problem(_scratch_q, "20200101-000002",
+                                      _files_2, cap_q, expected) is None:
+            fail("the quarantine rule's own probe did NOT report a problem "
+                 "for an UNDECIDED family that claims `VERIFY_RC=0` -- so "
+                 "the gate would accept a family it cannot show to be a "
+                 "FAILED capture.")
+
+        # (4) THE COUNTER PARSER DISTINGUISHES "MISSING" FROM "ZERO".
+        #
+        # The family-level probes above prove the RULE; this one proves
+        # the PARSER.  A status report that carries SOME of the counters
+        # is not a measurement of the others, and a report that says
+        # nothing must never be read as a measurement of zero.  Without
+        # this, a report that omitted a counter would compare `None`
+        # against the designed value, fail the comparison, and be called a
+        # FAILED capture -- so a family with an unreadable status report
+        # would be excused by the signature instead of falling through to
+        # the fallback.
+        _probe_unknown = "Proposals Received : %d\n" % expected["proposals"]
+        if cap_q.quarantine_verdict(_probe_unknown, expected) != "UNDECIDED":
+            fail("the quarantine rule's own probe did NOT classify a report "
+                 "that is missing counters as UNDECIDED -- so a report that "
+                 "says nothing would be read as a measurement.")
+
+        # (5) THE BANNER RULE, IN BOTH DIRECTIONS.
+        #
+        # A correctly stamped family raises no problem; a family whose
+        # artefact is not stamped raises one; and a family whose SIDECAR
+        # is stamped raises one -- because a sidecar that carries the
+        # withdrawal banner no longer hashes the artefact it names, which
+        # breaks the archive's own integrity story on the very file that
+        # is supposed to carry it.
+        _banner_dir = os.path.join(_scratch_q, "banner")
+        os.makedirs(_banner_dir, exist_ok=True)
+        _banner_ok = os.path.join(_banner_dir, "ok")
+        _banner_bad = os.path.join(_banner_dir, "bad")
+        _banner_sidecar = os.path.join(_banner_dir, "sidecar")
+        for d in (_banner_ok, _banner_bad, _banner_sidecar):
+            os.makedirs(d, exist_ok=True)
+            with io.open(os.path.join(d, "family-status.txt"), "w",
+                         encoding="utf-8") as f:
+                f.write(QUARANTINE_BANNER_MARKER + "\n\nProposals Received : 1\n")
+            with io.open(os.path.join(d, "family-status.txt.sha256"), "w",
+                         encoding="utf-8") as f:
+                f.write("deadbeef  family-status.txt\n")
+        if _quarantine_banner_problems(_banner_ok,
+                                       QUARANTINE_BANNER_MARKER):
+            fail("the quarantine banner rule's own probe DID report a "
+                 "problem for a correctly stamped family: %s -- so the "
+                 "rule would fire on the producer's own correct output."
+                 % "; ".join(_quarantine_banner_problems(
+                     _banner_ok, QUARANTINE_BANNER_MARKER)))
+        # An artefact with NO banner.
+        with io.open(os.path.join(_banner_bad, "family-status.txt"), "w",
+                     encoding="utf-8") as f:
+            f.write("Proposals Received : 1\n")
+        if not _quarantine_banner_problems(_banner_bad,
+                                           QUARANTINE_BANNER_MARKER):
+            fail("the quarantine banner rule's own probe did NOT report a "
+                 "problem for an artefact that carries no withdrawal banner "
+                 "-- so a quarantined artefact that reads like a live "
+                 "measurement would pass.")
+        # A SIDECAR that carries the banner.
+        with io.open(os.path.join(_banner_sidecar,
+                                  "family-status.txt.sha256"), "w",
+                     encoding="utf-8") as f:
+            f.write(QUARANTINE_BANNER_MARKER + "\ndeadbeef  family-status.txt\n")
+        if not _quarantine_banner_problems(_banner_sidecar,
+                                           QUARANTINE_BANNER_MARKER):
+            fail("the quarantine banner rule's own probe did NOT report a "
+                 "problem for a SIDECAR that carries the withdrawal banner "
+                 "-- so a sidecar that no longer hashes the artefact it "
+                 "names would pass.")
+    finally:
+        shutil.rmtree(_scratch_q, ignore_errors=True)
+
+
 def verify_evidence_archive():
     """The committed evidence archive must exist and must still say what it says.
 
@@ -9557,13 +10046,123 @@ def verify_evidence_archive():
              % (len(families), ", ".join(sorted(families))))
 
     failed_dir = os.path.join(on_target_dir, "FAILED")
+
+    try:
+        sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+        import capture_evidence as _cap_q
+        _expected_q = _cap_q.guest_expected_signature()
+    except Exception as exc:
+        fail("the guest policy's designed signature could not be derived "
+             "(%s), so a quarantined capture cannot be checked against "
+             "what the guest is supposed to produce." % exc)
+        raise
+
+
+    # A QUARANTINED FAMILY MUST BE A FAMILY WHOSE CAPTURE FAILED.
+    #
+    # THE OLD RULE WAS WRONG, AND IT WAS WRONG IN THE DIRECTION THAT
+    # MAKES A GATE USELESS.  It read "no file under FAILED/ may report
+    # VERIFY_RC=0", on the reasoning that a passing capture must not be
+    # quarantined as a failure.  But it used the VERIFIER's verdict as
+    # a proxy for the CAPTURE's verdict, and the capture tool says in
+    # its own source that the proxy is invalid: "A PASSING VERIFICATION
+    # IS NOT THE SAME AS A MEANINGFUL SESSION.  The verifier checks the
+    # supervisor's invariants, and it passes on a session in which the
+    # supervisor failed closed early and vetoed most of the guest's
+    # frames."
+    #
+    # So the old rule fired on EVERY legitimate quarantine of a starved
+    # session -- the five verifier invariants passed, the session's
+    # signature did not -- and it turned the archive RED every time the
+    # capture tool correctly REFUSED to publish.  A gate that fires on
+    # the correct behaviour has to be turned off, and then it is not a
+    # gate at all.
+    #
+    # THE CAPTURE'S VERDICT IS DERIVED, NOT PARSED OUT OF A STRING.
+    # It is the family's own session signature -- the guest's designed
+    # frame count, wire-fault count and envelope-veto count -- read with
+    # the capture tool's OWN parser and compared with the guest policy's
+    # OWN designed signature.  A family whose signature MATCHES was a
+    # good capture and must not be quarantined.  A family whose
+    # signature does NOT match is exactly what belongs under FAILED/.
+    #
+    # The `VERIFY_RC=0` fallback is KEPT for the case the signature
+    # cannot be decided (no readable status report in the family):
+    # there the capture's verdict is UNKNOWN, and an unknown verdict
+    # cannot be used to excuse a family that claims to have passed.
     if os.path.isdir(failed_dir):
-        for fn in sorted(os.listdir(failed_dir)):
-            with io.open(os.path.join(failed_dir, fn), encoding="utf-8", errors="replace") as f:
-                txt = f.read()
-            if re.search(r"VERIFY_RC=0", txt):
-                fail("docs/evidence/on-target/FAILED/%s reports VERIFY_RC=0 -- a "
-                     "passing capture must not be quarantined as a failure." % fn)
+        for ts, files in sorted(_quarantine_family_stamps(failed_dir).items()):
+            _problem = _quarantine_family_problem(failed_dir, ts, files,
+                                                  _cap_q, _expected_q)
+            if _problem:
+                fail("docs/evidence/on-target/FAILED/%s %s" % (ts, _problem))
+
+    # --- THE RULE IS PROVED NON-VACUOUS --------------------------
+    #
+    # The proof runs whether or not the archive carries a quarantined
+    # family, so it lives in its own function and is called HERE, not
+    # from inside the `if` above.  A proof that only runs when the
+    # thing it is proving is present is not a proof.
+    _verify_the_quarantine_rule_is_non_vacuous(_cap_q, _expected_q)
+
+    # --- THE PRODUCER STAMPS THE BANNER, AND THE TWO HOMES AGREE ----
+    #
+    # There are TWO quarantine homes -- `docs/evidence/quarantine/` (withdrawn
+    # artefacts, retired by hand) and `docs/evidence/on-target/FAILED/` (a
+    # capture the tool itself refused to publish) -- and they must spell the
+    # marker the SAME way, because a reader who finds one artefact from each
+    # has to be able to act on the same rule.
+    #
+    # The banner is asserted HERE, on the PRODUCER, because the producer is
+    # what writes it: `tools/capture_evidence.py`'s `_quarantine()` stamps
+    # the marker into the artefact's OWN first lines.  A rule that only
+    # checked the ARCHIVE would be vacuous on a healthy tree (there is no
+    # quarantined family), and a rule that only checked the producer's
+    # SOURCE would not notice a producer that stopped stamping.
+    #
+    # So the gate does BOTH: the two constants must agree, and the
+    # producer's OWN `_quarantine()` is CALLED on a scratch directory and
+    # the result is inspected.
+    _cap_banner = getattr(_cap_q, "QUARANTINE_BANNER", None)
+    if not _cap_banner:
+        fail("tools/capture_evidence.py does not define QUARANTINE_BANNER, so "
+             "the producer that quarantines a capture cannot say, in the "
+             "artefact's own first lines, that the artefact is not evidence.")
+    if _cap_banner != QUARANTINE_BANNER_MARKER:
+        fail("the two quarantine homes spell the withdrawal marker "
+             "differently: tools/capture_evidence.py says %r and this gate "
+             "says %r.  A reader who finds one artefact from each home has "
+             "to be able to act on the same rule."
+             % (_cap_banner, QUARANTINE_BANNER_MARKER))
+
+    # The producer's OWN behaviour, on a scratch directory.
+    #
+    # The producer is CALLED -- not read -- so a producer that stopped
+    # stamping is caught here, on a tree whose archive carries no
+    # quarantined family at all.  The rule itself is
+    # `_quarantine_banner_problems()`, which the non-vacuity proof
+    # exercises in both directions.
+    _scratch_prod = tempfile.mkdtemp(prefix="latch-quarantine-producer-")
+    try:
+        _ts = "20200101-000000"
+        with io.open(os.path.join(_scratch_prod, _ts + "-status.txt"), "w",
+                     encoding="utf-8") as f:
+            f.write("Proposals Received : 1\n")
+        with io.open(os.path.join(_scratch_prod, _ts + "-status.txt.sha256"),
+                     "w", encoding="utf-8") as f:
+            f.write("deadbeef  %s-status.txt\n" % _ts)
+        _cap_q._quarantine(_scratch_prod, _ts, "the gate's own probe")
+        _banner_problems = _quarantine_banner_problems(
+            os.path.join(_scratch_prod, "FAILED"), QUARANTINE_BANNER_MARKER)
+        if _banner_problems:
+            fail("the producer that quarantines a capture did not mark the "
+                 "quarantined family correctly: %s.  A quarantined artefact "
+                 "that can be opened on its own reads like a live "
+                 "measurement, and a sidecar that carries the withdrawal "
+                 "banner no longer hashes the artefact it names."
+                 % "; ".join(_banner_problems))
+    finally:
+        shutil.rmtree(_scratch_prod, ignore_errors=True)
 
     # --- The README's quoted numbers must match the archive -------------
     # The README is hand-written, so its reproducibility card can drift from
@@ -15928,6 +16527,20 @@ def main():
     # See `verify_the_verifier_diagnoses_its_own_failure()`.
     verify_the_verifier_diagnoses_its_own_failure()
 
+    # 21b2. The diagnosis names WHICH of the THREE causes a session had.
+    #
+    # MEASURED 2026-12-04: a session whose worst decision latency was
+    # 1 453 696 ns -- INSIDE the signed 2 000 000 ns dead-man window -- and
+    # whose counters carried the retraction signature was reported as a
+    # GUEST defect.  It was not: the cause was the ENVIRONMENT -- the host's
+    # own timing -- as a CONTROL (the known-good tree built fresh and run
+    # through this tree's own capture tool) established by failing
+    # identically.  The archive already carries the sessions that show all
+    # three causes, so the gate reads them instead of constructing probes of
+    # its own.
+    # See `verify_the_starvation_diagnosis_names_the_cause()`.
+    verify_the_starvation_diagnosis_names_the_cause()
+
     # 21c. The DOCUMENT's claims match the TOOLS they name.
     #
     # The workflow plan claimed `fuzz` (300/300 fail-closed), which the
@@ -16070,6 +16683,18 @@ def main():
     # gap the code has quietly opened is caught as well.
     # See `verify_documented_gaps_are_stated()`.
     verify_documented_gaps_are_stated()
+
+    # 27. Every beat of the demo video maps to an ARCHIVED artefact.
+    #
+    # The video is filmed from `docs/DEMO_VIDEO_SCRIPT.md`, and two of its
+    # twelve beats had no archived transcript of their own -- the video
+    # showed output the archive did not contain, and the archive did not
+    # contain the output the video showed.  The capture tool now writes the
+    # verification chain, and this gate makes the beat -> artefact map
+    # MACHINE-CHECKED: the anchor in each map row has to occur in that
+    # artefact's bytes, and every line the script puts on screen has to be
+    # in it too.  See `verify_the_demo_beats_map_to_archived_artefacts()`.
+    verify_the_demo_beats_map_to_archived_artefacts()
 
     print("\n[SUCCESS] All architectural consistency checks PASSED with 0 "
           "errors.")
@@ -20228,7 +20853,409 @@ def verify_the_verifier_diagnoses_its_own_failure():
                "transcript goes through it, and the attribution is proved "
                "on BOTH sides of the signed dead-man window: a latency "
                "longer than the window is an ENVIRONMENT condition, and a "
-               "latency inside it is a real defect in the GUEST")
+               "latency inside it is a real defect in the GUEST.  The THIRD "
+               "case -- a latency inside the window on a session that "
+               "carries the retraction signature -- is proved separately, "
+               "against archived sessions.  See "
+               "`verify_the_starvation_diagnosis_names_the_cause()`.")
+
+
+# ---------------------------------------------------------------------------
+# THE DIAGNOSIS NAMES THE CAUSE, AND THE EVIDENCE IS AN ARCHIVED SESSION
+# ---------------------------------------------------------------------------
+#
+# MEASURED 2026-12-04: the supervisor's worst decision latency was
+# 1 453 696 ns -- INSIDE the signed 2 000 000 ns dead-man window -- and the
+# session still came back 84 / 8 / 74 instead of the designed 84 / 12 / 7.
+# The diagnosis had TWO cases, and the second one read "inside the window"
+# as "the guest is at fault".  It was not: the cause was the ENVIRONMENT --
+# the host's own timing -- and it was established by a CONTROL rather than by
+# a diagnosis.  On 2026-12-04 the known-good tree `dce5514` was built fresh
+# and run through this tree's OWN capture tool on this host: it failed with
+# the IDENTICAL signature (84 / 8 / 74, proposal-backlog peak 3), so
+# neither the guest policy nor the supervisor's tree was the cause.  The
+# AGENTS.md 4x matrix that blamed the supervisor's `slog2` write was WRONG
+# and has been corrected; the record is
+# `docs/evidence/resolution/07-slog2-blame-is-the-host.txt`.  The A/B took a
+# whole day because the diagnosis was not trusted.  **A diagnosis that sends
+# the reader to the wrong tree costs more than no diagnosis at all.**
+#
+# So there are THREE cases now:
+#
+#   * THE HOST STARVED THE SUPERVISOR -- the worst decision latency is
+#     LONGER than the signed window, so the host did not run the
+#     supervisor's decision thread for a whole window.  A
+#     MEASUREMENT-ENVIRONMENT condition;
+#   * THE GUEST'S FRAMES DID NOT REACH THE SUPERVISOR IN TIME -- the latency
+#     stayed inside the window (so the host did NOT deschedule the
+#     supervisor's decision path beyond it) AND the session carries the
+#     RETRACTION signature: every frame arrived, the wire-fault count fell
+#     below the designed one, and the envelope-veto count rose above it.
+#     The supervisor failed closed and retracted the plant, so the guest's
+#     frames became spurious RATE vetoes.  The GUEST IS EXONERATED: the
+#     delay is between the guest's write and the supervisor's dequeue;
+#   * THE GUEST MISBEHAVED -- the latency stayed inside the window, the
+#     session does not carry the retraction signature, and the frames really
+#     did not arrive as the guest policy designs them.
+#
+# THE ORDER IS A DECISION, AND THE UPSTREAM CAUSE WINS.  A session can
+# carry BOTH the retraction signature AND a latency above the window: the
+# host starvation is what CAUSED the retraction, so naming the delivery
+# path would send the reader after the symptom.  The archive carries such a
+# session (`04-run3-no-guest-pacing.txt`), and it has to be named the HOST.
+#
+# THE EVIDENCE FOR EACH CASE IS AN ARCHIVED SESSION, NOT A CONSTRUCTED ONE.
+# The archive already carries the story: `02-run1-51-envelope-vetoes.txt` is
+# a session whose OWN text says the guest's pauses starved the supervisor
+# and that "every later frame becomes a spurious RATE veto", and whose
+# counters are 84 / 8 / 51 with a worst decision latency of 712 528 ns --
+# INSIDE the window.  The old two-case diagnosis blamed the GUEST for that
+# archived session.  A gate that constructs its own probes proves the
+# predicate against the gate's own imagination; a gate that reads the
+# archive proves it against what was MEASURED.  So the classes are DERIVED
+# by scanning the archive with the capture tool's OWN parser and the
+# SHIPPED predicate, and a class with no archived session is a FAILURE: the
+# branch would be unproved against real evidence.
+
+_HOST_STARVED_PREFIX = "THE HOST STARVED THE SUPERVISOR"
+_DELIVERY_LATE_PREFIX = "THE GUEST'S FRAMES DID NOT REACH THE SUPERVISOR"
+_GUEST_DEFECT_TEXT = "did not arrive as the guest policy designs them"
+
+
+def _archived_on_target_sessions():
+    """Every archived on-target session, with the counters and the latency.
+
+    The capture tool's OWN parser reads them, because a second parser is a
+    second opinion nobody cross-checked -- and this gate's verdict has to
+    agree with the capture's about what a session's counters were.
+    """
+    import capture_evidence as _ce
+    out = []
+    d = os.path.join(REPO_ROOT, "docs", "evidence", "on-target")
+    if not os.path.isdir(d):
+        return out
+    for fn in sorted(os.listdir(d)):
+        if not fn.endswith(".txt"):
+            continue
+        path = os.path.join(d, fn)
+        if not os.path.isfile(path):
+            continue
+        with io.open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        got = _ce.measured_session_signature(text)
+        if got.get("proposals") is None or got["proposals"] <= 0:
+            # A status poll taken BEFORE the guest booted reports zero
+            # proposals, and a session that received nothing is not a
+            # diagnosis probe.
+            continue
+        lat = _ce.supervisor_max_decision_latency_ns(text)
+        if lat is None:
+            continue
+        out.append({"name": fn, "text": text, "measured": got,
+                    "latency": lat})
+    return out
+
+
+def _rewrite_session_counters(text, proposals, wire_faults, envelope_vetoes):
+    """Rewrite the session's three counters in a status text.
+
+    Only the FIRST occurrence of each is rewritten, and that is the one the
+    capture tool's parser reads -- so the probe's counters are exactly the
+    ones the diagnosis will see.
+    """
+    for pattern, value in (
+            (r"(Proposals Received\s*:\s*)\d+", proposals),
+            (r"(Wire Faults Caught\s*:\s*)\d+", wire_faults),
+            (r"(Envelope Vetoes\s*:\s*)\d+", envelope_vetoes)):
+        text = re.sub(pattern,
+                      lambda m, v=value: "%s%d" % (m.group(1), v),
+                      text, count=1)
+    return text
+
+
+def verify_the_starvation_diagnosis_names_the_cause():
+    """The diagnosis names WHICH cause, and the archive proves all three."""
+    tools_dir = os.path.join(REPO_ROOT, "tools")
+    sys.path.insert(0, tools_dir)
+    import capture_evidence as _ce
+    import verify_qemu_aarch64 as _vq
+
+    window_ns = _ce.signed_deadman_window_ns()
+    expected = _ce.guest_expected_signature()
+
+    sessions = _archived_on_target_sessions()
+    if not sessions:
+        fail("docs/evidence/on-target/ carries no archived session with both "
+             "a proposal count and a decision-latency measurement, so the "
+             "capture's diagnosis cannot be proved against real evidence.")
+
+    host_class = [s for s in sessions if s["latency"] > window_ns]
+    delivery_class = [s for s in sessions
+                      if s["latency"] <= window_ns
+                      and _ce.session_was_retracted(s["measured"], expected)]
+    healthy_class = [s for s in sessions
+                     if s["latency"] <= window_ns and s["measured"] == expected]
+
+    # --- 1. THE HOST CASE -------------------------------------------------
+    if not host_class:
+        fail("no archived on-target session carries a worst decision latency "
+             "LONGER than the signed %d ns dead-man window, so the "
+             "host-starved branch of the diagnosis is unproved against real "
+             "evidence. The archive has to keep the session that shows it."
+             % window_ns)
+    host_probe = host_class[0]
+    host_diag = _ce.starvation_diagnosis(host_probe["text"])
+    if not host_diag.startswith(_HOST_STARVED_PREFIX):
+        fail("the tree's own `starvation_diagnosis()` does not attribute the "
+             "archived session %s -- whose worst decision latency is %d ns, "
+             "LONGER than the signed %d ns dead-man window -- to the HOST. "
+             "A session whose supervisor was descheduled beyond a whole "
+             "dead-man window is a MEASUREMENT-ENVIRONMENT condition, and "
+             "naming it anything else sends the reader to fix the wrong "
+             "tree." % (host_probe["name"], host_probe["latency"], window_ns))
+
+    # --- 2. THE DELIVERY CASE --------------------------------------------
+    if not delivery_class:
+        fail("no archived on-target session carries the RETRACTION signature "
+             "with a worst decision latency INSIDE the signed %d ns "
+             "dead-man window, so the delivery-path branch of the diagnosis "
+             "is unproved against real evidence.  The archive has to keep "
+             "the session that shows it: the retraction moves the counters "
+             "in a fixed direction (every frame arrives, the wire-fault "
+             "count falls below the designed one, the envelope-veto count "
+             "rises above it), and that is the ONLY observable that "
+             "separates a late delivery from a misbehaving guest." %
+             window_ns)
+    delivery_probe = delivery_class[0]
+    delivery_diag = _ce.starvation_diagnosis(delivery_probe["text"])
+    if not delivery_diag.startswith(_DELIVERY_LATE_PREFIX):
+        fail("the tree's own `starvation_diagnosis()` does not attribute the "
+             "archived session %s -- whose worst decision latency is %d ns, "
+             "INSIDE the signed %d ns dead-man window, and whose counters "
+             "carry the retraction signature (%s against the designed %s) -- "
+             "to the DELIVERY PATH.  MEASURED 2026-12-04: a session with a "
+             "1 453 696 ns worst decision latency and the same signature "
+             "was reported as a GUEST defect while the cause was the "
+             "ENVIRONMENT -- the host's own timing, as a control run "
+             "established.  The guest sent every frame the policy "
+             "designs, so blaming it is blaming the wrong tree."
+             % (delivery_probe["name"], delivery_probe["latency"], window_ns,
+                delivery_probe["measured"], expected))
+    if "defect in the GUEST" in delivery_diag:
+        fail("the tree's own `starvation_diagnosis()` blames the GUEST for "
+             "the archived session %s, whose counters carry the retraction "
+             "signature.  The guest is exonerated by its own counters: it "
+             "sent every frame the policy designs." % delivery_probe["name"])
+
+    # --- 3. THE ORDER: THE UPSTREAM CAUSE WINS ---------------------------
+    both = [s for s in sessions
+            if s["latency"] > window_ns
+            and _ce.session_was_retracted(s["measured"], expected)]
+    if both:
+        both_diag = _ce.starvation_diagnosis(both[0]["text"])
+        if not both_diag.startswith(_HOST_STARVED_PREFIX):
+            fail("the tree's own `starvation_diagnosis()` attributes the "
+                 "archived session %s -- which carries BOTH a worst decision "
+                 "latency above the signed %d ns window AND the retraction "
+                 "signature -- to the delivery path.  The host starvation is "
+                 "the UPSTREAM cause: it is what emptied the ring and made "
+                 "the supervisor retract.  Naming the symptom sends the "
+                 "reader after the wrong tree."
+                 % (both[0]["name"], window_ns))
+
+    # --- 4. THE GUEST CASE, DERIVED FROM AN ARCHIVED HEALTHY SESSION -----
+    #
+    # The guest case is the only one that cannot be taken from the archive
+    # as it stands, because the archive's "other" session is the REJECTED
+    # second-virtio-console experiment -- a session in which the TRUSTED
+    # side was deliberately misconfigured.  So the probe is DERIVED: one
+    # frame short of the designed count, taken out of an archived HEALTHY
+    # session, with every other number left alone.  A guest that does not
+    # send every frame it designs is a guest defect, and the derivation
+    # writes no number down.
+    if not healthy_class:
+        fail("no archived on-target session carries the guest policy's "
+             "DESIGNED signature (%s) with a worst decision latency inside "
+             "the signed %d ns dead-man window, so the guest-defect branch "
+             "of the diagnosis cannot be derived from real evidence."
+             % (expected, window_ns))
+    healthy_probe = healthy_class[0]
+    guest_probe_text = _rewrite_session_counters(
+        healthy_probe["text"], expected["proposals"] - 1,
+        expected["wire_faults"], expected["envelope_vetoes"])
+    guest_probe_measured = _ce.measured_session_signature(guest_probe_text)
+    if guest_probe_measured.get("proposals") != expected["proposals"] - 1:
+        fail("the guest-defect probe could not be derived from the archived "
+             "healthy session %s: the probe's proposal count came out as %r "
+             "instead of %d.  The probe has to be one frame short of the "
+             "designed count, with every other number left alone."
+             % (healthy_probe["name"], guest_probe_measured.get("proposals"),
+                expected["proposals"] - 1))
+    guest_diag = _ce.starvation_diagnosis(guest_probe_text)
+    if (_GUEST_DEFECT_TEXT not in guest_diag
+            or "defect in the GUEST" not in guest_diag):
+        fail("the tree's own `starvation_diagnosis()` does not attribute a "
+             "session that is one frame short of the designed count to the "
+             "GUEST.  A diagnosis that always blames the host is as useless "
+             "as one that always blames the guest.")
+
+    # --- 4b. EACH CLAUSE OF THE RETRACTION PREDICATE IS LOAD-BEARING ----
+    #
+    # The predicate is a CONJUNCTION, and each clause excludes a different
+    # innocent explanation.  So each clause gets a NEAR-MISS probe: a
+    # session that satisfies the other two clauses and violates this one,
+    # and that must therefore NOT be called a retraction.
+    #
+    #   * one frame short of the designed count -- the guest did not send
+    #     everything, so it cannot be EXONERATED: a guest that withholds
+    #     frames is the suspect;
+    #   * the wire-fault count unchanged and one more envelope veto -- no
+    #     frame was RECLASSIFIED, so the extra veto is the guest asking for
+    #     forbidden motion, not a spurious RATE veto;
+    #   * one fewer wire fault and the envelope-veto count unchanged -- no
+    #     spurious RATE veto appeared, so nothing was retracted.
+    #
+    # Every number is DERIVED from the guest policy's designed signature, so
+    # the gate writes no number down and the probes move with the guest.
+    near_misses = (
+        ("the guest did not send every frame it designs",
+         expected["proposals"] - 1, expected["wire_faults"] - 1,
+         expected["envelope_vetoes"] + 1),
+        ("no frame was reclassified -- the extra envelope veto is the guest "
+         "asking for forbidden motion",
+         expected["proposals"], expected["wire_faults"],
+         expected["envelope_vetoes"] + 1),
+        ("no spurious RATE veto appeared, so nothing was retracted",
+         expected["proposals"], expected["wire_faults"] - 1,
+         expected["envelope_vetoes"]),
+    )
+    for what, p, w, v in near_misses:
+        probe = _rewrite_session_counters(healthy_probe["text"], p, w, v)
+        probe_measured = _ce.measured_session_signature(probe)
+        if probe_measured != {"proposals": p, "wire_faults": w,
+                              "envelope_vetoes": v}:
+            fail("the near-miss probe for %r could not be derived from the "
+                 "archived healthy session %s: its counters came out as %r "
+                 "instead of %r.  The probe has to carry exactly the numbers "
+                 "the gate means to test."
+                 % (what, healthy_probe["name"], probe_measured,
+                    {"proposals": p, "wire_faults": w, "envelope_vetoes": v}))
+        diag = _ce.starvation_diagnosis(probe)
+        if diag.startswith(_DELIVERY_LATE_PREFIX):
+            fail("the tree's own `starvation_diagnosis()` calls a retraction "
+                 "a session in which %s.  The retraction signature is a "
+                 "CONJUNCTION -- every frame arrived AND a frame was "
+                 "reclassified AND a spurious RATE veto appeared -- and "
+                 "loosening one of its clauses exonerates the guest for "
+                 "sessions it did not cause." % what)
+        if "defect in the GUEST" not in diag:
+            fail("the tree's own `starvation_diagnosis()` does not attribute "
+                 "a session in which %s to the GUEST.  The retraction "
+                 "signature is a conjunction, and a clause that is dropped "
+                 "turns a guest defect into an exonerated delivery path."
+                 % what)
+
+    # --- 5. THE HARNESS CARRIES ALL THREE THROUGH ------------------------
+    #
+    # And the capture's OWN verdict and its diagnosis have to agree about
+    # what the session's counters were: ONE parser for them.
+    cap_path = os.path.join(tools_dir, "capture_evidence.py")
+    with io.open(cap_path, encoding="utf-8", errors="replace") as f:
+        cap_src = f.read()
+    if "got = measured_session_signature(status_text)" not in cap_src:
+        fail("tools/capture_evidence.py does not use the shared "
+             "`measured_session_signature()` parser for the session's "
+             "counters.  A second parser is a second opinion nobody "
+             "cross-checked, and the capture's verdict and its diagnosis "
+             "have to agree about what the session's counters were.")
+
+    import contextlib
+    import io as _io
+
+    def report(text):
+        out, err = _io.StringIO(), _io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            _vq.report_failure(text, "PROBE HEADLINE")
+        return out.getvalue() + err.getvalue()
+
+    # THE HARNESS'S OWN WORDING, NOT THE PREFIX THE DIAGNOSIS LINE ECHOES.
+    #
+    # THIS IS THE MASKING THAT HAD TO BE FIXED, AND IT IS WORTH WRITING
+    # DOWN.  The first version of this check looked for the diagnosis's
+    # PREFIX in the harness's output.  But the harness PRINTS the diagnosis
+    # on its own "DIAGNOSIS:" line -- so the prefix is in the output
+    # whether or not the branch that acts on it ever fires.  A mutation
+    # that made the harness's delivery branch UNREACHABLE (renaming the
+    # prefix it matched on) therefore left the output carrying the prefix,
+    # and the gate saw nothing wrong.  **A CHECK THAT READS A STRING THE
+    # SUBJECT ITSELF PRINTS CANNOT DISTINGUISH "THE BRANCH FIRED" FROM
+    # "THE STRING IS ECHOED".**
+    #
+    # So the check reads the harness's OWN ADVICE -- the sentence the branch
+    # prints when it fires.  Each branch has its own sentence, and none of
+    # them appears in the diagnosis text, so their presence IS the evidence
+    # that the branch fired.
+    _HOST_ADVICE = "This is an ENVIRONMENT condition, not a defect in LATCH."
+    _DELIVERY_ADVICE = "This is NOT a guest defect: the guest sent every frame"
+    _GUEST_ADVICE = ("This is a real defect in the GUEST's frame stream, and it "
+                     "must be fixed in the guest policy.")
+
+    combined_host = report(host_probe["text"])
+    if _HOST_ADVICE not in combined_host:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` does not "
+             "carry the HOST attribution through, so a host-starved run is "
+             "still reported as a bare failure.  The check reads the "
+             "harness's OWN advice sentence, not the diagnosis's prefix: "
+             "the harness prints the diagnosis on its own line, so the "
+             "prefix is in the output whether or not the branch that acts "
+             "on it ever fires.")
+    if _DELIVERY_ADVICE in combined_host or _GUEST_ADVICE in combined_host:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` prints the "
+             "DELIVERY or the GUEST advice for a HOST-starved session.  "
+             "The three causes are distinct, and the advice has to "
+             "distinguish them.")
+
+    combined_delivery = report(delivery_probe["text"])
+    if _DELIVERY_ADVICE not in combined_delivery:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` does not "
+             "carry the DELIVERY-PATH attribution through, so a session "
+             "whose frames arrived late is still reported as if the guest "
+             "were at fault.  The check reads the harness's OWN advice "
+             "sentence, not the diagnosis's prefix: the harness prints the "
+             "diagnosis on its own line, so the prefix is in the output "
+             "whether or not the branch that acts on it ever fires.")
+    if "defect in the GUEST" in combined_delivery:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` tells the "
+             "reader that a late delivery is a defect in the GUEST.  It is "
+             "not: the guest sent every frame the policy designs.")
+    if _GUEST_ADVICE in combined_delivery:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` tells the "
+             "reader that a late delivery is a real defect in the guest's "
+             "frame stream.  It is not: the guest sent every frame the "
+             "policy designs, and the delay is on the delivery path.")
+
+    combined_guest = report(guest_probe_text)
+    if _GUEST_ADVICE not in combined_guest:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` does not "
+             "say that a guest-side failure is a real DEFECT.  If every "
+             "branch said the same thing, the diagnosis would be "
+             "decoration.")
+    if _DELIVERY_ADVICE in combined_guest:
+        fail("tools/verify_qemu_aarch64.py's `report_failure()` exonerates "
+             "the guest for a session that is short of the designed frame "
+             "count.  The retraction signature is a conjunction, and a "
+             "session that withheld frames does not carry it, so the guest "
+             "is the suspect.")
+
+    pass_check("the capture's diagnosis names WHICH of the three causes a "
+               "session had, and the archive proves all three: a latency "
+               "LONGER than the signed %d ns window is the HOST (%s), a "
+               "latency INSIDE it on a session that carries the retraction "
+               "signature is the DELIVERY PATH with the guest exonerated "
+               "(%s), and a session that is short of the designed frame "
+               "count is the GUEST.  A latency above the window wins over "
+               "the retraction signature, because it is the upstream cause."
+               % (window_ns, host_probe["name"], delivery_probe["name"]))
 
 
 # ---------------------------------------------------------------------------
@@ -21288,6 +22315,12 @@ int main(void) {
     probe_check(latch_slog_event_count() - before == 0ul,
                 "a SUSTAINED lease expiry is NOT re-reported every tick");
 
+    /* The hand-off must not have DROPPED anything.  A dropped diagnostic
+     * that is not COUNTED is a silent lie, so the counter has to exist --
+     * and it has to be zero for a session that fits in the ring. */
+    probe_check(latch_slog_dropped_count() == 0ul,
+                "the hand-off dropped an event");
+
     if (g_probe_failures != 0) {
         fprintf(stderr, "PROBE: %d check(s) FAILED\n", g_probe_failures);
         return 1;
@@ -21839,7 +22872,241 @@ def verify_slog_diagnostics_are_bounded():
              "test whose comparison is inverted still carries the phrase, "
              "and would then pass with a flood.")
 
-    # --- 10. THE COMPILED PROOF ---------------------------------------------
+    # --- 10. THE WRITE IS OFF THE SAFETY CORE ------------------------------
+    #
+    # THIS IS THE RULE A MEASUREMENT FORCED, AND IT IS THE RULE THE FIRST
+    # VERSION OF THIS MODULE BROKE.
+    #
+    # MEASURED on the QEMU AArch64 `virt` target on 2026-12-04, on ONE host,
+    # with ONE tree changed and nothing else:
+    #
+    #   * the diagnostic path present (the write on the decision thread):
+    #     the session came back 84 / 8 / 74 -- a STARVED session -- with a
+    #     worst decision latency of 2 194 704 ns, against the SIGNED
+    #     dead-man window of 2 000 000 ns;
+    #   * the diagnostic path absent (the same tree, the same host, minutes
+    #     apart): the session came back 84 / 12 / 7 -- the designed
+    #     signature -- with a worst decision latency of 1 177 872 ns.
+    #
+    # So the supervisor missed its own deadline because it was writing a log
+    # line.  **A BOUNDED WRITE ON THE SAFETY CORE IS STILL A WRITE ON THE
+    # SAFETY CORE**: the bound is a bound on the NUMBER of retries, not on
+    # their DURATION, and the duration is charged to the thread that is
+    # doing the retry.
+    #
+    # So the rules below are about WHERE THE WRITE RUNS.
+    #
+    # THE MODULE IS ONE FILE WITH TWO PROGRAMS IN IT -- the target's and the
+    # host's -- so these rules are about the TARGET's program: the
+    # preprocessor's view of the file with `__QNXNTO__` defined.  A gate
+    # that read the file as one program would be reasoning about a program
+    # that does not exist, and the HOST's stub drains the ring on the
+    # producer -- which is correct there and forbidden on the target.
+    target_code, unevaluated = _c_select_branches(mod_code, {"__QNXNTO__"})
+    if unevaluated:
+        fail("qnx/latch_slog.c carries an `#if`/`#elif` expression the gate "
+             "cannot evaluate (%s). A branch the gate cannot read is a branch "
+             "the gate cannot check, and the rule below is about WHAT THE "
+             "TARGET COMPILES." % unevaluated[0])
+
+    # --- 10a. THE WRITE IS ONE CALL SITE, AND IT IS NOT THE SAFETY CORE'S ---
+    # `slog2f()` must appear EXACTLY ONCE in the whole module: the write is
+    # a single place, and a second one is a second write path.
+    slog2f_calls = re.findall(r"\bslog2f\s*\(", mod_code)
+    if len(slog2f_calls) != 1:
+        fail("qnx/latch_slog.c calls `slog2f()` %d time(s); it must be "
+             "EXACTLY ONCE. The write has to be ONE place, because the whole "
+             "point of this module is that the place is OFF the safety core "
+             "-- and a second call site is a second place to get that wrong."
+             % len(slog2f_calls))
+
+    write_body = _c_function_body(target_code, "latch_slog_write")
+    if write_body is None:
+        fail("qnx/latch_slog.c does not define `latch_slog_write()` on the "
+             "target, so there is no function whose job is to write the line "
+             "-- and a write scattered through the module is a write that "
+             "can end up on the safety core.")
+    elif "slog2f" not in write_body:
+        fail("qnx/latch_slog.c's `latch_slog_write()` does not call "
+             "`slog2f()`. The single `slog2f()` call site is somewhere else, "
+             "so the function that is supposed to be OFF the safety core is "
+             "not the one that writes.")
+
+    # THE REAL RULE: THE SAFETY CORE CANNOT REACH THE WRITE.
+    #
+    # This is a CALL-GRAPH question, not a grep question.  A module that
+    # offers an event to a ring and a module that writes the line itself
+    # look identical to a grep and are opposites to each other, so the gate
+    # follows the CALLS from the tick and asks whether the write is among
+    # them.
+    reachable = _c_reachable_functions(target_code, ["latch_slog_tick"])
+    if "latch_slog_tick" not in reachable:
+        fail("the gate cannot find `latch_slog_tick()` in the target's view "
+             "of qnx/latch_slog.c, so it cannot ask whether the safety core "
+             "reaches the write.")
+    if "latch_slog_write" in reachable:
+        fail("the safety core CAN reach `latch_slog_write()` on the target: "
+             "the call graph from `latch_slog_tick()` reaches it. A write "
+             "that the decision thread can reach is a write that can delay "
+             "the decision -- and the measurement on 2026-12-04 showed the "
+             "supervisor MISSING its 2 ms deadline because it was writing a "
+             "log line (worst decision latency 2 194 704 ns against a "
+             "2 000 000 ns window, and the session came back 84 / 8 / 74 "
+             "instead of 84 / 12 / 7). The hand-off must be a RING, and the "
+             "write must be on the writer thread.")
+
+    # --- 10b. THE WRITER'S PRIORITY IS BELOW THE SIGNED SAFETY CORE'S ------
+    # The number comes from the SIGNED manifest, so a contract that moved
+    # the safety core's priority moves the bound with it -- and a writer
+    # that was moved UP to the safety core's priority fails the build.
+    manifest_path = os.path.join(qnx_dir, "latch.manifest")
+    if not os.path.isfile(manifest_path):
+        fail("Required artifact missing: %s" % manifest_path)
+    try:
+        with io.open(manifest_path, encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (IOError, OSError, ValueError) as exc:
+        fail("cannot read the signed manifest %s: %s" % (manifest_path, exc))
+        manifest = {}
+    decision = manifest.get("decision") or {}
+    core_priority = decision.get("priority")
+    if not isinstance(core_priority, int) or core_priority <= 0:
+        fail("the signed manifest %s does not carry an integer "
+             "`decision.priority` above zero, so the safety core's priority "
+             "cannot be DERIVED and the diagnostic writer's priority cannot "
+             "be bounded against it." % manifest_path)
+
+    wm = re.search(r"(?m)^\s*#define\s+LATCH_SLOG_WRITER_PRIO\s+(\d+)\s*$",
+                   hdr)
+    if wm is None:
+        fail("qnx/latch_slog.h does not define `LATCH_SLOG_WRITER_PRIO`, so "
+             "the diagnostic writer's priority is not a NAMED quantity -- and "
+             "a named quantity is one a gate can bound.")
+    writer_priority = int(wm.group(1))
+    if writer_priority < 1:
+        fail("qnx/latch_slog.h's `LATCH_SLOG_WRITER_PRIO` is %d. A priority "
+             "of zero is SCHED_OTHER, and a diagnostic on a non-real-time "
+             "thread is a diagnostic whose timing nobody can reason about."
+             % writer_priority)
+    if writer_priority >= core_priority:
+        fail("qnx/latch_slog.h's `LATCH_SLOG_WRITER_PRIO` is %d and the "
+             "SIGNED contract's `decision.priority` is %d. The diagnostic "
+             "writer must be STRICTLY BELOW the safety core: a writer at the "
+             "safety core's priority can delay the safety core, which is the "
+             "defect this thread exists to remove (measured on 2026-12-04: "
+             "the session came back 84 / 8 / 74 with a 2 194 704 ns worst "
+             "decision latency, against the signed 2 000 000 ns window)."
+             % (writer_priority, core_priority))
+    # The macro has to be the priority that is ACTUALLY used: a module that
+    # asks for 40 and a constant that says 63 is a module that asks for 63.
+    if not re.search(r"sched_priority\s*=\s*LATCH_SLOG_WRITER_PRIO\s*;",
+                     target_code):
+        fail("qnx/latch_slog.c never assigns `LATCH_SLOG_WRITER_PRIO` to a "
+             "`sched_priority`, so the named priority is not the priority in "
+             "force. A named quantity that nothing uses is a comment.")
+
+    # --- 10c. THE WRITER READS ITS OWN PRIORITY BACK, AND REFUSES ---------
+    # `pthread_setschedparam()` returning zero is the platform's word that
+    # the priority was set; the READBACK is the word that it is in force.
+    # A writer that could not get the priority it asked for does NOT write:
+    # a diagnostic that shares the safety core's priority is the defect this
+    # thread exists to remove.
+    writer_body = _c_function_body(target_code, "latch_slog_writer_main")
+    if writer_body is None:
+        fail("qnx/latch_slog.c does not define `latch_slog_writer_main()` on "
+             "the target, so there is no writer thread -- and the write has "
+             "to run somewhere that is not the safety core.")
+    else:
+        if "pthread_getschedparam" not in writer_body:
+            fail("qnx/latch_slog.c's writer thread never READS ITS OWN "
+                 "PRIORITY BACK (`pthread_getschedparam`). Setting a "
+                 "priority and assuming it took is not a measurement; the "
+                 "readback is what says the writer is actually off the "
+                 "safety core.")
+        mismatch = re.search(r"sched_priority\s*!=\s*LATCH_SLOG_WRITER_PRIO",
+                              writer_body)
+        if mismatch is None:
+            fail("qnx/latch_slog.c's writer thread never COMPARES the "
+                 "priority it read back against `LATCH_SLOG_WRITER_PRIO`. A "
+                 "readback that is not compared is a readback that decides "
+                 "nothing.")
+        if "SCHED_FIFO" not in writer_body:
+            fail("qnx/latch_slog.c's writer thread does not check that it "
+                 "runs under `SCHED_FIFO`. A priority number means nothing "
+                 "without the policy it is a priority IN.")
+
+        # THE REFUSAL HAS TO BE BOUND TO THE NAMED PRIORITY.
+        #
+        # A refusal that is not the comparison against the named constant is
+        # not a refusal of the thing this rule is about.  A writer that
+        # checks something ELSE and then writes is a writer that writes --
+        # and the thing it checks instead may be a constant that never
+        # changes.
+        refusal = re.search(
+            r"if\s*\([^)]*LATCH_SLOG_WRITER_PRIO[^)]*\)\s*\{"
+            r"(?:[^{}]|\{[^{}]*\})*?return\b",
+            writer_body, re.S)
+        if refusal is None:
+            fail("qnx/latch_slog.c's writer thread has no refusal that is "
+                 "BOUND TO `LATCH_SLOG_WRITER_PRIO`: no `if` whose condition "
+                 "compares the priority against the named constant has a body "
+                 "that returns. A writer that does not refuse to write when "
+                 "it could not get the priority it asked for is a writer that "
+                 "may be sharing the safety core's -- which is the defect "
+                 "this thread exists to remove.")
+        idx_write = writer_body.find("latch_slog_write")
+        if refusal is not None and idx_write >= 0:
+            if refusal.start() >= idx_write:
+                fail("qnx/latch_slog.c's writer thread reaches the write at "
+                     "offset %d BEFORE its refusal at offset %d. The refusal "
+                     "has to come FIRST: a writer that discovers it is on the "
+                     "safety core AFTER writing has already delayed it."
+                     % (idx_write, refusal.start()))
+
+    # --- 10d. THE HAND-OFF TAKES NO LOCK ------------------------------------
+    # A MUTEX ON THE SAFETY CORE IS A PRIORITY-INVERSION WAITING TO HAPPEN:
+    # if the safety core at SCHED_FIFO 63 blocks on a mutex held by a writer
+    # at SCHED_FIFO 40, the platform's priority inheritance PROMOTES the
+    # writer to 63 -- and the writer is the thread doing the slow write.
+    for forbidden in ("pthread_mutex_lock", "pthread_mutex_unlock",
+                      "pthread_mutex_init", "pthread_mutex_trylock",
+                      "pthread_cond_wait", "pthread_cond_signal",
+                      "pthread_cond_broadcast"):
+        if forbidden in mod_code:
+            fail("qnx/latch_slog.c uses `%s`. The hand-off from the safety "
+                 "core to the diagnostic writer takes NO lock: a mutex on the "
+                 "safety core is a priority-inversion hazard (the platform "
+                 "promotes the writer to the safety core's priority while it "
+                 "holds the mutex), and a condvar is a wait the safety core "
+                 "must never make." % forbidden)
+    if "memory_order_release" not in target_code or \
+            "memory_order_acquire" not in target_code:
+        fail("qnx/latch_slog.c's hand-off does not pair a RELEASE store with "
+             "an ACQUIRE load. Without the pair the writer can see the head "
+             "advance and read a slot whose contents have not arrived yet -- "
+             "a log line with yesterday's tick number, which is worse than "
+             "no log line.")
+
+    # --- 10e. THE MODULE EXPOSES A DROP COUNTER ----------------------------
+    # A DROPPED DIAGNOSTIC THAT IS NOT COUNTED IS A SILENT LIE: the operator
+    # watching `slog2info -W` would see a gap and have no way to tell a
+    # dropped line from a supervisor that had nothing to say.
+    if not re.search(r"(?m)^\s*unsigned\s+long\s+latch_slog_dropped_count\s*\(",
+                     hdr):
+        fail("qnx/latch_slog.h does not declare `latch_slog_dropped_count()`, "
+             "so a dropped hand-off cannot be COUNTED -- and a drop that is "
+             "not counted is a silent lie.")
+    dropped_body = _c_function_body(mod_code, "latch_slog_dropped_count")
+    if dropped_body is None:
+        fail("qnx/latch_slog.c does not define `latch_slog_dropped_count()`, "
+             "so the header's declaration is a promise with no "
+             "implementation.")
+    elif "g_slog_dropped" not in dropped_body:
+        fail("qnx/latch_slog.c's `latch_slog_dropped_count()` does not return "
+             "the hand-off's drop counter (`g_slog_dropped`), so it reports "
+             "something other than the number of drops.")
+
+    # --- 11. THE COMPILED PROOF ---------------------------------------------
     cc = _c_compiler()
     if cc is None:
         pass_check("A07 diagnostics: the slog2 write is BOUNDED (the "
@@ -21851,9 +23118,17 @@ def verify_slog_diagnostics_are_bounded():
                    "platforms register the channel and the target's "
                    "registration failure is non-fatal, only the supervisor "
                    "links `-lslog2`, and the module is in the sanitizer "
-                   "chain (the COMPILED proof was skipped -- no C compiler "
-                   "on PATH, so only the structural half of the gate ran)"
-                   % retries)
+                   "chain.  THE WRITE IS OFF THE SAFETY CORE: the single "
+                   "`slog2f()` call site is inside `latch_slog_write()`, the "
+                   "call graph from `latch_slog_tick()` does NOT reach that "
+                   "write on the target, the writer's priority (%d) is "
+                   "strictly below the SIGNED contract's `decision.priority` "
+                   "(%d), the writer READS ITS OWN PRIORITY BACK and refuses "
+                   "to write without it, the hand-off takes NO mutex or "
+                   "condvar, and the module exposes a drop counter (the "
+                   "COMPILED proof was skipped -- no C compiler on PATH, so "
+                   "only the structural half of the gate ran)"
+                   % (retries, writer_priority, core_priority))
         return
 
     tmp = tempfile.mkdtemp(prefix="latch_slog_")
@@ -21930,13 +23205,22 @@ def verify_slog_diagnostics_are_bounded():
                "tick with NO `return` in the tick's body (so the idle path "
                "cannot skip it), both platforms register the channel and the "
                "target's registration failure is NON-FATAL, only the "
-               "supervisor links `-lslog2`, the module is in the sanitizer "
-               "chain, and the gate's OWN probe -- compiled against the "
-               "shipped module, and independent of the project's own test -- "
-               "proves that THREE refused ticks produce EXACTLY ONE event "
-               "and that a sustained lease expiry is NOT re-reported every "
-               "tick -- so the diagnostic is an EVENT and not a flood"
-               % retries)
+               "supervisor links `-lslog2`, and the module is in the "
+               "sanitizer chain.  THE WRITE IS OFF THE SAFETY CORE: the "
+               "single `slog2f()` call site is inside `latch_slog_write()`, "
+               "the call graph from `latch_slog_tick()` does NOT reach that "
+               "write in the TARGET's build, the writer's priority (%d) is "
+               "strictly below the SIGNED contract's `decision.priority` "
+               "(%d), the writer READS ITS OWN PRIORITY BACK and refuses to "
+               "write without it, the hand-off takes NO mutex or condvar and "
+               "pairs a RELEASE store with an ACQUIRE load, and the module "
+               "exposes a drop counter.  The gate's OWN probe -- compiled "
+               "against the shipped module, and independent of the project's "
+               "own test -- proves that THREE refused ticks produce EXACTLY "
+               "ONE event, that a sustained lease expiry is NOT re-reported "
+               "every tick, and that the hand-off dropped nothing -- so the "
+               "diagnostic is an EVENT and not a flood"
+               % (retries, writer_priority, core_priority))
 
 
 def verify_notice_agrees_with_the_tree():
@@ -23767,6 +25051,345 @@ def verify_documented_gaps_are_stated():
                "supervisor's path, the real-time setup still fails closed "
                "after reading the priority back, and no agent framework is a "
                "dependency)")
+
+
+# ---------------------------------------------------------------------------
+# THE DEMO BEATS MAP TO ARCHIVED ARTEFACTS (P9)
+# ---------------------------------------------------------------------------
+#
+# THE DEMO VIDEO IS FILMED FROM `docs/DEMO_VIDEO_SCRIPT.md`, AND EVERY BEAT
+# OF IT SHOWS SOMETHING.  A beat whose terminal output exists only in the
+# script is a beat nobody can check, and a beat that shows a line the tool
+# never printed puts a judge in front of a contradiction.
+#
+# Two of the twelve beats had NO archived transcript of their own when this
+# gate was written: the wire-conformance sweep and the event-chain replay.
+# Both were run by the Makefile, and NEITHER was captured -- so the video
+# showed output that the archive did not contain, and the archive did not
+# contain the output the video showed.  The capture tool now writes
+# `governor/governor-verification-chain.txt` with both, and this gate makes
+# the map between the beats and the archive MACHINE-CHECKED.
+#
+# THE RULES, AND WHY EACH ONE EXISTS:
+#
+#   R1  exactly one map row per storyboard segment.  A segment with no row
+#       is a segment nobody promised to check; two rows for one segment is
+#       two artefacts and no decision about which one the video shows.
+#   R2  the named artefact exists under `docs/evidence/`.
+#   R3  the named artefact is in the archive INDEX's file tree.  An
+#       un-indexed artefact is an orphan, and the orphan gate already
+#       exists -- but this gate needs the artefact to be findable by a
+#       reader who only has the index.
+#   R4  the row's ANCHOR occurs in the artefact's bytes.  The anchor is the
+#       literal the video shows, so the artefact has to contain it.
+#   R5  an `output` row's anchor also occurs in that segment's STORYBOARD
+#       row: the script and the artefact must agree about what is on
+#       screen.
+#   R6  a `claim` row is only allowed where the storyboard row quotes no
+#       output line and no multi-word command -- because a beat that shows
+#       output is an output beat, and calling it a claim is how a real
+#       output check gets downgraded to a phrase match.
+#   R7  every `[`-prefixed backticked span in the segment's storyboard row
+#       occurs in the named artefact.  Those spans are the lines the video
+#       puts on screen, and they are the ones a judge would look for.
+#
+# `on-target/CURRENT-SESSION.txt` is a STABLE POINTER: it names the current
+# canonical capture family, so a row may name it instead of the family's
+# timestamped files.  The anchor is then checked in the REAL console
+# transcript the pointer resolves to -- otherwise the pointer's own bytes
+# would be the evidence, and the pointer contains no console output at all.
+
+_DEMO_MAP_HEADING = "## Beat → Archived Artefact Map"
+_DEMO_POINTER = "on-target/CURRENT-SESSION.txt"
+_DEMO_MAP_CLASSES = ("output", "claim")
+
+
+def _demo_time_key(text):
+    """Normalise a `M:SS – M:SS` range into a comparable key."""
+    t = text.replace("–", "-").replace("—", "-")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _demo_storyboard_rows(script_text):
+    """The storyboard's own rows, as `[(time_key, row_text)]`.
+
+    A storyboard row starts with `| **`.  That is the same prefix the
+    narration gate collects, so the map table's rows are deliberately NOT
+    bolded -- a bolded map row would be counted as a storyboard segment.
+    """
+    out = []
+    for ln in script_text.splitlines():
+        if not ln.startswith("| **"):
+            continue
+        m = re.search(r"\d+:\d+\s*[–-]\s*\d+:\d+", ln)
+        if not m:
+            continue
+        out.append((_demo_time_key(m.group(0)), ln))
+    return out
+
+
+def _demo_map_rows(script_text):
+    """The beat -> artefact map's rows, as `[(beat, time, artefact, cls, anchor)]`.
+
+    The table is found by its HEADING, so a second table in the document
+    cannot be mistaken for it, and its COLUMNS are found by their header
+    names -- so a column may be reordered without the gate reading the
+    wrong cell.
+    """
+    lines = script_text.splitlines()
+    try:
+        start = lines.index(_DEMO_MAP_HEADING)
+    except ValueError:
+        return None, ("docs/DEMO_VIDEO_SCRIPT.md has no `%s` section, so no "
+                      "beat of the video is mapped to an archived artefact. "
+                      "The video is filmed from this script; a beat with no "
+                      "archived artefact is a beat nobody can check."
+                      % _DEMO_MAP_HEADING)
+    header = None
+    body = []
+    for ln in lines[start + 1:]:
+        if ln.startswith("## "):
+            break
+        if not ln.startswith("|"):
+            continue
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if set("".join(cells)) <= set("-: "):
+            continue          # the separator row
+        if header is None:
+            header = [c.lower() for c in cells]
+            continue
+        body.append(cells)
+    if header is None:
+        return None, ("docs/DEMO_VIDEO_SCRIPT.md's `%s` section has no table."
+                      % _DEMO_MAP_HEADING)
+    for column in ("time", "archived artefact", "class", "anchor"):
+        if column not in header:
+            return None, ("docs/DEMO_VIDEO_SCRIPT.md's `%s` table has no `%s` "
+                          "column." % (_DEMO_MAP_HEADING, column))
+    idx = {name: header.index(name) for name in
+           ("time", "archived artefact", "class", "anchor")}
+    rows = []
+    for cells in body:
+        if len(cells) < len(header):
+            return None, ("docs/DEMO_VIDEO_SCRIPT.md's `%s` table has a row "
+                          "with %d cells and the header has %d."
+                          % (_DEMO_MAP_HEADING, len(cells), len(header)))
+        m = re.search(r"\d+:\d+\s*[–-]\s*\d+:\d+", cells[idx["time"]])
+        if not m:
+            return None, ("docs/DEMO_VIDEO_SCRIPT.md's `%s` table has a row "
+                          "whose time cell is not a `M:SS – M:SS` range: %r"
+                          % (_DEMO_MAP_HEADING, cells[idx["time"]]))
+        beat = cells[0]
+        artefact = cells[idx["archived artefact"]].strip("`").strip()
+        cls = cells[idx["class"]].strip().lower()
+        anchor = cells[idx["anchor"]].strip("`").strip()
+        rows.append((beat, _demo_time_key(m.group(0)), artefact, cls, anchor))
+    return rows, None
+
+
+def _evidence_index_paths(ev_readme_text):
+    """The archive paths the index's file tree names, as a set of `a/b` paths.
+
+    The tree is an indented listing, so the path is reconstructed from the
+    indentation rather than from the file name alone: two artefacts in
+    different directories may share a base name, and the reader who follows
+    the index needs the WHOLE path.
+    """
+    m = re.search(r"## 2\. What is in here\s*```(.*?)```", ev_readme_text, re.S)
+    if not m:
+        return None
+    paths = set()
+    stack = []                       # [(indent, dirname)]
+    for ln in m.group(1).splitlines():
+        if not ln.strip() or ln.strip() == "docs/evidence/":
+            continue
+        indent = len(ln) - len(ln.lstrip())
+        name = ln.strip()
+        if name.endswith("/"):
+            stack = [(indent, name[:-1])]
+            paths.add(name[:-1])
+            continue
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        parent = stack[-1][1] if stack else ""
+        paths.add(("%s/%s" % (parent, name)) if parent else name)
+    return paths
+
+
+def _demo_artefact_text(ev_root, rel):
+    """The bytes the anchor is checked against, and the paths the index must name.
+
+    `on-target/CURRENT-SESSION.txt` is a POINTER, so the bytes are the REAL
+    console transcript it names, and the index has to name BOTH the pointer
+    and the transcript it resolves to -- a pointer into a file the index
+    does not name is a pointer into nothing.
+
+    Returns `(index_paths, text)`.  `text` is None when the artefact cannot
+    be read.
+    """
+    path = os.path.join(ev_root, rel)
+    if not os.path.isfile(path):
+        return [rel], None
+    with io.open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    if rel != _DEMO_POINTER:
+        return [rel], text
+    m = re.search(r"^\s*Console\s*:\s*(\S+)\s*$", text, re.M)
+    if not m:
+        return [rel], None
+    resolved = m.group(1)
+    if not os.path.isabs(resolved):
+        resolved = os.path.join(REPO_ROOT, resolved)
+    if not os.path.isfile(resolved):
+        return [rel], None
+    resolved_rel = os.path.relpath(resolved, ev_root).replace(os.sep, "/")
+    with io.open(resolved, encoding="utf-8", errors="replace") as f:
+        return [rel, resolved_rel], f.read()
+
+
+def verify_the_demo_beats_map_to_archived_artefacts():
+    """Every beat of the demo video maps to an archived artefact, and the
+    anchor the map names really occurs in that artefact.
+
+    See the block comment above for the seven rules and why each exists.
+    """
+    script_path = os.path.join(REPO_ROOT, "docs", "DEMO_VIDEO_SCRIPT.md")
+    if not os.path.isfile(script_path):
+        fail("docs/DEMO_VIDEO_SCRIPT.md is missing -- the video has no script, "
+             "so no beat can be mapped to an archived artefact.")
+    with io.open(script_path, encoding="utf-8", errors="replace") as f:
+        script = f.read()
+
+    storyboard = _demo_storyboard_rows(script)
+    if not storyboard:
+        fail("docs/DEMO_VIDEO_SCRIPT.md carries no storyboard rows, so there "
+             "are no beats to map. The video is filmed from this script.")
+
+    map_rows, problem = _demo_map_rows(script)
+    if problem:
+        fail(problem)
+    if not map_rows:
+        fail("docs/DEMO_VIDEO_SCRIPT.md's `%s` table is empty. Every beat of "
+             "the video must name the archived artefact it shows." %
+             _DEMO_MAP_HEADING)
+
+    ev = os.path.join(REPO_ROOT, "docs", "evidence")
+    index_path = os.path.join(ev, "README.md")
+    if not os.path.isfile(index_path):
+        fail("docs/evidence/README.md is missing -- the archive has no index, "
+             "so no beat can name an artefact a reader could find.")
+    with io.open(index_path, encoding="utf-8", errors="replace") as f:
+        index_paths = _evidence_index_paths(f.read())
+    if index_paths is None:
+        fail("docs/evidence/README.md has no '## 2. What is in here' file "
+             "tree, so the archive index names no artefacts.")
+
+    # --- R1: EXACTLY ONE MAP ROW PER STORYBOARD SEGMENT -------------------
+    by_time = {}
+    for beat, time_key, artefact, cls, anchor in map_rows:
+        if time_key in by_time:
+            fail("docs/DEMO_VIDEO_SCRIPT.md's `%s` table maps the %s segment "
+                 "TWICE (to `%s` and to `%s`). Two artefacts for one beat is "
+                 "no decision about which one the video shows."
+                 % (_DEMO_MAP_HEADING, time_key, by_time[time_key][2], artefact))
+        by_time[time_key] = (beat, time_key, artefact, cls, anchor)
+    story_times = [t for t, _ in storyboard]
+    for time_key in story_times:
+        if time_key not in by_time:
+            fail("docs/DEMO_VIDEO_SCRIPT.md's `%s` table has NO row for the %s "
+                 "storyboard segment. A beat with no archived artefact is a "
+                 "beat nobody can check." % (_DEMO_MAP_HEADING, time_key))
+    for time_key in by_time:
+        if time_key not in story_times:
+            fail("docs/DEMO_VIDEO_SCRIPT.md's `%s` table maps the %s segment, "
+                 "and the storyboard has no such segment. A map row for a "
+                 "beat that does not exist is a promise nobody keeps."
+                 % (_DEMO_MAP_HEADING, time_key))
+
+    checked = 0
+    for time_key, row in storyboard:
+        beat, _, artefact, cls, anchor = by_time[time_key]
+
+        # --- R2: THE ARTEFACT EXISTS -------------------------------------
+        index_paths_needed, text = _demo_artefact_text(ev, artefact)
+        if text is None:
+            fail("the %s beat (%s) names the archived artefact `%s`, and "
+                 "docs/evidence/%s is not readable. The beat shows output the "
+                 "archive does not contain."
+                 % (beat, time_key, artefact, artefact))
+
+        # --- R3: THE ARTEFACT IS IN THE INDEX ----------------------------
+        #
+        # A POINTER names TWO paths: the pointer itself and the transcript it
+        # resolves to.  Both have to be in the index -- a pointer into a file
+        # the index does not name is a pointer into nothing.
+        unindexed = [p for p in index_paths_needed if p not in index_paths]
+        if unindexed:
+            fail("the %s beat (%s) names the archived artefact `%s`, and the "
+                 "archive index's file tree does not name %s. An artefact a "
+                 "reader cannot find in the index is an artefact the reader "
+                 "will not find."
+                 % (beat, time_key, artefact,
+                    ", ".join("`%s`" % p for p in unindexed)))
+
+        # --- R4: THE ANCHOR IS IN THE ARTEFACT ---------------------------
+        if not anchor:
+            fail("the %s beat (%s) names the archived artefact `%s` with NO "
+                 "anchor. An anchorless map row cannot be checked."
+                 % (beat, time_key, artefact))
+        if anchor not in text:
+            fail("the %s beat (%s) names the archived artefact `%s` with the "
+                 "anchor %r, and that string is not in the artefact. The "
+                 "video shows a line the archive does not contain."
+                 % (beat, time_key, artefact, anchor))
+
+        # --- R5: AN OUTPUT BEAT'S ANCHOR IS IN THE STORYBOARD ROW --------
+        quoted = re.findall(r"`([^`\n]+)`", row)
+        if cls == "output" and anchor not in row:
+            fail("the %s beat (%s) is an `output` beat whose anchor %r does "
+                 "not occur in its own storyboard row. The script and the "
+                 "archive have to agree about what is on screen."
+                 % (beat, time_key, anchor))
+
+        # --- R6: A CLAIM BEAT QUOTES NO OUTPUT ---------------------------
+        if cls not in _DEMO_MAP_CLASSES:
+            fail("the %s beat (%s) declares the class %r; the classes are %s."
+                 % (beat, time_key, cls, " and ".join("`%s`" % c
+                                                       for c in _DEMO_MAP_CLASSES)))
+        if cls == "claim":
+            # A span can be BOTH (`[ATTACK A1 VERDICT] PASS` starts with "[" and
+            # carries a space), so the two lists are MERGED without repeating
+            # the span: a diagnostic that names the same line twice reads like
+            # two problems where there is one.
+            offending = []
+            for s in quoted:
+                if s.startswith("[") or re.search(r"\s", s):
+                    if s not in offending:
+                        offending.append(s)
+            if offending:
+                fail("the %s beat (%s) is declared a `claim`, but its storyboard "
+                     "row quotes %s. A beat that shows output is an output "
+                     "beat, and calling it a claim downgrades a real check to "
+                     "a phrase match."
+                     % (beat, time_key,
+                        " and ".join("[%r]" % s for s in offending)))
+
+        # --- R7: EVERY ON-SCREEN LINE IS IN THE ARTEFACT ------------------
+        for s in quoted:
+            if not s.startswith("["):
+                continue
+            if s not in text:
+                fail("the %s beat (%s) puts %r on screen, and the archived "
+                     "artefact `%s` does not contain it. That is the line a "
+                     "judge would look for."
+                     % (beat, time_key, s, artefact))
+        checked += 1
+
+    pass_check("Every beat of the demo video maps to an archived artefact, "
+               "and the anchor each map row names really occurs in that "
+               "artefact (%d beat(s), %d artefact(s), the index names every "
+               "one of them)"
+               % (checked, len({r[2] for r in map_rows})))
 
 
 if __name__ == "__main__":

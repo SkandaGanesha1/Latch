@@ -395,6 +395,30 @@ wrong.
   status read.** The tape records (tick, seq, u, theta, mode, faults) for
   every tick, so it is the authoritative record. An instantaneous read has
   to catch a window as short as two ticks.
+- **THE GOVERNOR TAPE'S `rung` COLUMN IS A FALLBACK ON THE TICKS THAT
+  RECORDED NO EVENT — SO IT IS NOT ALWAYS THE PER-TICK RUNG.** Measured
+  2026-12-04 on the host-sim build. `latch_export_tape_csv()`
+  (`qnx/latchd.c:3924-3930`) seeds the column with
+  `g_simplex.gov_ladder.rung` **AT EXPORT TIME** and replaces it only when
+  the governor **event ring** holds an entry matching that `(seq, tick)`;
+  `latch_record_governor_event()` (`qnx/latchd.c:1186-1188`) **skips** the
+  event when `!frame_present && fault_bits == LATCH_FAULT_NONE &&
+  ladder_result.changed == 0`. A tick with no frame, no fault and no rung
+  change therefore has **no event**, and the column reports the ladder's
+  **final** rung for it. In the A9 guest-destruction tape, ticks **4, 5 and
+  6** ran while the ladder was still at `HP` (rung 0) and the column
+  reports **rung 5** (the run's final `LATCH`); tick 8 carried a frame,
+  so it has an event, and reports its own rung **1** (`ADVISE`)
+  correctly. `fault_bits`, `theta_applied`, `u_proposed` and `mode_name`
+  in the same row are **per-tick truth** and are unaffected. **THE RULE
+  FOR EVERY ASSERTION AGAINST THIS TAPE:** assert on the per-tick-truth
+  columns, and on `rung` **only at ticks that carry a fault** — a tick
+  with a fault always records an event, so its rung is per-tick truth.
+  **The defect is recorded, not fixed**, in `docs/REMEDIATION_REGISTER.md`
+  (`TAPE-01`): the fix changes `qnx/latchd.c`, which changes the
+  supervisor binary and would invalidate every SHA-bound archived
+  on-target capture. **A column filled by a fallback has two meanings,
+  and the reader cannot tell which one they are looking at.**
 - **There is no `vdev-gic.so` and no `libqvm.so.1` in QNX SDP 8.0.** The
   GIC vdev is linked into the `qvm` binary and `qvm` links `libqh.so.1`.
   `tools/consistency_check.py` verifies the buildfile payloads against the
@@ -3593,6 +3617,175 @@ long read of `sys/slog2.h`; read them before touching `qnx/latch_slog.c`.
   it is not the proof.
 
 ---
+
+- **A BOUNDED WRITE ON THE SAFETY CORE IS STILL A WRITE ON THE SAFETY
+  CORE, AND IT MEASURED LIKE ONE.** This is the measured lesson of
+  2026-12-04, and it cost a whole day to learn, so it is written down
+  with the numbers.
+
+  The supervisor runs its decision loop at **SCHED_FIFO 63** on CPU 0,
+  and the signed contract's dead-man is **2 ms**
+  (`timing.period_us` 1000 × `timing.watchdog_ticks` 2). The `slog2`
+  integration added in commit `2c36bc7` wrote the diagnostic **on that
+  thread**: `latch_slog_tick()` computed the edge and called `slog2f()`
+  inline, on the safety core, once per tick. The write was **bounded**
+  (`SLOG2_LIMIT_RETRIES` with `max_retries = 2`) and **rare** (the event
+  policy is edge-based, and a healthy session emits only ~10–20 events),
+  and it was still worth moving off the safety core — for the reason
+  above, whatever its measured effect turned out to be.
+
+  **THE A/B MATRIX THAT WAS RECORDED HERE WAS WRONG, AND IT WAS CORRECTED
+  ON 2026-12-04 BY A CONTROL.** The matrix said this:
+
+  | tree | pinning | signature | verdict |
+  |---|---|---|---|
+  | `dce5514` (no `slog2` integration at all) | unpinned | **84 / 12 / 7** | PASS |
+  | HEAD `3d4e668` | `LATCH_CAPTURE_CPUS=0-11` | 84 / 8 / 74 | FAIL |
+  | HEAD `3d4e668` | `taskset -c 2-11` | 84 / 8 / 74 | FAIL |
+  | HEAD `3d4e668` | `taskset -c 0,1` | 84 / 8 / 74 | FAIL |
+  | HEAD `3d4e668`, `slog2` path neutralised | unpinned | **84 / 12 / 7** | PASS |
+
+  Read the way it was written, it says: the host was not the cause, the
+  pinning was not the cause, and the supervisor-side `slog2` write WAS.
+  **It also says that a DIFFERENT TOOL REVISION, ON A DIFFERENT DAY, ON A
+  DIFFERENT HOST STATE, WAS COMPARED WITH THE SAME TOOL.** That is not an
+  A/B; it is two observations, and the host's state is one of the
+  variables that changed between them.
+
+  The control was run on **one host, in one session, with one variable
+  changed**: the known-good tree `dce5514` was built fresh (its `latchd`
+  is `0x14000` bytes, so the `slog2` module really is absent), its IFS
+  was swapped into the working tree's IFS path, and the **working tree's
+  own capture tool** was run against it with `--out` pointed at a scratch
+  directory — so the tool, the comparison, the parser, the pinning
+  derivation and the verdict logic were the working tree's, and the
+  published archive was untouched.
+
+  | run | tree | `slog2` module | pinning | signature | worst decision latency | proposal-backlog peak |
+  |---|---|---|---|---|---|---|
+  | **A** | `dce5514` (**the control**) | **none** | 2-11 | 84 / 8 / 74 **FAIL** | 1 779 872 ns | 3 frames |
+  | B | `3d4e668` + the off-core fix | present | 2-11 | 84 / 8 / 74 **FAIL** | 1 989 712 ns | 2 frames |
+  | C | `3d4e668` + the off-core fix | present | 0-11 | 84 / 8 / 74 **FAIL** | 3 982 688 ns | 1 frame |
+
+  For contrast, the healthy archived sessions: `09-canonical-session.txt`
+  is 84 / 12 / 7 with a worst decision latency of **435 888 ns** and a
+  backlog peak of **28**; `20261129-231342-status.txt` is 84 / 12 / 7 with
+  **1 313 904 ns** and a backlog peak of **24**.
+
+  **RUN A IS THE FINDING: THE KNOWN-GOOD TREE FAILS EXACTLY LIKE THE
+  CHANGED ONE.** The `slog2` integration is **exonerated**; the host is
+  the cause. The discriminator is the **proposal-backlog peak** — a
+  healthy session holds 24–28 frames, and today's three sessions held
+  1–3 — so the cover that the transport's 6296 µs gap requires (§4t:
+  `ceil(6296 / 1000)` = **7** frames) never built, the 2 ms dead-man
+  fired, and the supervisor failed closed.
+
+  **THE GUEST WAS EXONERATED BY ITS OWN TIMELINE.** The control guest
+  paced its nine phases at **73.9 ms** and finished its 84-frame suite in
+  **3.398 s**, against the healthy archived session's **80.2 ms** and
+  **3.409 s** — so the guest was marginally FASTER than the healthy run,
+  with a byte-identical guest binary (`1db472e7…`) and a byte-identical
+  signed contract (`1a8e1023…`). The delay is host-side.
+
+  **THE SUPERVISOR'S OWN PER-TICK COST SAYS THE SAME THING.** The median
+  `latency_cycles` is **160** on the healthy archived tape and **186** on
+  the control's — the typical cost is unchanged — while the maximum is
+  **4 082** against **10 126**. A host that is slower on its worst ticks
+  is a host that missed its deadlines.
+
+  **THE OFF-CORE WRITER IS KEPT, AND IT IS NOT CLAIMED TO HAVE FIXED THE
+  REGRESSION.** Run B is the tree WITH the off-core writer, and it fails
+  the way run A fails without any `slog2` module at all. The off-core
+  writer is kept because a bounded write on the SCHED_FIFO 63 safety core
+  is still a write on it, and because the drop counter and the
+  writer-thread priority readback are worth having on their own terms. The
+  measured cost is **+4 KB** of `latchd` in the IFS (`0x14000` →
+  `0x15000`), inside this tree's own 2 MB stop-limit.
+
+  **THE GENERAL LESSON, AND IT IS THE ONE THAT COST THE DAY: A CONTROL
+  HAS TO CHANGE EXACTLY ONE VARIABLE.** The original matrix compared two
+  tool revisions on two different days on a host whose state had moved,
+  and it read the host's state as the tree's property. A control that
+  changes the TREE and holds the tool, the host, the pinning, the guest
+  binary and the signed contract is what settles it. The archive's own
+  record of the experiment is
+  `docs/evidence/resolution/07-slog2-blame-is-the-host.txt`, and it
+  carries the three images' digests as its own input.
+
+  **THE SIGNATURE OF A STARVED SUPERVISOR LOOKS LIKE A SAFETY-LOGIC
+  BUG.** The failed session came back 84 proposals with **8** wire
+  faults and **74** envelope vetoes against the designed **84 / 12 / 7**,
+  its latched fault bits were `0x01AA` (CRC|NAN|KEEPOUT|RATE|WATCHDOG)
+  against the healthy `0x01AE` (+SEQ), and the four designed replay
+  frames were counted as RATE vetoes instead of SEQ wire faults — because
+  the retraction had re-based the sequence baseline. **Every number in
+  the safety logic was CORRECT; the data path was late.** This is §4t's
+  lesson again, one level up: *when a safety counter is wrong, suspect
+  the data path before you suspect the safety logic*.
+
+- **THE FIX: THE WRITE MOVES OFF THE SAFETY CORE, ONTO A DEDICATED
+  WRITER THREAD AT `LATCH_SLOG_WRITER_PRIO` = 40.** The handoff is a
+  **lock-free SPSC ring** (64 slots, `atomic_ulong` head/tail, release
+  on the producer and acquire on the consumer) plus a POSIX `sem_t` to
+  wake the writer. **No mutex and no condition variable anywhere on the
+  producer's path** — a mutex on the safety core is a priority-inversion
+  hazard, because a priority-40 writer holding it could block a
+  priority-63 decision thread. The writer thread **reads its own priority
+  back** (`pthread_getschedparam`) and **refuses to write** if it is not
+  SCHED_FIFO 40; `latch_slog_init()` waits for that verdict **sleeping
+  (`nanosleep`), never spinning**, because the caller is the SCHED_FIFO
+  63 thread and a spin loop there would be the very defect being fixed.
+  Priority 40 is the house precedent: it is the feedback publisher's
+  writer priority (`FB_PUB_THREAD_PRIO 40` in
+  `qnx/latch_feedback_pub.c`), below the safety core (63) and above the
+  actuator worker (20).
+
+  `slog2f()` now appears **exactly once** in the module, inside
+  `latch_slog_write()`. The **host stub drains the ring inline** — the
+  host has no `slog2`, and the producer must not block on a ring nobody
+  is draining, so the host path drains it on the producer's side; that
+  is why the gate's new rules run against the **target's** preprocessor
+  view (`_c_select_branches(mod_code, {"__QNXNTO__"})`) rather than
+  against the whole file.
+
+  **THE DROP COUNTER IS PUBLIC, BECAUSE A SILENT DROP IS A LIE.**
+  `latch_slog_dropped_count()` exposes the number of events the ring
+  could not take. A diagnostic channel that drops events without saying
+  so is the same defect as a dropped console marker (§4s): the reader
+  believes they saw everything.
+
+  **THE SIZE COST IS MEASURED, AND IT IS INSIDE THE STOP-LIMIT.** The
+  "1.44 MB image" in the sprint brief is a **do-not-build item from the
+  brief, not this tree's image**; this tree's own stop-limit is **2 MB of
+  IFS growth** (AGENTS.md §4y). Measured: `latchd` grew from `0x14000`
+  to `0x15000` in the IFS (**+4 KB**) and from **93 064** to **97 912**
+  bytes on disk (**+4 848 B**).
+
+- **A DIAGNOSIS THAT SENDS THE READER TO THE WRONG TREE COSTS MORE THAN
+  NO DIAGNOSIS AT ALL.** This is why `starvation_diagnosis()` grew a
+  THIRD case. The two-case diagnosis read "the worst decision latency is
+  INSIDE the signed window" as "the guest is at fault" — and the session
+  that broke it had a worst latency of **1 453 696 ns**, comfortably
+  INSIDE the 2 000 000 ns window. The guest was exonerated by its own
+  counters (it sent every frame the policy designs), and the cause was
+  **the environment** — the host's own timing, not a defect in either
+  the guest policy or the supervisor's tree. **A two-case diagnosis is not
+  "enough for now": every two-case diagnosis has a third case, and the
+  third case is the one that is expensive.**
+
+  The third case is recognised by the **retraction signature**, a
+  conjunction of the session's OWN counters: every frame arrived
+  (`proposals` equals the designed count) AND a frame was reclassified
+  (`wire_faults` fell below the designed count) AND a spurious RATE veto
+  appeared (`envelope_vetoes` rose above it). The **order** is a
+  decision: a latency above the window wins, because the host starvation
+  is the **upstream** cause and naming the symptom sends the reader after
+  the wrong tree. The three cases are proved against **archived
+  sessions**, not against probes the gate constructs — `04-run3-no-
+  guest-pacing.txt` is the HOST case, `02-run1-51-envelope-vetoes.txt` is
+  the DELIVERY case, and the archive's own text for that second file
+  already says the supervisor was starved and the RATE vetoes are
+  spurious.
 
 ### 4y. Facts about KERNEL-EVENT TRACING (tracelogger integration)
 

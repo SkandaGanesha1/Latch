@@ -1,0 +1,163 @@
+==============================================================================
+LATCH resolution proof -- 07-slog2-blame-is-the-host
+==============================================================================
+CORRECTION -- the 2026-12-04 `slog2` blame was WRONG
+
+WHAT WAS RECORDED, AND WHY IT WAS WRONG
+---------------------------------------
+  On 2026-12-03/04 a matrix was recorded in `AGENTS.md` 4x that read:
+
+    tree                             pinning   signature     verdict
+    dce5514 (no slog2 at all)       unpinned  84 / 12 / 7  PASS
+    HEAD 3d4e668                    0-11      84 / 8 / 74   FAIL
+    HEAD 3d4e668                    2-11      84 / 8 / 74   FAIL
+    HEAD 3d4e668                    0,1      84 / 8 / 74   FAIL
+    HEAD 3d4e668, slog2 neutralised unpinned  84 / 12 / 7  PASS
+
+  Read the way it was written, the matrix says: the host was not the
+  cause, the pinning was not the cause, and the supervisor-side
+  `slog2` write WAS.
+
+  It was wrong, and it was wrong in the most expensive direction there
+  is: it sends the reader to a tree that is not broken, and away from
+  the one that is.  `AGENTS.md` 4x's own third lesson -- "a diagnosis
+  that sends the reader to the wrong tree costs more than no
+  diagnosis" -- applies to the matrix itself.
+
+THE CONTROL EXPERIMENT
+-----------------------
+  A control is a run in which ONE variable is changed and everything
+  else is held.  The matrix above changed the TREE and compared two
+  different tool revisions at different times, so it could not separate
+  the tree from the host.
+
+  So the control was run on ONE host, in ONE session:
+
+    1. the known-good tree `dce5514` was checked out into a detached
+       worktree and BUILT FRESH (its `latchd` is 0x14000 bytes -- the
+       pre-`slog2` size, so the module really is absent);
+    2. that IFS was copied over the working tree's IFS at the path the
+       capture tool reads (`qnx/build/nto-aarch64-le/
+       latch_qemu_legacy_verify.ifs`), and the working tree's own IFS
+       was kept so it could be restored;
+    3. the WORKING TREE'S OWN capture tool was run against it, with
+       `--out` pointed at a scratch directory -- so the comparison, the
+       parser, the pinning derivation and the verdict logic were the
+       working tree's, and the published archive was untouched;
+    4. the working tree's IFS was restored and its digest re-checked.
+
+  Only the TREE differed.  The tool, the pinning, the guest binary, the
+  signed contract and the host were the same.
+
+THE INPUTS (so the record can be re-derived, not just re-read)
+-------------------------------------------------------------
+  date                : 2026-12-04
+  host                : AMD Ryzen 5 5625U, 12 hardware threads,
+                        amd_pstate=active, governor=powersave,
+                        ~2.12 GHz sustained; Fedora 45
+  control tree        : dce5514
+  control IFS SHA-256 : b6cc66fa2930749e391e5d5edac5d2f26f57ec736ffc755830879a4eb72179ba
+  changed tree        : 3d4e668 + the off-core `slog2` writer
+  changed IFS SHA-256 : a45f02ab1f192bafd69b6abfcd3163a29f1e6950993193292460150686a178e4
+  guest initramfs     : 1db472e7978eadd9e0a0b5d4043bfd760d0f56c86ca52d987b96249575039dc8
+                        (byte-identical in every run, healthy and failed)
+  signed contract     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823
+                        (byte-identical in every run)
+
+THE MEASUREMENT
+---------------
+  | run | tree | slog2 module | pinning | signature | worst decision latency | backlog peak | latched |
+  |---|---|---|---|---|---|---|---|
+  | A | dce5514 (CONTROL) | **none** | 2-11 | 84 / 8 / 74 FAIL | 1 779 872 ns | 3 frames | 0x01AA |
+  | B | 3d4e668 + off-core fix | present | 2-11 | 84 / 8 / 74 FAIL | 1 989 712 ns | 2 frames | 0x01AA |
+  | C | 3d4e668 + off-core fix | present | 0-11 | 84 / 8 / 74 FAIL | 3 982 688 ns | 1 frame | 0x01AA |
+
+  The healthy archived sessions, for contrast:
+
+  | session | signature | worst decision latency | backlog peak | latched |
+  |---|---|---|---|---|
+  | `09-canonical-session.txt` | 84 / 12 / 7 PASS | 435 888 ns | 28 frames | 0x01AE |
+  | `20261129-231342-status.txt` | 84 / 12 / 7 PASS | 1 313 904 ns | 24 frames | 0x01AE |
+
+  **RUN A IS THE FINDING.** The known-good tree, with NO `slog2` module
+  in it at all, produces the IDENTICAL starvation signature: 84 / 8 /
+  74, latched 0x01AA, and the same missing SEQ fault. The `slog2`
+  integration is therefore NOT the cause.
+
+WHAT THE THREE RUNS ACTUALLY SHOW
+---------------------------------
+  The discriminator is the PROPOSAL-BACKLOG PEAK, and it is decisive:
+
+    healthy sessions : 24 and 28 frames
+    today's sessions : 1, 2 and 3 frames
+
+  `AGENTS.md` 4t derives the required cover from the transport's own
+  measured worst gap: 6296 us of transport gap against a 1000 us tick
+  needs ceil(6296 / 1000) = 7 frames of backlog. Today's sessions never
+  built 7. The transport's sustained delivery rate had fallen below
+  the supervisor's 1 kHz consumption rate, so the backlog could not
+  grow, the 2 ms dead-man fired, the supervisor failed closed, it
+  retracted `theta` to home, and the re-based sequence baseline
+  turned the four designed replay frames into RATE vetoes.
+
+  **Every number in the safety logic was CORRECT.**  8 wire faults
+  instead of 12 and 74 vetoes instead of 7 are the arithmetic of a
+  retraction, not a safety defect.
+
+THE GUEST WAS EXONERATED BY ITS OWN TIMELINE
+----------------------------------------------
+  | session | mean gap between the nine phases | the whole 84-frame suite |
+  |---|---|---|
+  | control run A (`dce5514`) | 73.9 ms | 3.398 s |
+  | healthy archived session | 80.2 ms | 3.409 s |
+
+  The control guest was marginally FASTER than the healthy one, and its
+  guest binary and signed contract are byte-identical to the healthy
+  run's. The guest was not late. The delay is HOST-side.
+
+  The supervisor's own per-tick cost says the same thing: the typical
+  cost is unchanged (the median `latency_cycles` is 160 on the healthy
+  archived tape and 186 on the control's), while the tail is worse
+  (maximum 4 082 cycles on the healthy tape, 10 126 on the control's).
+  A host that is slower on its worst ticks is a HOST that missed its
+  deadlines.
+
+THE CONCLUSION
+--------------
+  1. The `slog2` integration is EXONERATED. The tree without it fails
+     identically.
+  2. The earlier matrix was HOST-STATE-DEPENDENT, not tree-dependent:
+     the runs that "passed with the `slog2` path neutralised" were
+     runs on a host that could sustain the transport rate that day.
+  3. The cause of the 2026-12-04 failures is the HOST's ability to
+     sustain the transport rate under TCG on this workstation.
+  4. The matrix in `AGENTS.md` 4x has been CORRECTED to say so.
+
+WHAT WAS KEPT, AND WHAT WAS NOT CLAIMED
+----------------------------------------
+  The off-core `slog2` writer is KEPT, and the reasoning for it is
+  unchanged: a bounded write on the SCHED_FIFO 63 safety core is still
+  a write on the safety core, and the writer thread now runs at
+  SCHED_FIFO 40 with a lock-free SPSC handoff and no mutex on the
+  producer's path.  The measured cost is +4 KB of `latchd` in the IFS
+  (0x14000 -> 0x15000), inside the tree's own 2 MB stop-limit.
+
+  It is NOT claimed to have fixed the 84 / 8 / 74 regression.  It did
+  not: run B is the tree WITH the off-core writer, and it fails the
+  same way run A fails without any `slog2` module at all.
+
+THE LIMITS OF THIS RECORD
+--------------------------
+  1. This record is a DIAGNOSIS, not a measurement of the shipped
+     tree's behaviour. The archived canonical session under
+     `docs/evidence/on-target/` remains the quotable evidence, and it
+     was captured on a host that could support the measurement.
+  2. The on-target capture bound to the HEAD SHA at capture time is
+     STILL OUTSTANDING: three consecutive captures on this host
+     (control, HEAD pinned, HEAD unpinned) all returned 84 / 8 / 74
+     and were correctly quarantined rather than published. The
+     capture tool refusing to publish a starved session is the
+     fail-closed behaviour working.
+  3. `AGENTS.md` 4t's rule is unchanged and is what made this
+     correction possible: a TCG measurement must not share the host
+     with a CPU-heavy job.

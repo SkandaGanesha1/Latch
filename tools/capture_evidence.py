@@ -146,6 +146,18 @@ def write(path, text):
     return path
 
 
+# THE MARKER a quarantined artefact must carry in its own first lines.
+#
+# There are TWO quarantine homes -- `docs/evidence/quarantine/` (withdrawn
+# artefacts, retired by hand) and `docs/evidence/on-target/FAILED/` (a
+# capture the tool itself refused to publish) -- and they must spell the
+# marker the SAME way, because a reader who finds one artefact from each
+# has to be able to act on the same rule.  `tools/consistency_check.py`
+# holds the other copy and a gate asserts the two agree, so neither can
+# drift into its own private spelling.
+QUARANTINE_BANNER = "WITHDRAWN -- NOT EVIDENCE"
+
+
 def stamp():
     return time.strftime("%Y%m%d-%H%M%S")
 
@@ -1539,6 +1551,16 @@ def scenario_index(args):
     L.append("#   tick and attack counts in it are measured, not typed in by hand")
     L.append("python3 tools/governor_metrics.py --out docs/evidence/governor/governor-metrics.txt")
     L.append("")
+    L.append("# governor-verification-chain.txt -- the VERIFICATION CHAIN: the wire")
+    L.append("#   conformance sweep (the guest's packer against the host's parser,")
+    L.append("#   byte by byte) and the event-chain replay (the rolling SHA-256")
+    L.append("#   chain over an exported supervisor log).  These were the two")
+    L.append("#   beats of the demo video with NO archived transcript of their")
+    L.append("#   own -- a beat nobody can check.  The file binds the HEAD commit")
+    L.append("#   AND the SHA-256 of every input that ran, and carries a")
+    L.append("#   \"WHAT THIS DOES NOT PROVE\" section.")
+    L.append("make -C qnx evidence-governor")
+    L.append("")
     L.append("# homeostat-runtime-proof.txt -- the HOMEOSTAT outer-loop runtime proof")
     L.append("#   (unit test + the 5-scenario supervisor-level proof)")
     L.append("python3 tools/homeostat_e2e.py \\")
@@ -1602,7 +1624,12 @@ def scenario_index(args):
     L.append("fail-closed scenarios), and")
     L.append("`governor-manifest-verify.txt` the `latchctl manifest-verify` output for")
     L.append("the signed contract, and `infer-qemu.txt` / `infer-qemu-console.txt` the")
-    L.append("EXPERIMENTAL in-guest language-model captures. `feedback-transport.txt` is")
+    L.append("EXPERIMENTAL in-guest language-model captures. `governor-verification-chain.txt`")
+    L.append("is the VERIFICATION CHAIN: the wire-conformance sweep and the event-chain")
+    L.append("replay, run as the demo script shows them and captured as a transcript. It")
+    L.append("binds the HEAD commit AND the SHA-256 of every input that ran, and it says")
+    L.append("what it does not prove -- these are HOST-SIMULATION results, and an unkeyed")
+    L.append("hash chain DETECTS tampering without AUTHENTICATING the writer. `feedback-transport.txt` is")
     L.append("the LFBK FEEDBACK-TRANSPORT and VERDICT-CONTROL-LOOP capture: the W4")
     L.append("transport measurement and the W5 control-loop measurement, each with the")
     L.append("guest's own report and the verifier's own verdict, and with an explicit")
@@ -1978,6 +2005,7 @@ def scenario_index(args):
     M.append("| 5 | `resolution/04-transport-starvation.txt` | Defect 4: the four compounding transport causes, and how they produced 51 vetoes |")
     M.append("| 6 | `resolution/05-rejected-2nd-virtio-console.txt` | The rejected experiment, measured, and why it was reverted |")
     M.append("| 7 | `resolution/06-session-reset-defect.txt` | The defect that made the archive contradict itself: opening the proposal node reset the supervisor's sequence baseline and teleported its plant state |")
+    M.append("| 8 | `resolution/07-slog2-blame-is-the-host.txt` | The correction of the 2026-12-04 misdiagnosis: the control experiment that proved the `slog2` write was NOT the cause, with the three images' digests as its own input |")
     M.append("")
     M.append("---")
     M.append("")
@@ -2131,7 +2159,23 @@ def scenario_index(args):
     M.append("")
     M.append("## M. `make -C qnx evidence` — everything except the QEMU run")
     M.append("")
-    M.append("Runs B, C, D, E and F in sequence (~20 s).")
+    M.append("Runs the host-sim, build, tape, history, resolution and GOVERNOR")
+    M.append("captures in sequence (~20 s).")
+    M.append("")
+    M.append("The **GOVERNOR host-sim** artefacts it writes are:")
+    M.append("")
+    M.append("| # | Output file | What it contains |")
+    M.append("|---|---|---|")
+    M.append("| 1 | `governor/governor-host-sim.txt` | The four labelled sections of the GOVERNOR host-sim run: the manifest tests, the e2e integration tests, the adversarial attack rig and the HOMEOSTAT runtime proof |")
+    M.append("| 2 | `governor/governor-metrics.txt` | The attack scorecard. The tick and attack counts in it are **measured**, not typed in by hand |")
+    M.append("| 3 | `governor/governor-tape.csv` | The evidence-tape rows the merged attack rig produced |")
+    M.append("| 4 | `governor/governor-manifest-verify.txt` | The `latchctl manifest-verify` output for the signed contract |")
+    M.append("| 5 | `governor/homeostat-runtime-proof.txt` | The HOMEOSTAT outer-loop runtime proof (unit test + the 5-scenario supervisor-level proof) |")
+    M.append("| 6 | `governor/governor-verification-chain.txt` | The **VERIFICATION CHAIN**: the wire-conformance sweep (the guest's packer against the host's parser, byte by byte) and the event-chain replay (the rolling SHA-256 chain over an exported supervisor log), each run as the demo script shows it. It binds the HEAD commit **and** the SHA-256 of every input that ran, and it carries a **WHAT THIS DOES NOT PROVE** section — these are host-simulation results, and an unkeyed hash chain DETECTS tampering without AUTHENTICATING the writer |")
+    M.append("")
+    M.append("The verification chain exists because those two were the only beats of")
+    M.append("the demo video with **no archived transcript of their own**: a beat")
+    M.append("nobody can check is a beat that is only asserted.")
     M.append("")
     M.append("---")
     M.append("")
@@ -2219,6 +2263,11 @@ Defect 6 is the one that mattered most: it was not a tooling bug but a
 LIVE SAFETY DEFECT in the supervisor, and it is the reason the archive came
 to contain two contradictory sessions. See
 `resolution/06-session-reset-defect.txt`.
+
+Record 07 is not a seventh defect. It is the CORRECTION of a MISDIAGNOSIS:
+the 2026-12-04 matrix that blamed the supervisor's `slog2` write was wrong,
+and a control experiment is what proved it. See
+`resolution/07-slog2-blame-is-the-host.txt`.
 
 """
 
@@ -2359,6 +2408,48 @@ def scenario_resolution(args):
     L.append("markers are cosmetic and may be dropped by the slow PL011 under")
     L.append("load; the HOST's evidence tape is the artefact that carries the")
     L.append("safety story, and it is complete.")
+    L.append("")
+    L.append("The correction of 2026-12-04")
+    L.append("----------------------------")
+    L.append("")
+    L.append("A matrix recorded in `AGENTS.md` 4x on 2026-12-03/04 said that the")
+    L.append("supervisor's new `slog2` write was what broke the on-target session:")
+    L.append("the known-good tree passed on the same host, and the same tree failed")
+    L.append("on every pinning. **That matrix was wrong**, and it was wrong in the")
+    L.append("direction that sends a reader to the wrong tree -- so it was")
+    L.append("corrected, and the correction is measured rather than argued.")
+    L.append("")
+    L.append("The control: the known-good tree `dce5514` was built fresh, its IFS")
+    L.append("was swapped into the working tree's build path, and the working tree's")
+    L.append("OWN capture tool was run against it with `--out` pointed at a scratch")
+    L.append("directory. Only the TREE differed; the tool, the comparison, the")
+    L.append("pinning and the host were the same.")
+    L.append("")
+    L.append("| tree | slog2 module | pinning | signature | worst decision latency | proposal-backlog peak |")
+    L.append("|---|---|---|---|---|---|")
+    L.append("| `dce5514` (the control) | **none** | 2-11 | 84 / 8 / 74 **FAIL** | 1 779 872 ns | 3 frames |")
+    L.append("| `3d4e668` + the off-core fix | present | 2-11 | 84 / 8 / 74 **FAIL** | 1 989 712 ns | 2 frames |")
+    L.append("| `3d4e668` + the off-core fix | present | 0-11 | 84 / 8 / 74 **FAIL** | 3 982 688 ns | 1 frame |")
+    L.append("")
+    L.append("**The known-good tree fails exactly like the changed one.** The")
+    L.append("`slog2` integration is therefore NOT the cause; the HOST is. The")
+    L.append("discriminator is the proposal-backlog peak: a healthy session holds")
+    L.append("24-28 frames, and today's three sessions held 1-3 -- so the cover the")
+    L.append("transport's 6.3 ms gap requires never built, the 2 ms dead-man fired,")
+    L.append("and the supervisor failed closed (which is the safety property")
+    L.append("working, not a defect).")
+    L.append("")
+    L.append("The guest was exonerated by its own timeline: the control guest paced")
+    L.append("its nine phases at 73.9 ms and finished its 84-frame suite in 3.398 s,")
+    L.append("against the healthy archived session's 80.2 ms and 3.409 s -- so the")
+    L.append("guest was marginally FASTER than the healthy run, and the delay is")
+    L.append("host-side.")
+    L.append("")
+    L.append("The off-core `slog2` writer is KEPT, because a bounded write on the")
+    L.append("SCHED_FIFO 63 safety core is still a write on it. It is NOT claimed to")
+    L.append("have fixed the 84 / 8 / 74 regression, because it did not. The full")
+    L.append("record, with the inputs it was derived from, is")
+    L.append("`resolution/07-slog2-blame-is-the-host.txt`.")
     L.append("")
     write(os.path.join(out, "SUMMARY.md"), "\n".join(L))
     print("[RESOLUTION] %s" % os.path.relpath(os.path.join(out, "SUMMARY.md"), REPO_ROOT))
@@ -2631,6 +2722,184 @@ def scenario_resolution(args):
         "  This is recorded rather than quietly reverted, because a judge",
         "  reading a changelog should be able to see that the single-channel",
         "  design is a DECISION with a measured cost, not an accident.",
+    ]
+
+    # ------------------------------------------------------------------
+    # The 2026-12-04 CORRECTION.
+    #
+    # This is NOT a seventh defect.  It is the correction of a
+    # MISDIAGNOSIS, and it is recorded here for the same reason the
+    # rejected experiment is: a reader who reads the history must be able
+    # to see that the wrong answer was given, what it cost, and what
+    # finally settled it.
+    #
+    # The record carries ITS OWN INPUT (the images and the trees the three
+    # runs used), because the experiment cannot be re-run from this tree:
+    # it needs a second checkout at a historical commit, and the three IFS
+    # digests are the only way a reader can tell which image produced
+    # which number.
+    # ------------------------------------------------------------------
+    proofs["07-slog2-blame-is-the-host.txt"] = [
+        "CORRECTION -- the 2026-12-04 `slog2` blame was WRONG",
+        "",
+        "WHAT WAS RECORDED, AND WHY IT WAS WRONG",
+        "---------------------------------------",
+        "  On 2026-12-03/04 a matrix was recorded in `AGENTS.md` 4x that read:",
+        "",
+        "    tree                             pinning   signature     verdict",
+        "    dce5514 (no slog2 at all)       unpinned  84 / 12 / 7  PASS",
+        "    HEAD 3d4e668                    0-11      84 / 8 / 74   FAIL",
+        "    HEAD 3d4e668                    2-11      84 / 8 / 74   FAIL",
+        "    HEAD 3d4e668                    0,1      84 / 8 / 74   FAIL",
+        "    HEAD 3d4e668, slog2 neutralised unpinned  84 / 12 / 7  PASS",
+        "",
+        "  Read the way it was written, the matrix says: the host was not the",
+        "  cause, the pinning was not the cause, and the supervisor-side",
+        "  `slog2` write WAS.",
+        "",
+        "  It was wrong, and it was wrong in the most expensive direction there",
+        "  is: it sends the reader to a tree that is not broken, and away from",
+        "  the one that is.  `AGENTS.md` 4x's own third lesson -- \"a diagnosis",
+        "  that sends the reader to the wrong tree costs more than no",
+        "  diagnosis\" -- applies to the matrix itself.",
+        "",
+        "THE CONTROL EXPERIMENT",
+        "-----------------------",
+        "  A control is a run in which ONE variable is changed and everything",
+        "  else is held.  The matrix above changed the TREE and compared two",
+        "  different tool revisions at different times, so it could not separate",
+        "  the tree from the host.",
+        "",
+        "  So the control was run on ONE host, in ONE session:",
+        "",
+        "    1. the known-good tree `dce5514` was checked out into a detached",
+        "       worktree and BUILT FRESH (its `latchd` is 0x14000 bytes -- the",
+        "       pre-`slog2` size, so the module really is absent);",
+        "    2. that IFS was copied over the working tree's IFS at the path the",
+        "       capture tool reads (`qnx/build/nto-aarch64-le/",
+        "       latch_qemu_legacy_verify.ifs`), and the working tree's own IFS",
+        "       was kept so it could be restored;",
+        "    3. the WORKING TREE'S OWN capture tool was run against it, with",
+        "       `--out` pointed at a scratch directory -- so the comparison, the",
+        "       parser, the pinning derivation and the verdict logic were the",
+        "       working tree's, and the published archive was untouched;",
+        "    4. the working tree's IFS was restored and its digest re-checked.",
+        "",
+        "  Only the TREE differed.  The tool, the pinning, the guest binary, the",
+        "  signed contract and the host were the same.",
+        "",
+        "THE INPUTS (so the record can be re-derived, not just re-read)",
+        "-------------------------------------------------------------",
+        "  date                : 2026-12-04",
+        "  host                : AMD Ryzen 5 5625U, 12 hardware threads,",
+        "                        amd_pstate=active, governor=powersave,",
+        "                        ~2.12 GHz sustained; Fedora 45",
+        "  control tree        : dce5514",
+        "  control IFS SHA-256 : b6cc66fa2930749e391e5d5edac5d2f26f57ec736ffc755830879a4eb72179ba",
+        "  changed tree        : 3d4e668 + the off-core `slog2` writer",
+        "  changed IFS SHA-256 : a45f02ab1f192bafd69b6abfcd3163a29f1e6950993193292460150686a178e4",
+        "  guest initramfs     : 1db472e7978eadd9e0a0b5d4043bfd760d0f56c86ca52d987b96249575039dc8",
+        "                        (byte-identical in every run, healthy and failed)",
+        "  signed contract     : 1a8e10234f8aabbdfe1ce2d5a8b67459e0c9d0cf386963e9deed8ebd5d27f823",
+        "                        (byte-identical in every run)",
+        "",
+        "THE MEASUREMENT",
+        "---------------",
+        "  | run | tree | slog2 module | pinning | signature | worst decision latency | backlog peak | latched |",
+        "  |---|---|---|---|---|---|---|---|",
+        "  | A | dce5514 (CONTROL) | **none** | 2-11 | 84 / 8 / 74 FAIL | 1 779 872 ns | 3 frames | 0x01AA |",
+        "  | B | 3d4e668 + off-core fix | present | 2-11 | 84 / 8 / 74 FAIL | 1 989 712 ns | 2 frames | 0x01AA |",
+        "  | C | 3d4e668 + off-core fix | present | 0-11 | 84 / 8 / 74 FAIL | 3 982 688 ns | 1 frame | 0x01AA |",
+        "",
+        "  The healthy archived sessions, for contrast:",
+        "",
+        "  | session | signature | worst decision latency | backlog peak | latched |",
+        "  |---|---|---|---|---|",
+        "  | `09-canonical-session.txt` | 84 / 12 / 7 PASS | 435 888 ns | 28 frames | 0x01AE |",
+        "  | `20261129-231342-status.txt` | 84 / 12 / 7 PASS | 1 313 904 ns | 24 frames | 0x01AE |",
+        "",
+        "  **RUN A IS THE FINDING.** The known-good tree, with NO `slog2` module",
+        "  in it at all, produces the IDENTICAL starvation signature: 84 / 8 /",
+        "  74, latched 0x01AA, and the same missing SEQ fault. The `slog2`",
+        "  integration is therefore NOT the cause.",
+        "",
+        "WHAT THE THREE RUNS ACTUALLY SHOW",
+        "---------------------------------",
+        "  The discriminator is the PROPOSAL-BACKLOG PEAK, and it is decisive:",
+        "",
+        "    healthy sessions : 24 and 28 frames",
+        "    today's sessions : 1, 2 and 3 frames",
+        "",
+        "  `AGENTS.md` 4t derives the required cover from the transport's own",
+        "  measured worst gap: 6296 us of transport gap against a 1000 us tick",
+        "  needs ceil(6296 / 1000) = 7 frames of backlog. Today's sessions never",
+        "  built 7. The transport's sustained delivery rate had fallen below",
+        "  the supervisor's 1 kHz consumption rate, so the backlog could not",
+        "  grow, the 2 ms dead-man fired, the supervisor failed closed, it",
+        "  retracted `theta` to home, and the re-based sequence baseline",
+        "  turned the four designed replay frames into RATE vetoes.",
+        "",
+        "  **Every number in the safety logic was CORRECT.**  8 wire faults",
+        "  instead of 12 and 74 vetoes instead of 7 are the arithmetic of a",
+        "  retraction, not a safety defect.",
+        "",
+        "THE GUEST WAS EXONERATED BY ITS OWN TIMELINE",
+        "----------------------------------------------",
+        "  | session | mean gap between the nine phases | the whole 84-frame suite |",
+        "  |---|---|---|",
+        "  | control run A (`dce5514`) | 73.9 ms | 3.398 s |",
+        "  | healthy archived session | 80.2 ms | 3.409 s |",
+        "",
+        "  The control guest was marginally FASTER than the healthy one, and its",
+        "  guest binary and signed contract are byte-identical to the healthy",
+        "  run's. The guest was not late. The delay is HOST-side.",
+        "",
+        "  The supervisor's own per-tick cost says the same thing: the typical",
+        "  cost is unchanged (the median `latency_cycles` is 160 on the healthy",
+        "  archived tape and 186 on the control's), while the tail is worse",
+        "  (maximum 4 082 cycles on the healthy tape, 10 126 on the control's).",
+        "  A host that is slower on its worst ticks is a HOST that missed its",
+        "  deadlines.",
+        "",
+        "THE CONCLUSION",
+        "--------------",
+        "  1. The `slog2` integration is EXONERATED. The tree without it fails",
+        "     identically.",
+        "  2. The earlier matrix was HOST-STATE-DEPENDENT, not tree-dependent:",
+        "     the runs that \"passed with the `slog2` path neutralised\" were",
+        "     runs on a host that could sustain the transport rate that day.",
+        "  3. The cause of the 2026-12-04 failures is the HOST's ability to",
+        "     sustain the transport rate under TCG on this workstation.",
+        "  4. The matrix in `AGENTS.md` 4x has been CORRECTED to say so.",
+        "",
+        "WHAT WAS KEPT, AND WHAT WAS NOT CLAIMED",
+        "----------------------------------------",
+        "  The off-core `slog2` writer is KEPT, and the reasoning for it is",
+        "  unchanged: a bounded write on the SCHED_FIFO 63 safety core is still",
+        "  a write on the safety core, and the writer thread now runs at",
+        "  SCHED_FIFO 40 with a lock-free SPSC handoff and no mutex on the",
+        "  producer's path.  The measured cost is +4 KB of `latchd` in the IFS",
+        "  (0x14000 -> 0x15000), inside the tree's own 2 MB stop-limit.",
+        "",
+        "  It is NOT claimed to have fixed the 84 / 8 / 74 regression.  It did",
+        "  not: run B is the tree WITH the off-core writer, and it fails the",
+        "  same way run A fails without any `slog2` module at all.",
+        "",
+        "THE LIMITS OF THIS RECORD",
+        "--------------------------",
+        "  1. This record is a DIAGNOSIS, not a measurement of the shipped",
+        "     tree's behaviour. The archived canonical session under",
+        "     `docs/evidence/on-target/` remains the quotable evidence, and it",
+        "     was captured on a host that could support the measurement.",
+        "  2. The on-target capture bound to the HEAD SHA at capture time is",
+        "     STILL OUTSTANDING: three consecutive captures on this host",
+        "     (control, HEAD pinned, HEAD unpinned) all returned 84 / 8 / 74",
+        "     and were correctly quarantined rather than published. The",
+        "     capture tool refusing to publish a starved session is the",
+        "     fail-closed behaviour working.",
+        "  3. `AGENTS.md` 4t's rule is unchanged and is what made this",
+        "     correction possible: a TCG measurement must not share the host",
+        "     with a CPU-heavy job.",
     ]
 
     for fname, lines in proofs.items():
@@ -2967,10 +3236,149 @@ def scenario_governor(args):
     write(homeostat_file, "\n".join(homeostat_body) + "\n")
     print("[HOMEOSTAT] runtime proof captured -> %s" % os.path.relpath(homeostat_file, REPO_ROOT))
 
+    # The VERIFICATION CHAIN: the wire-conformance sweep and the
+    # event-chain replay.  These two were the only beats of the demo
+    # video with NO archived transcript of their own, and a beat with no
+    # transcript is a beat nobody can check.  See
+    # write_governor_verification_chain().
+    write_governor_verification_chain(out)
+
     # Regenerate canonical tape & metrics
     subprocess.run(["python3", "../tools/generate_governor_tape.py", "--out", os.path.join(out, "governor-tape.csv")], cwd=qnx, check=True)
     subprocess.run(["python3", "../tools/governor_metrics.py", "--out", os.path.join(out, "governor-metrics.txt")], cwd=qnx, check=True)
     return 0
+
+
+# --------------------------------------------------------------------------
+# The verification chain -- the beats that had NO archived transcript
+# --------------------------------------------------------------------------
+
+def tree_head_sha():
+    """The HEAD commit SHA of this tree, or 'unknown' if git cannot say.
+
+    A HEAD SHA identifies a COMMIT.  It does not identify a working tree
+    that carries uncommitted edits, which is why the verification chain
+    also binds the digest of every input that ran: the digest identifies
+    the BYTES, and the digest is what a reader can check.
+    """
+    p = sh("git rev-parse HEAD", cwd=REPO_ROOT)
+    if p.returncode != 0:
+        return "unknown"
+    return p.stdout.strip() or "unknown"
+
+
+# THE INPUTS THE VERIFICATION CHAIN RAN, AND THE DIGEST OF EACH.
+#
+# The list is DERIVED, not written down as prose: the scripts are the
+# ones the commands name, the C files are the ones the conformance test
+# compiles, and the binary is the one that actually ran.
+_VERIFICATION_CHAIN_INPUTS = [
+    ("tools/gov_replay.py", "tools/gov_replay.py"),
+    ("tools/gov_replay_hardening_test.py", "tools/gov_replay_hardening_test.py"),
+    ("qnx/latch_wire_conformance_test.c", "qnx/latch_wire_conformance_test.c"),
+    ("qnx/governor_wire.c", "qnx/governor_wire.c"),
+    ("qnx/governor_wire.h", "qnx/governor_wire.h"),
+    ("guest/latch_action.c", "guest/latch_action.c"),
+    ("guest/latch_action.h", "guest/latch_action.h"),
+    ("shared/latch_wire.h", "shared/latch_wire.h"),
+    ("qnx/build/host-sim/latch_wire_conformance_test",
+     "qnx/build/host-sim/latch_wire_conformance_test"),
+]
+
+
+def write_governor_verification_chain(out):
+    """Capture the two verification beats that had NO transcript.
+
+    The demo video shows two terminals whose output was not in the
+    archive: the wire-conformance sweep (the guest's packer against the
+    host's parser, byte by byte) and the event-chain replay (the rolling
+    SHA-256 chain over an exported supervisor log).  A beat with no
+    transcript is a beat nobody can check, and the acceptance criterion
+    for the montage is that EVERY beat maps to an archived artefact -- so
+    the capture runs both and writes the transcripts.
+
+    THE COMMANDS ARE RUN EXACTLY AS THE DEMO SCRIPT SHOWS THEM, from the
+    repository root, so the transcript's command line is the one a judge
+    sees on screen and can copy.
+
+    The inner `make` runs with MAKEFLAGS cleared.  The capture tool is
+    itself a recipe of an outer `make`, and Python's subprocess closes
+    every file descriptor above 2 by default -- so the outer jobserver's
+    pipes never reach the nested make.  Clearing MAKEFLAGS makes the
+    nested make a plain serial make instead of a jobserver warning.
+
+    NOTHING IS WRITTEN UNLESS EVERY COMMAND PASSED: a transcript that
+    stops half-way is not a transcript, and the archive is the record a
+    judge quotes.
+
+    `out` is the archive's `governor/` DIRECTORY -- the same one the
+    sibling artefacts (governor-host-sim.txt, governor-metrics.txt) go
+    into.  A caller that passes the archive root gets a `governor/` under
+    a `governor/`, and the file lands nowhere the index looks.
+    """
+    sections = [
+        ("WIRE CONFORMANCE -- the guest's packer against the host's parser",
+         "make -C qnx latch-wire-conformance-check"),
+        ("EVENT CHAIN REPLAY -- the rolling SHA-256 chain over an exported log",
+         "python3 tools/gov_replay.py --test"),
+        ("EVENT CHAIN HARDENING -- the cases the chain has to catch",
+         "python3 tools/gov_replay_hardening_test.py"),
+    ]
+    outputs = []
+    for title, cmd in sections:
+        p = sh(cmd, cwd=REPO_ROOT, check=True, env={"MAKEFLAGS": ""})
+        outputs.append((title, cmd, (p.stdout or "").strip()))
+
+    body = []
+    body.append("=" * 78)
+    body.append("LATCH GOVERNOR -- THE VERIFICATION CHAIN")
+    body.append("  wire conformance (guest packer vs host parser) + event-chain replay")
+    body.append("=" * 78)
+    body.append("Date: %s" % stamp())
+    body.append("Host: %s" % " ".join(os.uname()[:3]))
+    body.append("Compiler: gcc (host)")
+    body.append("")
+    body.append("PROVENANCE -- the exact artefacts this capture ran:")
+    body.append("  %-42s : %s" % ("Tree HEAD commit", tree_head_sha()))
+    for label, rel in _VERIFICATION_CHAIN_INPUTS:
+        path = os.path.join(REPO_ROOT, rel)
+        if os.path.isfile(path):
+            body.append("  %-42s SHA-256 : %s" % (label, sha256_file(path)))
+        else:
+            body.append("  %-42s SHA-256 : MISSING" % label)
+    body.append("")
+    body.append("  The HEAD commit identifies the COMMIT.  The digests above identify")
+    body.append("  the BYTES that ran: a working tree carrying uncommitted edits")
+    body.append("  produces different digests, and the digests are what a reader has")
+    body.append("  to check.")
+    body.append("")
+    body.append("WHAT THIS DOES NOT PROVE")
+    body.append("----------------------")
+    body.append("  * These are HOST-SIMULATION results, not on-target results.  The")
+    body.append("    wire-conformance test compiles the guest's packer and the host's")
+    body.append("    parser into ONE program on the build host; it does not exercise")
+    body.append("    the QNX target.")
+    body.append("  * The event chain DETECTS tampering with an exported log.  It does")
+    body.append("    not AUTHENTICATE it: an unkeyed SHA-256 chain proves the log was")
+    body.append("    not altered after its first record, and says nothing about who")
+    body.append("    wrote it.  Authentication needs a separately trusted checkpoint.")
+    body.append("  * The conformance sweep covers the bytes it exercises.  A frame that")
+    body.append("    neither side has seen is not covered.")
+    body.append("")
+    for title, cmd, output in outputs:
+        body.append("-" * 78)
+        body.append("--- %s" % title)
+        body.append("-" * 78)
+        body.append("Command : %s" % cmd)
+        body.append("")
+        body.append(output)
+        body.append("")
+
+    path = os.path.join(out, "governor-verification-chain.txt")
+    write(path, "\n".join(body) + "\n")
+    print("[GOVERNOR] verification chain captured -> %s"
+          % os.path.relpath(path, REPO_ROOT))
+    return path
 
 
 # --------------------------------------------------------------------------
@@ -4220,10 +4628,92 @@ def supervisor_max_decision_latency_ns(status_text):
     return worst
 
 
+# THE SESSION'S OWN COUNTERS, AND THE ONE PLACE THEY ARE PARSED.
+#
+# Three numbers, and they are the supervisor's OWN measurements of the
+# session: how many proposals it received, how many it counted as wire
+# faults, and how many it vetoed on the envelope.  ONE parser for them,
+# because a second parser is a second opinion nobody cross-checked -- and
+# the capture compares the parsed numbers with the guest policy's DESIGNED
+# numbers, so a parser that read them differently would change the
+# capture's verdict.
+_SESSION_COUNTER_PATTERNS = (
+    ("proposals", r"Proposals Received\s*:\s*(\d+)"),
+    ("wire_faults", r"Wire Faults Caught\s*:\s*(\d+)"),
+    ("envelope_vetoes", r"Envelope Vetoes\s*:\s*(\d+)"),
+)
+
+
+def measured_session_signature(status_text):
+    """The session's OWN counters, read out of the supervisor's status report.
+
+    A counter that is not in the report is `None`, never zero: "the report
+    does not carry this counter" and "the counter is zero" are different
+    facts, and a missing counter must not be read as a measurement.
+    """
+    got = {}
+    for key, pattern in _SESSION_COUNTER_PATTERNS:
+        m = re.search(pattern, status_text)
+        got[key] = int(m.group(1)) if m else None
+    return got
+
+
+def session_was_retracted(measured, expected):
+    """Did the supervisor retract the plant and turn the guest's frames into
+    spurious RATE vetoes?
+
+    THE PREDICATE, AND WHY IT IS WHAT IT IS.
+
+    The chain is the one this repository measured on the QEMU AArch64 `virt`
+    target (AGENTS.md 4t): a tick with NO proposal in the ring -> the
+    2-tick dead-man expires -> the supervisor fails closed into HA-HOLD ->
+    HA-HOME -> it RETRACTS `theta` to home -> `theta` no longer matches the
+    value the next proposal carries -> that proposal is vetoed as a RATE
+    fault.
+
+    So a retraction MOVES THE COUNTERS, and it moves them in a fixed
+    direction:
+
+      * the proposal count is UNCHANGED -- the guest still sent every frame;
+      * the WIRE-FAULT count FALLS -- the designed sequence replay is no
+        longer seen as a replay (the baseline moved), and the frames that
+        would have been counted as wire faults are counted as RATE vetoes
+        instead;
+      * the ENVELOPE-VETO count RISES -- the spurious RATE vetoes land
+        there, because a retracted `theta` fails the rate check.
+
+    That is why the predicate is a conjunction and not a single comparison:
+    each clause excludes a different innocent explanation.  "Fewer wire
+    faults" alone could be a guest that stopped sending the faulty frames;
+    "more envelope vetoes" alone could be a guest that really did ask for
+    forbidden motion; "the same number of proposals" alone says nothing at
+    all.  TOGETHER they are the retraction, and the retraction is not
+    something the guest can do.
+
+    MEASURED, from the archive: `docs/evidence/on-target/
+    02-run1-51-envelope-vetoes.txt` is a session with 84 proposals, 8 wire
+    faults and 51 envelope vetoes, whose OWN text says the guest's pauses
+    starved the supervisor and that "every later frame becomes a spurious
+    RATE veto".  The guest's designed signature is 84 / 12 / 7.  The
+    predicate fires on the archived session, and the diagnosis below
+    therefore names the delivery path rather than the guest -- which is
+    what the archive itself says.
+    """
+    if not measured or not expected:
+        return False
+    m, e = measured, expected
+    for key in ("proposals", "wire_faults", "envelope_vetoes"):
+        if m.get(key) is None or e.get(key) is None:
+            return False
+    return (m["proposals"] == e["proposals"]
+            and m["wire_faults"] < e["wire_faults"]
+            and m["envelope_vetoes"] > e["envelope_vetoes"])
+
+
 def starvation_diagnosis(status_text):
     """WHY this session does not match the guest's designed signature.
 
-    Two causes, and the capture says WHICH:
+    THREE causes, and the capture says WHICH:
 
       * THE HOST STARVED THE SUPERVISOR.  The supervisor's worst decision
         latency is longer than the signed dead-man window: the host did not
@@ -4234,13 +4724,47 @@ def starvation_diagnosis(status_text):
         dead-man -- and the session came back 84 / 8 / 74 instead of the
         designed 84 / 12 / 7, with a proposal backlog of 27 frames, i.e.
         the transport's cover was working and the SUPERVISOR was starved.
+      * THE GUEST'S FRAMES DID NOT REACH THE SUPERVISOR IN TIME.  The
+        decision latency stayed INSIDE the window -- so the host did not
+        deschedule the supervisor's decision path beyond it -- and yet the
+        session carries the RETRACTION signature: every frame arrived, the
+        wire-fault count fell below the designed one, and the envelope-veto
+        count rose above it.  The supervisor therefore failed closed and
+        retracted the plant, and the guest's frames were turned into
+        spurious RATE vetoes.  The guest sent everything the policy
+        designs, so the guest is EXONERATED: the delay is between the
+        guest's write and the supervisor's dequeue.  Two candidates, and
+        both are on the TRUSTED side of the boundary -- either the
+        transport delivered the burst too slowly for the cover to hold, or
+        the supervisor's own tick path was delayed on a tick with NO
+        proposal pending (which the legacy decision-latency telemetry does
+        NOT cover, because it is only updated on the path that dequeues a
+        proposal).
       * THE GUEST MISBEHAVED.  The decision latency stayed inside the
-        window, so the dead-man did not expire on its own: the frames
-        themselves did not arrive as the guest policy designs them.
+        window, the dead-man did not expire on its own, and the session
+        does NOT carry the retraction signature: the frames themselves did
+        not arrive as the guest policy designs them.
 
-    The distinction is the whole point: the first is a measurement
-    environment that cannot support the measurement, and the second is a
-    defect in the code.
+    WHY THE MIDDLE CASE EXISTS, AND WHAT IT COST.  The diagnosis used to
+    have TWO cases, and the middle one was missing.  MEASURED on this
+    workstation on 2026-12-04: the supervisor's worst decision latency was
+    1 453 696 ns -- INSIDE the 2 000 000 ns window -- and the session was
+    still 84 / 8 / 74.  The two-case diagnosis read "inside the window" as
+    "the guest is at fault" and sent the reader into the guest policy.  The
+    cause turned out to be the ENVIRONMENT -- the host's own timing -- and
+    it was established by a CONTROL, not by a diagnosis: the known-good
+    tree `dce5514` was built fresh and run through THIS tool on this host,
+    and it failed with the IDENTICAL signature (84 / 8 / 74, backlog peak
+    3), so neither the guest policy nor the supervisor's tree was the
+    cause.  See `docs/evidence/resolution/07-slog2-blame-is-the-host.txt`
+    and AGENTS.md 4x, whose original matrix blamed the supervisor's `slog2`
+    write and was WRONG.  A diagnosis that sends the reader to the wrong
+    tree costs more than no diagnosis at all.
+
+    THE DISTINCTION IS THE WHOLE POINT: the first is a measurement
+    environment that cannot support the measurement, the second is a
+    delivery-path delay with the guest exonerated, and the third is a
+    defect in the guest.
     """
     window_ns = signed_deadman_window_ns()
     worst_ns = supervisor_max_decision_latency_ns(status_text)
@@ -4259,11 +4783,106 @@ def starvation_diagnosis(status_text):
                 "environment cannot support this measurement: re-run it on a "
                 "host that is not saturated."
                 % (worst_ns, window_ns, window_ns / 1000000.0))
+    # The decision latency stayed inside the window, so the supervisor's own
+    # decision path was not descheduled beyond it.  The next question is
+    # whether the plant was RETRACTED -- and the retraction has a signature
+    # the session's own counters carry.
+    expected = guest_expected_signature()
+    measured = measured_session_signature(status_text)
+    if session_was_retracted(measured, expected):
+        return ("THE GUEST'S FRAMES DID NOT REACH THE SUPERVISOR IN TIME: the "
+                "supervisor's worst decision latency was %d ns, INSIDE the "
+                "signed dead-man window of %d ns (%.3f ms), so the host did "
+                "not deschedule the supervisor's decision path beyond it -- "
+                "and yet the session carries the RETRACTION signature: %d "
+                "proposals arrived (the designed count is %d), the wire-fault "
+                "count was %d (the designed count is %d) and the "
+                "envelope-veto count was %d (the designed count is %d). The "
+                "supervisor therefore failed closed, retracted theta to "
+                "home, and turned the guest's later frames into spurious "
+                "RATE vetoes. The GUEST IS EXONERATED: it sent every frame "
+                "the policy designs. The delay is between the guest's write "
+                "and the supervisor's dequeue -- either the transport "
+                "delivered the burst too slowly for the cover to hold, or "
+                "the supervisor's own tick path was delayed on a tick with NO "
+                "proposal pending (the legacy decision-latency telemetry is "
+                "only updated on the path that dequeues a proposal, so that "
+                "delay is INVISIBLE to it). Look at the delivery path AND at "
+                "the supervisor's per-tick cost; do not go hunting in the "
+                "guest policy."
+                % (worst_ns, window_ns, window_ns / 1000000.0,
+                   measured["proposals"], expected["proposals"],
+                   measured["wire_faults"], expected["wire_faults"],
+                   measured["envelope_vetoes"], expected["envelope_vetoes"]))
     return ("The guest's frames did not arrive as the guest policy designs "
             "them. The supervisor's worst decision latency was %d ns, inside "
             "the signed dead-man window of %d ns, so the dead-man did not "
-            "expire on its own: this is a defect in the GUEST, not in the "
-            "host." % (worst_ns, window_ns))
+            "expire on its own, and the session does not carry the "
+            "retraction signature either: this is a defect in the GUEST, not "
+            "in the host." % (worst_ns, window_ns))
+
+
+def quarantine_verdict(status_text, expected=None):
+    """Did the CAPTURE whose status report this text PASS?
+
+    THE CAPTURE'S VERDICT IS NOT THE VERIFIER'S VERDICT.
+
+    The verifier (`latch_verify`) checks the SUPERVISOR's invariants, on the
+    verifier's OWN frames.  The capture checks the SESSION's signature: the
+    guest's designed frame count, wire-fault count and envelope-veto count.
+
+    The two are different verdicts, and the capture tool says so in its own
+    source: *"A PASSING VERIFICATION IS NOT THE SAME AS A MEANINGFUL
+    SESSION.  The verifier checks the supervisor's invariants, and it passes
+    on a session in which the supervisor failed closed early and vetoed most
+    of the guest's frames."*
+
+    So a starved session -- a host that could not sustain the transport
+    rate -- carries `VERIFY_RC=0` AND a signature that does not match.  Any
+    rule that treats the verifier's verdict as a proxy for the capture's
+    verdict therefore fires on every legitimate quarantine, and a gate that
+    fires on the correct behaviour has to be turned off.
+
+    THE VERDICT IS DERIVED.  The three counters come out of the status
+    report with the capture's own parser (`measured_session_signature`), and
+    the expectation comes out of the guest policy's own fault classes
+    (`guest_expected_signature`).  Nothing is typed in, so the verdict moves
+    with the guest.
+
+    RETURNS "PASSED", "FAILED" or "UNDECIDED".  A status report that does
+    not carry all three counters is UNDECIDED -- not PASSED and not FAILED --
+    because "the report does not carry this counter" and "the counter is
+    zero" are different facts.
+    """
+    if expected is None:
+        expected = guest_expected_signature()
+    got = measured_session_signature(status_text)
+    if any(got.get(k) is None for k in expected):
+        return "UNDECIDED"
+    if all(got[k] == expected[k] for k in expected):
+        return "PASSED"
+    return "FAILED"
+
+
+def synthetic_status_text(signature):
+    """A status report carrying the given session signature.
+
+    THE PROBE'S INPUT.  The quarantine rule has to be provable on a tree
+    that carries NO quarantined family -- and on a tree that does carry one,
+    the rule has to be provable against a family whose signature is
+    KNOWN.  So the rule is exercised against a report this function builds
+    from the guest policy's own designed signature, and against one built
+    from a signature that differs from it in exactly one counter.
+
+    The shape is the supervisor's own status report, so the rule is
+    exercised through the same parser the real families go through.
+    """
+    return ("=== LATCH Supervisor Status ===\n"
+            "Proposals Received : %d\n"
+            "Wire Faults Caught   : %d\n"
+            "Envelope Vetoes      : %d\n"
+            % (signature["proposals"], signature["wire_faults"],
+               signature["envelope_vetoes"]))
 
 
 def guest_expected_signature():
@@ -4381,6 +5000,21 @@ def _quarantine(out, ts, reason):
     (The previous revision moved the family's files and then tried to copy
     the console file again, which raised ENOENT and took the whole capture
     down with a traceback instead of a verdict.)
+
+    A QUARANTINED ARTEFACT MUST SAY SO IN ITS OWN FIRST LINES.  The
+    withdrawal notice used to live in a README *beside* the artefact, so
+    the artefact itself -- opened on its own, copied into a slide, pasted
+    into a review -- read like a live measurement.  That is the rule the
+    OTHER quarantine home already follows (`docs/evidence/quarantine/`,
+    AGENTS.md 4g), and this one did not.  The banner is the literal string
+    `WITHDRAWN -- NOT EVIDENCE`, and it is written IDEMPOTENTLY: a file
+    that already carries it is not stamped twice.
+
+    THE BANNER DOES NOT TOUCH THE SIDECARS.  A `.sha256` sidecar is
+    METADATA about an artefact, not an artefact, so it must keep hashing
+    the artefact it names -- which is why the banner is applied AFTER the
+    move and the sidecars are regenerated by the bundle from the stamped
+    files.
     """
     failed_dir = os.path.join(out, "FAILED")
     os.makedirs(failed_dir, exist_ok=True)
@@ -4389,6 +5023,39 @@ def _quarantine(out, ts, reason):
         if fn.startswith(ts + "-"):
             shutil.move(os.path.join(out, fn), os.path.join(failed_dir, fn))
             moved.append(fn)
+
+    # The banner goes into the artefact's OWN first lines.  It is the same
+    # marker string the other quarantine home uses, so the two homes cannot
+    # drift onto two different spellings of "do not quote me".  The FIRST
+    # LINE IS DERIVED FROM THE CONSTANT, not typed out again: a literal
+    # here would be a second spelling of the same marker, and the two
+    # would drift the first time one of them was edited.
+    banner_lines = [
+        "%s." % QUARANTINE_BANNER,
+        "",
+        "This capture was QUARANTINED: the session did not match the guest",
+        "policy's designed signature, so it is NOT a measurement of the tree.",
+        "Do not quote it, do not cite it, and do not present it as a",
+        "measurement. The reason it was quarantined is recorded in the",
+        "capture tool's own output; the current, reproducible measurements",
+        "are named by the index at docs/evidence/README.md.",
+        "",
+        "REASON: %s" % reason,
+        "",
+    ]
+    for fn in moved:
+        if fn.endswith(".sha256"):
+            continue
+        path = os.path.join(failed_dir, fn)
+        if not os.path.isfile(path):
+            continue
+        with io.open(path, encoding="utf-8", errors="replace") as f:
+            body = f.read()
+        if QUARANTINE_BANNER in body.split("\n", 12)[:12]:
+            continue
+        with io.open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(banner_lines) + body)
+
     print("[ON-TARGET] FAILED: %s" % reason)
     print("[ON-TARGET] the capture is quarantined under "
           "docs/evidence/on-target/FAILED/ (%d file(s)). The archived session "
@@ -4776,12 +5443,11 @@ def scenario_on_target(args):
     # the supervisor's own worst decision latency is in the status report.
     status_text = section("status", "verify")
     expected = guest_expected_signature()
-    got = {}
-    for key, pattern in (("proposals", r"Proposals Received\s*:\s*(\d+)"),
-                         ("wire_faults", r"Wire Faults Caught\s*:\s*(\d+)"),
-                         ("envelope_vetoes", r"Envelope Vetoes\s*:\s*(\d+)")):
-        m = re.search(pattern, status_text)
-        got[key] = int(m.group(1)) if m else None
+    # ONE parser for the session's counters -- the same one the diagnosis
+    # uses.  A second parser is a second opinion nobody cross-checked, and
+    # the capture's verdict and its diagnosis have to agree about what the
+    # session's counters were.
+    got = measured_session_signature(status_text)
     wrong = [(k, got[k], expected[k]) for k in expected if got[k] != expected[k]]
     if wrong:
         return _quarantine(

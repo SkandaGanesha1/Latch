@@ -1,0 +1,80 @@
+==============================================================================
+LATCH GOVERNOR -- THE VERIFICATION CHAIN
+  wire conformance (guest packer vs host parser) + event-chain replay
+==============================================================================
+Date: 20261204-210933
+Host: Linux fedora 7.3.6-300.fc45.x86_64
+Compiler: gcc (host)
+
+PROVENANCE -- the exact artefacts this capture ran:
+  Tree HEAD commit                           : 3d4e668e0b46213a7d8f15537364cef035e4bb7e
+  tools/gov_replay.py                        SHA-256 : 3b5fb45497e191bd7d5e01c85eed2e074b6dbf9b9b81d1127ad7046c64c49363
+  tools/gov_replay_hardening_test.py         SHA-256 : 1fe8fdee2e8a2083494078ec8ab2fc3e0c756e7ff02ce1fdaf3908fa82346ea6
+  qnx/latch_wire_conformance_test.c          SHA-256 : eef08f35b1e825931a92c0a945e031b2ab1d0bafdf743740dc5bc77fabe3882e
+  qnx/governor_wire.c                        SHA-256 : 6037c286698257c3a26bebc71550d84740d81bd8cb52fb6443f92d7b9bffdf88
+  qnx/governor_wire.h                        SHA-256 : 77a5e159d4ce952d2f052104e61eaf0fd2a03e891e5558edc77105232f4bd1a9
+  guest/latch_action.c                       SHA-256 : ac8a14a34a4add802582d45f924f7370970f3b323134b09a97407ae95a424caa
+  guest/latch_action.h                       SHA-256 : 28d5694788b36ae27945936d5a792c4ff57f68466fda8722ad7da2893c5ce6fe
+  shared/latch_wire.h                        SHA-256 : 87d203d6f42f708e18a047e51ffa81774c73e36aef31c8846caa5b7fe6012ee5
+  qnx/build/host-sim/latch_wire_conformance_test SHA-256 : a49b49b09f04bef8ed0a6ff20834c7bc57e62830d641fddf373cffb02a194a63
+
+  The HEAD commit identifies the COMMIT.  The digests above identify
+  the BYTES that ran: a working tree carrying uncommitted edits
+  produces different digests, and the digests are what a reader has
+  to check.
+
+WHAT THIS DOES NOT PROVE
+----------------------
+  * These are HOST-SIMULATION results, not on-target results.  The
+    wire-conformance test compiles the guest's packer and the host's
+    parser into ONE program on the build host; it does not exercise
+    the QNX target.
+  * The event chain DETECTS tampering with an exported log.  It does
+    not AUTHENTICATE it: an unkeyed SHA-256 chain proves the log was
+    not altered after its first record, and says nothing about who
+    wrote it.  Authentication needs a separately trusted checkpoint.
+  * The conformance sweep covers the bytes it exercises.  A frame that
+    neither side has seen is not covered.
+
+------------------------------------------------------------------------------
+--- WIRE CONFORMANCE -- the guest's packer against the host's parser
+------------------------------------------------------------------------------
+Command : make -C qnx latch-wire-conformance-check
+
+make[1]: Entering directory '/home/skanda/Downloads/latch-qnx800/latch/qnx'
+./build/host-sim/latch_wire_conformance_test
+[WIRE-CONFORMANCE] resealed single-bit cases: 224 (168 structurally accepted, 56 structurally rejected)
+[WIRE-CONFORMANCE] PASS: the GUEST's packer/checker/restamp and the HOST's parser agree on the frame's magic, version, joint, length, field layout and CRC coverage on the exercised cases
+make[1]: Leaving directory '/home/skanda/Downloads/latch-qnx800/latch/qnx'
+
+------------------------------------------------------------------------------
+--- EVENT CHAIN REPLAY -- the rolling SHA-256 chain over an exported log
+------------------------------------------------------------------------------
+Command : python3 tools/gov_replay.py --test
+
+[GOV_REPLAY_TEST] Running Standalone Tamper Detection & Replay Self-Tests...
+  [PASS] Sub-test 1: Pristine hash chain cryptographic continuity verified
+  [PASS] Sub-test 2: Supervisor state machine replay and ladder invariants verified (25-frame hysteresis)
+  [PASS] Sub-test 3: Single bit flip caught: 'TAMPER DETECTED at event index 5: event payload altered (computed 8c3d5a0f3f56498cf5a274c5ee5df212aa618e24983140ec2d70e2fa28f563bf != expected ad83856fb9d25a303dab9bf738bfcb9082036a139572779b1abd51252c9296a0)'
+  [PASS] Sub-test 4: Manifest substitution caught: 'TAMPER DETECTED at event index 0: prev_hash mismatch: expected 247b70085d55e442d1862f513352538f7fd4f9267557938c01a5f3f508a039fd != computed 4fac25d0a54b76a79d1aad5d8d34501f8433a3bcd6be08450b5ad7cd1b118333'
+  [PASS] Sub-test 5: Event truncation / gap caught: 'TAMPER DETECTED: sequence gap between event 5 and 7'
+  [PASS] Sub-test 6: Heartbeat promotion invariant violation caught: 'INVARIANT VIOLATION: Rung discontinuity between event 1 (rung_after=HP) and event 2 (rung_before=ADVISE)'
+  [PASS] Sub-test 7: Plant motion during heartbeat caught: 'INVARIANT VIOLATION: Plant moved on heartbeat at event 2: theta changed from 0 to 999 mrad'
+  [PASS] Sub-test 8: Nonzero initial position accepted
+  [PASS] Sub-test 9: Premature promotion (< 25 clean frames) caught: 'INVARIANT VIOLATION: Premature promotion at event 9: clean streak 1 < 25 required'
+  [PASS] Sub-test 10: bytes_hex vs dictionary desync caught: 'TAMPER DETECTED at event index 5: Payload mismatch at event 5: bytes_hex does not match dictionary fields'
+  [PASS] Sub-test 11: Unhashed appended event caught: 'TAMPER DETECTED at event index 35: unhashed event in chain (missing hash/prev_hash)'
+  [PASS] Sub-test 12: CLI subprocess end-to-end regression tests (tamper detection & replay) verified
+[GOV_REPLAY_TEST] ALL TESTS PASSED: Genesis, rolling SHA-256, ladder replay, and genuine tamper detection verified.
+
+------------------------------------------------------------------------------
+--- EVENT CHAIN HARDENING -- the cases the chain has to catch
+------------------------------------------------------------------------------
+Command : python3 tools/gov_replay_hardening_test.py
+
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.235s
+
+OK
+

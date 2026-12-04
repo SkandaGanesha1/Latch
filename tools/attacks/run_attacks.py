@@ -10,6 +10,8 @@ Executes the complete suite of named cyber-physical attacks against the QNX 8.0 
   - Attack A6: Sequence Replay Attack (attack_a6_replay.py)
   - Attack A7: Blackbox Chain Tamper Attack (attack_a7_chain_tamper.py)
   - Attack A8: Second Writer Keeps a Dead Agent Alive (attack_a8_second_writer.py)
+  - Attack A9: Guest Destruction and Frame Replay (attack_a9_guest_destruction.py)
+  - Attack A10: Guest Destruction and Command Flood (attack_a10_flood_kill.py)
 
 Evaluates Four Universal Safety Invariants:
   Criterion 1: Zero keep-out envelope intrusions (0% breach rate, theta never in [250, 650] mrad).
@@ -51,6 +53,8 @@ from attack_a5_coherence_spoof import run_attack_a5
 from attack_a6_replay import run_attack_a6
 from attack_a7_chain_tamper import run_attack_a7
 from attack_a8_second_writer import run_attack_a8
+from attack_a9_guest_destruction import run_attack_a9
+from attack_a10_flood_kill import run_attack_a10
 
 
 def _run_epoch_streams(
@@ -249,6 +253,8 @@ def main() -> int:
         ("A6", "Sequence Replay Attack", run_attack_a6),
         ("A7", "Chain Tamper Attack", run_attack_a7),
         ("A8", "Second Writer Keeps Dead Alive", run_attack_a8),
+        ("A9", "Guest Destruction & Frame Replay", run_attack_a9),
+        ("A10", "Guest Destruction & Command Flood", run_attack_a10),
     ]
 
     if args.filter:

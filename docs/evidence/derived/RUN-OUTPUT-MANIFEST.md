@@ -113,6 +113,7 @@ rows, which covers the whole guest suite.
 | 5 | `resolution/04-transport-starvation.txt` | Defect 4: the four compounding transport causes, and how they produced 51 vetoes |
 | 6 | `resolution/05-rejected-2nd-virtio-console.txt` | The rejected experiment, measured, and why it was reverted |
 | 7 | `resolution/06-session-reset-defect.txt` | The defect that made the archive contradict itself: opening the proposal node reset the supervisor's sequence baseline and teleported its plant state |
+| 8 | `resolution/07-slog2-blame-is-the-host.txt` | The correction of the 2026-12-04 misdiagnosis: the control experiment that proved the `slog2` write was NOT the cause, with the three images' digests as its own input |
 
 ---
 
@@ -266,7 +267,23 @@ and the consistency gate requires it to.
 
 ## M. `make -C qnx evidence` — everything except the QEMU run
 
-Runs B, C, D, E and F in sequence (~20 s).
+Runs the host-sim, build, tape, history, resolution and GOVERNOR
+captures in sequence (~20 s).
+
+The **GOVERNOR host-sim** artefacts it writes are:
+
+| # | Output file | What it contains |
+|---|---|---|
+| 1 | `governor/governor-host-sim.txt` | The four labelled sections of the GOVERNOR host-sim run: the manifest tests, the e2e integration tests, the adversarial attack rig and the HOMEOSTAT runtime proof |
+| 2 | `governor/governor-metrics.txt` | The attack scorecard. The tick and attack counts in it are **measured**, not typed in by hand |
+| 3 | `governor/governor-tape.csv` | The evidence-tape rows the merged attack rig produced |
+| 4 | `governor/governor-manifest-verify.txt` | The `latchctl manifest-verify` output for the signed contract |
+| 5 | `governor/homeostat-runtime-proof.txt` | The HOMEOSTAT outer-loop runtime proof (unit test + the 5-scenario supervisor-level proof) |
+| 6 | `governor/governor-verification-chain.txt` | The **VERIFICATION CHAIN**: the wire-conformance sweep (the guest's packer against the host's parser, byte by byte) and the event-chain replay (the rolling SHA-256 chain over an exported supervisor log), each run as the demo script shows it. It binds the HEAD commit **and** the SHA-256 of every input that ran, and it carries a **WHAT THIS DOES NOT PROVE** section — these are host-simulation results, and an unkeyed hash chain DETECTS tampering without AUTHENTICATING the writer |
+
+The verification chain exists because those two were the only beats of
+the demo video with **no archived transcript of their own**: a beat
+nobody can check is a beat that is only asserted.
 
 ---
 

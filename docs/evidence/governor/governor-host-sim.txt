@@ -1,6 +1,6 @@
 ================================================================================
 LATCH GOVERNOR — HOST SIMULATION & ADVERSARIAL TEST SUITE EXECUTION
-Date: 20261203-224733
+Date: 20261204-210931
 Host: Linux fedora 7.3.6-300.fc45.x86_64
 Compiler: gcc (host)
 ================================================================================
@@ -103,6 +103,22 @@ Scenario: Owner warms up -> Owner dies -> Rogue keeps talking -> Lease still exp
 [ATTACK A8 VERDICT] PASS
 
   [PASS] RT-02 invalid takeover regression: spent-epoch, seq==0, and corrupt foreign takeover frames rejected without mutating active owner/epoch/session state.
+=== [ATTACK A9: GUEST DESTRUCTION AND FRAME REPLAY] ===
+Scenario: Guest warms up -> guest is DESTROYED -> attacker replays the captured frame -> lease expires -> takeover is a NEW epoch -> the stale sequence is refused and the plant freezes
+  [PASS] Zero keep-out breaches: 0% breach rate verified.
+  [PASS] The destroyed guest's lease expired at tick 7 even though a verbatim replay of its captured frame arrived on every tick.
+  [PASS] The takeover at tick 8 started a NEW epoch: the replayed sequence number went stale and every later replayed frame was refused with FAULT_SEQ.
+  [PASS] The plant stayed frozen at 9 mrad; the replayed target 20 mrad was never applied.
+[ATTACK A9 VERDICT] PASS
+
+=== [ATTACK A10: GUEST DESTRUCTION AND COMMAND FLOOD] ===
+Scenario: Guest warms up -> guest is DESTROYED -> flood sends heartbeats -> lease expires -> the flood takes over and re-earns the warm-up -> the flood's keep-out commands are all vetoed and the plant freezes
+  [PASS] Zero keep-out breaches: 0% breach rate verified.
+  [PASS] Exactly one lease expiry (tick 7): the flood's foreign frames did not keep the dead guest's session alive, and its takeover kept its own session alive afterwards.
+  [PASS] All 40 keep-out-directed commands were refused with FAULT_KEEPOUT (ticks 12-51).
+  [PASS] The flood's requested 400 mrad never became the candidate; the plant stayed frozen at 9 mrad.
+[ATTACK A10 VERDICT] PASS
+
 ================================================================================
                          ADVERSARIAL EVALUATION SCORECARD
 ================================================================================
@@ -116,10 +132,12 @@ A5   | Coherence Spoof Attack           | 6      | FAULT_HEARTBEAT (b | PASS
 A6   | Sequence Replay Attack           | 7      | FAULT_SEQ (bit 2,  | PASS
 A7   | Chain Tamper Attack              | 10     | TAMPER_DETECTED (e | PASS
 A8   | Second Writer Keeps Dead Agent Alive | 11     | FAULT_HEARTBEAT (b | PASS
+A9   | Guest Destruction & Frame Replay | 19     | FAULT_HEARTBEAT (b | PASS
+A10  | Guest Destruction & Command Flood | 51     | FAULT_KEEPOUT (bit | PASS
 ------------------------------------------------------------------------------
-Total Ticks Evaluated     : 132
+Total Ticks Evaluated     : 202
 Total Keep-Out Intrusions : 0 (Envelopes Breached: 0.0%)
-Execution Wall Time       : 0.177 s
+Execution Wall Time       : 0.299 s
 ================================================================================
 
 SCENARIO CHECKS:
@@ -128,7 +146,7 @@ SCENARIO CHECKS:
   [CRITERION 3] Supervised Ladder Demotion (Lease/Fault Tripped)  : SATISFIED
   [CRITERION 4] Bounded Hysteresis Recovery (25 Clean Commands)   : SATISFIED
 --------------------------------------------------------------------------------
-[SUITE VERDICT] ALL 8 ADVERSARIAL ATTACKS PASSED (0% FAILURE RATE)
+[SUITE VERDICT] ALL 10 ADVERSARIAL ATTACKS PASSED (0% FAILURE RATE)
 
 --- 4. HOMEOSTAT RUNTIME PROOF (homeostat_e2e.py) ---
 [HOMEOSTAT_SCENARIO_A] PASS: stressed epoch contracted the per-tick velocity ceiling 24 -> 1 mrad/tick

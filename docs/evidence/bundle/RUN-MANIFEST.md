@@ -94,7 +94,7 @@ derivation, it is a recollection.
 | `e0216c0bff58` | 2026-11-29 10:40:12 +0530 | fix(guest): print the plain v1 profile's plan BEFORE the session opens | **THIS IS THE BINDING** |
 | `dce5514ec518` | 2026-11-30 00:06:25 +0530 | fix(evidence): make the on-target capture honest, and refresh the archive | excluded — committed AFTER the capture, so it cannot have produced it |
 
-For reference, this checkout's `HEAD` is `90cda3318433dea91bfa1779ddc5f7dca60b218c`.  The archive is a
+For reference, this checkout's `HEAD` is `3d4e668e0b46213a7d8f15537364cef035e4bb7e`.  The archive is a
 **HISTORICAL RECORD**: it was captured at the revision above, and the
 tree has moved on since.  That is the point of a record.
 
@@ -166,7 +166,7 @@ in the archive's run index as the history, not as the current proof.
 
 ## 4. The artefact table
 
-**74 artefacts**, each with a detached sidecar beside it.  The full
+**76 artefacts**, each with a detached sidecar beside it.  The full
 table is `bundle/EVIDENCE-BUNDLE.tsv`; the `sha256sum -c` form is
 `bundle/EVIDENCE-BUNDLE.sha256`.
 
@@ -175,9 +175,9 @@ table is `bundle/EVIDENCE-BUNDLE.tsv`; the `sha256sum -c` form is
 | 1 | `baseline/README.md` | 1634 | `c8d98fc04088a3d471d73d911c3af6bbf7efec10c0007c7ef601259af8d624b0` |
 | 2 | `baseline/linux_baseline_metrics.txt` | 3508 | `7f020724a9bb97e98c14a8dac215deec839f06aa7703fbe03a8a41c36c859361` |
 | 3 | `baseline/linux_baseline_tape.csv` | 34219 | `810ccea1a7e8c8bd9da3fcc4ca2c24aff1fbf8a4e8223e4eafb2b788638971cb` |
-| 4 | `build/20261203-224730-ifs.txt` | 40631 | `85e9ab1730dbaa9093875897c02a13797c7593fb43e0bf1a4c800abe353ddf0b` |
-| 5 | `build/20261203-224730-initrd.txt` | 700 | `17afeb54c1a475772895ed709003db4d2b983310bf2f1f3037ee1d4d69688bc1` |
-| 6 | `derived/RUN-OUTPUT-MANIFEST.md` | 20775 | `e76b585b90c370bb50210d7d0d3cd62392b6728b2d158ae8fe56b08aab7fdf51` |
+| 4 | `build/20261204-210925-ifs.txt` | 40631 | `0a42c3cad88a65a821c898d6bac287d63cbd09be8e388c3dc884d8d4cc7785d4` |
+| 5 | `build/20261204-210925-initrd.txt` | 700 | `17afeb54c1a475772895ed709003db4d2b983310bf2f1f3037ee1d4d69688bc1` |
+| 6 | `derived/RUN-OUTPUT-MANIFEST.md` | 22567 | `c0f23ab827066052800d13cc7999d3989934ef94ba4ca542c451662b0233e324` |
 | 7 | `derived/fuzz-campaign-20261202.log` | 9108 | `8c13f2dae91e5f17e10fad807ee8fd3436c587f29faffcbe5a103082bcaef833` |
 | 8 | `derived/fuzz-summary-20261202.txt` | 3361 | `53716efbe3e35f03980fc612b55331f51173d7435ff8da7769e59896e1b210de` |
 | 9 | `derived/host-sim-signature.txt` | 666 | `3f67a434a2ddb6259a0d9fc3b3ade044617609a45c5d2d067b975baaf0308ef0` |
@@ -190,62 +190,64 @@ table is `bundle/EVIDENCE-BUNDLE.tsv`; the `sha256sum -c` form is
 | 16 | `governor/feedback-transport-console.txt` | 220265 | `f305a141e0dcea0c76e1da62c1a3699cbcb864f2086d1211dc23d5b40e6e7203` |
 | 17 | `governor/feedback-transport.txt` | 4804 | `ec1d4e88f6aa62b57cc9244b3279ba68b42833d8d4a54e7b3babd67880b2bca8` |
 | 18 | `governor/feedback-verdict-console.txt` | 186259 | `f0911df3e1ddc037540d9a5567a4bc76ecdfd59c64d43b32a5cfabf55858c665` |
-| 19 | `governor/governor-host-sim.txt` | 9131 | `73c27cf837df02b3e8e5957890f035cee0b6c20be5e588a54450726e9228b3ab` |
+| 19 | `governor/governor-host-sim.txt` | 10702 | `5be7bdc7f1fea7b612c67924ea8e609150353ef0f650224d3b8d68f8aad1458f` |
 | 20 | `governor/governor-latency-benchmark.txt` | 706 | `67dd8cb66b6dd0ce885f6f7286ce6734b352b1f05ca6f3d0400a865229e37799` |
-| 21 | `governor/governor-manifest-verify.txt` | 1314 | `332618745b24d4d1255972ce3c744b7c37691499eb4e8e7c93ba1bf269b4bef4` |
-| 22 | `governor/governor-metrics.txt` | 4952 | `16733487ca065c76d208746bfcc6766c54abbb078187b412151cd1ac96d2c94f` |
+| 21 | `governor/governor-manifest-verify.txt` | 1314 | `cf4d0001a6d442e699b96d1bfabceaaaa5b7a078edff118c23ff0fe05e9a7d6d` |
+| 22 | `governor/governor-metrics.txt` | 6638 | `cb30d53c7b6b9213f6691ee0ab53aa995fcb680372be595c3e395c98ed7a95c2` |
 | 23 | `governor/governor-qemu-console.txt` | 329883 | `503f5fa4610c4a4b6cc1ac70d9313d8b1c94605c7e60b6ec792a6543eeb83ec2` |
 | 24 | `governor/governor-qemu-verify.txt` | 28331 | `3c9bcaaa3b38a03ea4349670cd4347b20c3954847f6e867482be98b28ac909d3` |
 | 25 | `governor/governor-status-transition.txt` | 48317 | `86b022501a28817007d9855f1109a894659c988afef8a2b9e8a7c1266e8a0331` |
-| 26 | `governor/governor-tape.csv` | 8566 | `6825c059bb705add7ce44221590e4afeffef21fe7128b27aa1c5ef512e512410` |
-| 27 | `governor/governor-vm-kill-resume.txt` | 20780 | `73395ff4554b63e40b66030d90dc187bf559b1ea01ccff311fba52d6fd85ce5b` |
-| 28 | `governor/homeostat-runtime-proof.txt` | 2303 | `4dbf9cf8cdd2591cca08d987c8609641af80daf9546af4928537782f4486d9b9` |
-| 29 | `governor/infer-qemu-console.txt` | 256155 | `609be9ed317131239f195e605619ac594ba116993aa8401173e9a80efbb1de67` |
-| 30 | `governor/infer-qemu.txt` | 18254 | `bb6372060a845d74771dce86dcb796fe8699ff4337a029f10c1afa522d1cf56d` |
-| 31 | `governor/latency-console.txt` | 179731 | `e96f47e96bfb1870b29a841d0c9883cd8cca7a024ae7e764bb16ad06ec37a405` |
-| 32 | `governor/secpol-audit.txt` | 13165 | `09acbe50582eed10514eecb584766d0ad56c0ed76bdd14f5975e3667631a660f` |
-| 33 | `host-sim/20261203-224715-consistency.txt` | 47419 | `15c06ccac01a38c685675842f846233c7668767ae36f3748c8bbc155cf9ab631` |
-| 34 | `host-sim/20261203-224715-host-sim.txt` | 3475 | `1088fbd005e90fc93aa8a41593f2c37372db27c081c44aed133c68de6ed50bcc` |
-| 35 | `on-target/01-guest-boot-console.txt` | 24511 | `625574a225d8991fcce1455b4dda2e88ff6bc4df21cf282ed21f1f2013c3ba79` |
-| 36 | `on-target/02-run1-51-envelope-vetoes.txt` | 36935 | `61253b2153afeb8a1b810723c776f2e98cd61b6fd70edb27d434752700683055` |
-| 37 | `on-target/03-run2-48-envelope-vetoes.txt` | 36831 | `739dc4678b955b6722fbd82e2115bd51a14c44c9653854862226393d2aee0f67` |
-| 38 | `on-target/04-run3-no-guest-pacing.txt` | 36913 | `f1f14dd6fdd4c0f71e88a45e3787948df07940e1b7747bbd88fcc611dfe18268` |
-| 39 | `on-target/05-run4-27-envelope-vetoes.txt` | 36808 | `643b56c65369e888ec0906376e689a4331e00923801460f832edadd958ba7a35` |
-| 40 | `on-target/06-run6-suite-correct-verify-race.txt` | 36764 | `4b309b0a1ffd45e18ebc459c9e1d2c6c05dcea1a126226920d990062a929a2f6` |
-| 41 | `on-target/07-run7-verify-all-pass.txt` | 36668 | `34070696669326a4094c513057be707e7c48842af8ce57416e60e9f548251a35` |
-| 42 | `on-target/08-rejected-2nd-virtio-console.txt` | 6480 | `50b048358eeeacbdfc59b2eee88ff63ccb4dc723d9e13867e4a5bd2406084c0b` |
-| 43 | `on-target/09-canonical-session.txt` | 29146 | `fd1215645534a65e7052f646e1b09fd7f44c725e7289d365fbf6746a748457ef` |
-| 44 | `on-target/20261129-231342-console.txt` | 50354 | `2ed8091f2d6c8a276722ef5d4bab463154d9bc2e8e161673a9e1155bccd41810` |
-| 45 | `on-target/20261129-231342-guest-console.txt` | 23658 | `eece2d64fbbe10ae65cc50cc31f4cbde115828c9a371d1143cd83953275b5460` |
-| 46 | `on-target/20261129-231342-status.txt` | 1495 | `43d64ee640275904a879396fa4103846125dd1c1764a439155c3c2fea34b8fa5` |
-| 47 | `on-target/20261129-231342-tape-dump.txt` | 6766 | `8df53e93f600247510efaf224aa4e377593db26e7cf9659421fc23316ca3c620` |
-| 48 | `on-target/20261129-231342-threads.txt` | 2735 | `b6417631322ed2050f0879d2d87e1572bc934712f7004439c0010064dc2c6150` |
-| 49 | `on-target/20261129-231342-verify.txt` | 2871 | `f2944183f005d727adcd2bb401fdb37928e51cbe17dddf2829c3f4bc60c91787` |
-| 50 | `on-target/CURRENT-SESSION.txt` | 1153 | `16e44bea4d0bd9dba3fb91909efb446ca819ae0a61d43a2a3c1e854a6469aa8e` |
-| 51 | `quarantine/README.txt` | 1041 | `19eaa7e2f5be6899c9bb69135a0fd2e0a91e15dd34ef8ba43f1e48b5d3e1f8ea` |
-| 52 | `quarantine/REJECTED-governor-LATENCY.md` | 2377 | `ab3990bcd5e5e4f5d2b5b26d316f60aa92f04d12e3c36882c0e1062375c89916` |
-| 53 | `quarantine/REJECTED-governor-latency-benchmark.txt` | 3587 | `461203b5120b7b4bcfc9154d25cece1127cbd84e073355ec8bf9fcc71fc566ae` |
-| 54 | `quarantine/REJECTED-linux-baseline/README.md` | 1611 | `cb10894ab22674522b6de62df829dd50766a68821c16cfab94f1909d7255d5a4` |
-| 55 | `quarantine/REJECTED-linux-baseline/linux_baseline_metrics.txt` | 1353 | `62c53aa7dfd39a573a7594bf0de1b4bd6d5cf2571916c1baee98b27dffd9a13e` |
-| 56 | `quarantine/REJECTED-linux-baseline/linux_baseline_tape.csv` | 34210 | `ed481e0a58bbc5939f53c784580945e32398e046751a3b048cb0297eb9cb5d9b` |
-| 57 | `quarantine/REJECTED-secpol-audit.txt` | 7076 | `16b3fa0751ba52fb4ba37df4ccd24670f04c642d83a49435b17b461ba62ecc63` |
-| 58 | `resolution/01-guest-stall-psci.txt` | 1403 | `643ec6b9d666c45aac1c1f04768ec5f8e2b5f3242a5c5edc82f9659ad6190c2c` |
-| 59 | `resolution/02-vcpu-pin-syntax.txt` | 1320 | `630fae0dc1ada9d9783bbfd2c235bc0be8946c7f5429462a59519a15253c6bd7` |
-| 60 | `resolution/03-qvm-runmask.txt` | 969 | `174db945901a27d6b379090e22484ac8f06c907c03ac62fa8894707b2a73c23a` |
-| 61 | `resolution/04-transport-starvation.txt` | 3498 | `c800618f544958fa8dfda951f917d7fc2eb6007f150dabd092e3f827cf2652f9` |
-| 62 | `resolution/05-rejected-2nd-virtio-console.txt` | 1402 | `ba91ecd08c2f0fb8e6babaa4c7ce97795aadb4564f29e34f7d80f3aa53434473` |
-| 63 | `resolution/06-session-reset-defect.txt` | 3517 | `211307faaa0439233f7ff9a8969a155b7a804fe4d79423ac2fc7b49bba26f5fa` |
-| 64 | `resolution/SUMMARY.md` | 4600 | `59d9ecb9def5bd77e3257a55ac65dab359cce1ac1450a7e8185816c33d086434` |
-| 65 | `tape/latch_tape-metrics.txt` | 2351 | `e9da9ebb86aea2e1fc1cf98e983e80ae2c806abd569dad115a812a5d74b01a95` |
-| 66 | `tape/latch_tape.txt` | 13724 | `766296b1cce8c0696e7461148f9ab4883aa6c99333c75d92d16ecd867a5d9120` |
-| 67 | `tape/latch_tape2-metrics.txt` | 2385 | `04fe02cd77a4935e369d468488a3c13e65c0f1330486eeae99a854259fe6acd2` |
-| 68 | `tape/latch_tape2.txt` | 13960 | `71fd711c392f1485235318b710b17b31d168c5511663a057cbeddbc03bd202c9` |
-| 69 | `tape/latch_tape4-metrics.txt` | 2299 | `0c1a7d92ca5975fdcb70d23279e4d97a910314e6431164161bb06428a0a33ce3` |
-| 70 | `tape/latch_tape4.txt` | 14145 | `45619f867b947cf11aa30e55fcc15cdff752db0a6dd26b04cabb8f7118865021` |
-| 71 | `tape/latch_tape5-metrics.txt` | 2372 | `611c3b5272e6b3607960d2d7b40b0e61462c84e4f865444354fec896a32c02d1` |
-| 72 | `tape/latch_tape5.txt` | 14079 | `28852f06c74b124e845b5d513e7b69ffac501139ae91f9d6445d287c12ff9e3b` |
-| 73 | `tape/latch_tape6-metrics.txt` | 1871 | `3be7c0cf399a458721d861e1b7f2d1aea2d724883ffb3463e8909f97f898025c` |
-| 74 | `tape/latch_tape6.txt` | 13989 | `51ff50e0f82f8b6a145f2344cd628dffe78e0c452b84fe02def70c2f9a541811` |
+| 26 | `governor/governor-tape.csv` | 12825 | `9831b7844ee2e95e60c04ac71e3abeffd8d06baacc40d16a099f622acc41ca32` |
+| 27 | `governor/governor-verification-chain.txt` | 5815 | `d94a29046fed18910c15615ebccb8178675c5feeadaf98c843a9f30bf919e01e` |
+| 28 | `governor/governor-vm-kill-resume.txt` | 20780 | `73395ff4554b63e40b66030d90dc187bf559b1ea01ccff311fba52d6fd85ce5b` |
+| 29 | `governor/homeostat-runtime-proof.txt` | 2303 | `69ad4d9d2e0101b5981c0433e7c9a7b0959b96531c3faaff81f2a8fab0bd2203` |
+| 30 | `governor/infer-qemu-console.txt` | 256155 | `609be9ed317131239f195e605619ac594ba116993aa8401173e9a80efbb1de67` |
+| 31 | `governor/infer-qemu.txt` | 18254 | `bb6372060a845d74771dce86dcb796fe8699ff4337a029f10c1afa522d1cf56d` |
+| 32 | `governor/latency-console.txt` | 179731 | `e96f47e96bfb1870b29a841d0c9883cd8cca7a024ae7e764bb16ad06ec37a405` |
+| 33 | `governor/secpol-audit.txt` | 13165 | `09acbe50582eed10514eecb584766d0ad56c0ed76bdd14f5975e3667631a660f` |
+| 34 | `host-sim/20261204-210907-consistency.txt` | 49830 | `81d2f020484d52ef6f728b60c630873efc75d1104082840030f49a1cc60ca620` |
+| 35 | `host-sim/20261204-210907-host-sim.txt` | 3474 | `742f26989fe1bbb1bbd9764606258014b2657005e25fa437d718af668a11c24f` |
+| 36 | `on-target/01-guest-boot-console.txt` | 24511 | `625574a225d8991fcce1455b4dda2e88ff6bc4df21cf282ed21f1f2013c3ba79` |
+| 37 | `on-target/02-run1-51-envelope-vetoes.txt` | 36935 | `61253b2153afeb8a1b810723c776f2e98cd61b6fd70edb27d434752700683055` |
+| 38 | `on-target/03-run2-48-envelope-vetoes.txt` | 36831 | `739dc4678b955b6722fbd82e2115bd51a14c44c9653854862226393d2aee0f67` |
+| 39 | `on-target/04-run3-no-guest-pacing.txt` | 36913 | `f1f14dd6fdd4c0f71e88a45e3787948df07940e1b7747bbd88fcc611dfe18268` |
+| 40 | `on-target/05-run4-27-envelope-vetoes.txt` | 36808 | `643b56c65369e888ec0906376e689a4331e00923801460f832edadd958ba7a35` |
+| 41 | `on-target/06-run6-suite-correct-verify-race.txt` | 36764 | `4b309b0a1ffd45e18ebc459c9e1d2c6c05dcea1a126226920d990062a929a2f6` |
+| 42 | `on-target/07-run7-verify-all-pass.txt` | 36668 | `34070696669326a4094c513057be707e7c48842af8ce57416e60e9f548251a35` |
+| 43 | `on-target/08-rejected-2nd-virtio-console.txt` | 6480 | `50b048358eeeacbdfc59b2eee88ff63ccb4dc723d9e13867e4a5bd2406084c0b` |
+| 44 | `on-target/09-canonical-session.txt` | 29146 | `fd1215645534a65e7052f646e1b09fd7f44c725e7289d365fbf6746a748457ef` |
+| 45 | `on-target/20261129-231342-console.txt` | 50354 | `2ed8091f2d6c8a276722ef5d4bab463154d9bc2e8e161673a9e1155bccd41810` |
+| 46 | `on-target/20261129-231342-guest-console.txt` | 23658 | `eece2d64fbbe10ae65cc50cc31f4cbde115828c9a371d1143cd83953275b5460` |
+| 47 | `on-target/20261129-231342-status.txt` | 1495 | `43d64ee640275904a879396fa4103846125dd1c1764a439155c3c2fea34b8fa5` |
+| 48 | `on-target/20261129-231342-tape-dump.txt` | 6766 | `8df53e93f600247510efaf224aa4e377593db26e7cf9659421fc23316ca3c620` |
+| 49 | `on-target/20261129-231342-threads.txt` | 2735 | `b6417631322ed2050f0879d2d87e1572bc934712f7004439c0010064dc2c6150` |
+| 50 | `on-target/20261129-231342-verify.txt` | 2871 | `f2944183f005d727adcd2bb401fdb37928e51cbe17dddf2829c3f4bc60c91787` |
+| 51 | `on-target/CURRENT-SESSION.txt` | 1153 | `16e44bea4d0bd9dba3fb91909efb446ca819ae0a61d43a2a3c1e854a6469aa8e` |
+| 52 | `quarantine/README.txt` | 1041 | `19eaa7e2f5be6899c9bb69135a0fd2e0a91e15dd34ef8ba43f1e48b5d3e1f8ea` |
+| 53 | `quarantine/REJECTED-governor-LATENCY.md` | 2377 | `ab3990bcd5e5e4f5d2b5b26d316f60aa92f04d12e3c36882c0e1062375c89916` |
+| 54 | `quarantine/REJECTED-governor-latency-benchmark.txt` | 3587 | `461203b5120b7b4bcfc9154d25cece1127cbd84e073355ec8bf9fcc71fc566ae` |
+| 55 | `quarantine/REJECTED-linux-baseline/README.md` | 1611 | `cb10894ab22674522b6de62df829dd50766a68821c16cfab94f1909d7255d5a4` |
+| 56 | `quarantine/REJECTED-linux-baseline/linux_baseline_metrics.txt` | 1353 | `62c53aa7dfd39a573a7594bf0de1b4bd6d5cf2571916c1baee98b27dffd9a13e` |
+| 57 | `quarantine/REJECTED-linux-baseline/linux_baseline_tape.csv` | 34210 | `ed481e0a58bbc5939f53c784580945e32398e046751a3b048cb0297eb9cb5d9b` |
+| 58 | `quarantine/REJECTED-secpol-audit.txt` | 7076 | `16b3fa0751ba52fb4ba37df4ccd24670f04c642d83a49435b17b461ba62ecc63` |
+| 59 | `resolution/01-guest-stall-psci.txt` | 1403 | `643ec6b9d666c45aac1c1f04768ec5f8e2b5f3242a5c5edc82f9659ad6190c2c` |
+| 60 | `resolution/02-vcpu-pin-syntax.txt` | 1320 | `630fae0dc1ada9d9783bbfd2c235bc0be8946c7f5429462a59519a15253c6bd7` |
+| 61 | `resolution/03-qvm-runmask.txt` | 969 | `174db945901a27d6b379090e22484ac8f06c907c03ac62fa8894707b2a73c23a` |
+| 62 | `resolution/04-transport-starvation.txt` | 3498 | `c800618f544958fa8dfda951f917d7fc2eb6007f150dabd092e3f827cf2652f9` |
+| 63 | `resolution/05-rejected-2nd-virtio-console.txt` | 1402 | `ba91ecd08c2f0fb8e6babaa4c7ce97795aadb4564f29e34f7d80f3aa53434473` |
+| 64 | `resolution/06-session-reset-defect.txt` | 3517 | `211307faaa0439233f7ff9a8969a155b7a804fe4d79423ac2fc7b49bba26f5fa` |
+| 65 | `resolution/07-slog2-blame-is-the-host.txt` | 8300 | `7134d34f7ac09c9f1b433eb24f30f4073f096d57c7100abd222f7a5f343daaec` |
+| 66 | `resolution/SUMMARY.md` | 7043 | `3bed69cf78d75eaac53b2b5bedc58b6866bbd3b7ea600443c39abcca84d63a50` |
+| 67 | `tape/latch_tape-metrics.txt` | 2351 | `e9da9ebb86aea2e1fc1cf98e983e80ae2c806abd569dad115a812a5d74b01a95` |
+| 68 | `tape/latch_tape.txt` | 13724 | `766296b1cce8c0696e7461148f9ab4883aa6c99333c75d92d16ecd867a5d9120` |
+| 69 | `tape/latch_tape2-metrics.txt` | 2385 | `04fe02cd77a4935e369d468488a3c13e65c0f1330486eeae99a854259fe6acd2` |
+| 70 | `tape/latch_tape2.txt` | 13960 | `71fd711c392f1485235318b710b17b31d168c5511663a057cbeddbc03bd202c9` |
+| 71 | `tape/latch_tape4-metrics.txt` | 2299 | `0c1a7d92ca5975fdcb70d23279e4d97a910314e6431164161bb06428a0a33ce3` |
+| 72 | `tape/latch_tape4.txt` | 14145 | `45619f867b947cf11aa30e55fcc15cdff752db0a6dd26b04cabb8f7118865021` |
+| 73 | `tape/latch_tape5-metrics.txt` | 2372 | `611c3b5272e6b3607960d2d7b40b0e61462c84e4f865444354fec896a32c02d1` |
+| 74 | `tape/latch_tape5.txt` | 14079 | `28852f06c74b124e845b5d513e7b69ffac501139ae91f9d6445d287c12ff9e3b` |
+| 75 | `tape/latch_tape6-metrics.txt` | 1871 | `3be7c0cf399a458721d861e1b7f2d1aea2d724883ffb3463e8909f97f898025c` |
+| 76 | `tape/latch_tape6.txt` | 13989 | `51ff50e0f82f8b6a145f2344cd628dffe78e0c452b84fe02def70c2f9a541811` |
 
 ---
 

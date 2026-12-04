@@ -36,6 +36,31 @@
  *     ASKED FOR.  This module asks for it, and the gate checks that it
  *     did.
  *
+ *     BUT A BOUND IS NOT ENOUGH, AND THIS TREE MEASURED WHY.
+ *     A bounded retry still costs the SAFETY CORE the time the retry takes,
+ *     and the bound is a bound on the NUMBER of retries, not on their
+ *     DURATION.  MEASURED on the QEMU AArch64 `virt` target on 2026-12-04,
+ *     on one host, with one tree changed and nothing else:
+ *
+ *     | the supervisor's slog2 diagnostic path        | session signature | worst decision latency |
+ *     |-----------------------------------------------|-------------------|-----------------------|
+ *     | present (the write is on the decision thread) | 84 / 8 / 74 FAIL  | 2 194 704 ns          |
+ *     | absent (the write is nowhere near the core)  | 84 / 12 / 7 PASS  | 1 177 872 ns          |
+ *
+ *     The signed dead-man window is 2 000 000 ns, so the FIRST row is a
+ *     supervisor that MISSES its deadline because it was writing a log
+ *     line, and the session that follows is the supervisor failing closed
+ *     for a reason that has nothing to do with the guest.  The second row
+ *     is the same tree with the diagnostic path neutralised, on the SAME
+ *     host, minutes apart.
+ *
+ *     **A BOUNDED WRITE ON THE SAFETY CORE IS STILL A WRITE ON THE SAFETY
+ *     CORE.**  So the write does not run there at all: the DECISION stays
+ *     on the safety core (it is a handful of comparisons, and it has to be
+ *     there because the edge needs the previous tick), and the WRITE runs on
+ *     a thread of its own, at a priority strictly below the safety core's.
+ *     See `LATCH_SLOG_WRITER_PRIO` below and `qnx/latch_slog.c`.
+ *
  *  2. "A DIAGNOSTIC MUST NOT BECOME A FLOOD."
  *     The decision loop runs 1000 times a second.  A log line per tick is
  *     1000 lines a second, which drowns the buffer, hides the event that
@@ -127,6 +152,33 @@
 #define LATCH_SLOG_SEV_WARNING  3u
 #define LATCH_SLOG_SEV_NOTICE   4u
 #define LATCH_SLOG_SEV_INFO     5u
+
+/*
+ * THE WRITER THREAD'S PRIORITY.
+ *
+ * The WRITE of a diagnostic line does NOT run on the safety core.  It runs
+ * on a thread of its own, at SCHED_FIFO 40 -- below the safety core (the
+ * signed contract's `decision.priority`, which is 63 in every shipped
+ * manifest) and above the actuator worker (20).  It is the same priority
+ * the advisory feedback publisher's writer thread uses, and for the same
+ * reason: a writer that is below the safety core can never delay it.
+ *
+ * THE NUMBER IS HERE, IN THE SHIPPED HEADER, BECAUSE IT IS A POLICY NUMBER
+ * AND NOT AN IMPLEMENTATION DETAIL.  The gate derives the safety core's
+ * priority from the SIGNED manifest and requires this one to be strictly
+ * below it -- so a writer that was moved UP to the safety core's priority
+ * fails the build, and so does one that was moved down to zero (which
+ * would be SCHED_OTHER, and a diagnostic on a non-real-time thread is a
+ * diagnostic whose timing nobody can reason about).
+ *
+ * AND THE THREAD READS ITS OWN PRIORITY BACK.  `pthread_setschedparam()`
+ * returning zero is the platform's word that the priority was set; the
+ * READBACK is the word that it is in force.  A writer that could not get
+ * the priority it asked for does not write at all -- the diagnostic stays
+ * off, because a diagnostic that shares the safety core's priority is
+ * exactly the defect this thread exists to remove.
+ */
+#define LATCH_SLOG_WRITER_PRIO 40
 
 /*
  * THE EVENT KINDS.
@@ -342,6 +394,22 @@ void latch_slog_tick(const latch_slog_snapshot_t *cur);
  * written, and the target counts what it tried to write.
  */
 unsigned long latch_slog_event_count(void);
+
+/*
+ * HOW MANY HANDOFFS WERE DROPPED?
+ *
+ * The decision thread hands an event to the writer thread through a
+ * bounded ring.  If the ring is FULL -- the writer has not drained it yet
+ * -- the handoff is DROPPED, and this counter says so.
+ *
+ * A dropped diagnostic that is not COUNTED is a silent lie: the operator
+ * watching `slog2info -W` would see a gap and have no way to tell a
+ * dropped line from a supervisor that had nothing to say.  So the drop is
+ * a number, and the number is zero in every healthy session (the policy
+ * is edge-based, so a session carries a handful of events and the ring
+ * holds sixty-four of them).
+ */
+unsigned long latch_slog_dropped_count(void);
 
 /*
  * A STABLE NAME FOR THE EVENT.

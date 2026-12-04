@@ -27,7 +27,7 @@ def report_failure(text: str, headline: str) -> int:
     """A FAILURE MUST SAY WHY, AND THE REPOSITORY ALREADY KNOWS HOW.
 
     `capture_evidence.starvation_diagnosis()` is the tree's OWN function for
-    telling two failures apart:
+    telling failures apart, and it has THREE answers:
 
       * THE HOST STARVED THE SUPERVISOR -- the supervisor's worst decision
         latency was longer than the signed dead-man window, so the WATCHDOG
@@ -35,14 +35,33 @@ def report_failure(text: str, headline: str) -> int:
         every later frame became a spurious RATE veto.  That is a
         MEASUREMENT-ENVIRONMENT condition, not a defect in LATCH, and the
         fix is to measure on a host that is not saturated;
+      * THE GUEST'S FRAMES DID NOT REACH THE SUPERVISOR IN TIME -- the
+        decision latency stayed inside the window (so the host did not
+        deschedule the supervisor's decision path beyond it) and yet the
+        session carries the retraction signature: every frame arrived, the
+        wire-fault count fell below the designed one and the envelope-veto
+        count rose above it.  The supervisor failed closed and retracted the
+        plant, and the guest's frames became spurious RATE vetoes.  The
+        GUEST IS EXONERATED: the delay is between the guest's write and the
+        supervisor's dequeue -- the transport, or the supervisor's own
+        per-tick cost on a tick with no proposal pending;
       * THE GUEST MISBEHAVED -- the decision latency stayed inside the
-        window, so the dead-man did not expire on its own and the frames
-        really did not arrive as the guest policy designs them.  That IS a
-        defect, and it must be fixed.
+        window, the dead-man did not expire on its own, and the session
+        does not carry the retraction signature: the frames really did not
+        arrive as the guest policy designs them.  That IS a defect, and it
+        must be fixed.
 
     Calling the second one the first is how a perfectly good supervisor gets
-    "fixed" into a bad one, so the harness must not leave the choice to the
-    reader.
+    "fixed" into a bad one, and calling the second one the THIRD is how a
+    defect in the supervisor's own tree sends the reader into the guest
+    policy -- which is exactly what happened on 2026-12-04, when a session
+    with a 1 453 696 ns worst decision latency (INSIDE the window) and the
+    starved 84 / 8 / 74 signature was reported as a guest defect while the
+    cause was the ENVIRONMENT: the host's own timing.  That was settled by a
+    CONTROL (the known-good tree `dce5514` was built fresh and run through
+    this tree's own capture tool, and it failed identically), so the tree
+    was exonerated and the matrix that blamed the supervisor's `slog2` write
+    was corrected.  So the harness must not leave the choice to the reader.
 
     MEASURED 2026-12-02: this harness failed on a saturated host with a
     worst decision latency of 3 159 488 ns against the signed 2 000 000 ns
@@ -72,6 +91,16 @@ def report_failure(text: str, headline: str) -> int:
               "Re-run on a host that is not saturated, and pin the QEMU "
               "process (e.g. `taskset -c 3,4,6,7,9,11 "
               "qemu-system-aarch64 ...`).", file=sys.stderr)
+    elif diagnosis.startswith("THE GUEST'S FRAMES DID NOT REACH THE SUPERVISOR"):
+        print("  This is NOT a guest defect: the guest sent every frame the "
+              "policy designs, and the supervisor retracted the plant on its "
+              "own dead-man.  Look at the DELIVERY PATH (the transport's "
+              "sustained rate against the supervisor's 1 kHz consumption) AND "
+              "at the SUPERVISOR's own per-tick cost -- the legacy "
+              "decision-latency telemetry only covers the path that dequeues "
+              "a proposal, so a delay on an IDLE tick is invisible to it.  "
+              "Do not change the guest policy on the strength of this "
+              "message.", file=sys.stderr)
     elif diagnosis.startswith("The guest's frames did not arrive"):
         print("  This is a real defect in the GUEST's frame stream, and it "
               "must be fixed in the guest policy.", file=sys.stderr)

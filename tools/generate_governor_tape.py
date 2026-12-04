@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """generate_governor_tape.py — Generate merged adversarial tape (governor-tape.csv).
 
-Executes the cyber-physical adversarial attack suite (A1-A8) through the real
+Executes the cyber-physical adversarial attack suite (A1-A10) through the real
 pipeline, captures the per-attack tape rows, prepends the attack ID, renumbers
 ticks monotonically, and writes out the canonical governor-tape.csv.
 
@@ -201,6 +201,29 @@ def collect_attack_rows() -> List[Dict[str, Any]]:
     for r in a8_rows:
         global_tick += 1
         r["attack_id"] = "A8"
+        r["tick"] = str(global_tick)
+        all_rows.append(r)
+
+    # A9: Guest Destruction and Frame Replay (19 ticks, two producers)
+    # The scenario is built by the ATTACK MODULE itself, so the tape rows are
+    # the rows the attack actually produced -- not a second implementation
+    # that could drift away from it.
+    from attack_a9_guest_destruction import build_a9_scenario
+    a9 = build_a9_scenario(manifest_dict)
+    a9_rows = run_producer_pipeline(a9["streams"], a9["manifest"], name="tape_a9")
+    for r in a9_rows:
+        global_tick += 1
+        r["attack_id"] = "A9"
+        r["tick"] = str(global_tick)
+        all_rows.append(r)
+
+    # A10: Guest Destruction and Command Flood (51 ticks, two producers)
+    from attack_a10_flood_kill import build_a10_scenario
+    a10 = build_a10_scenario(manifest_dict)
+    a10_rows = run_producer_pipeline(a10["streams"], a10["manifest"], name="tape_a10")
+    for r in a10_rows:
+        global_tick += 1
+        r["attack_id"] = "A10"
         r["tick"] = str(global_tick)
         all_rows.append(r)
 

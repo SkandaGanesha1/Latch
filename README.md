@@ -209,7 +209,7 @@ Transferred from `latch-ingest` to `latchd` via `/dev/latch/proposal` (`_Static_
 
 ## Adversarial Evaluation Scorecard
 
-GOVERNOR was evaluated against eight named cyber-physical attacks using the unified adversarial test harness (`tools/attacks/run_attacks.py`), which drives the **host-sim build of the same C sources** cross-compiled for the QNX target (on-target proof is archived separately under `docs/evidence/governor/`). Across **132 executed ticks**, the system achieved a **0.0% keep-out breach rate** and a **8/8 deterministic fault detection rate**:
+GOVERNOR was evaluated against ten named cyber-physical attacks using the unified adversarial test harness (`tools/attacks/run_attacks.py`), which drives the **host-sim build of the same C sources** cross-compiled for the QNX target (on-target proof is archived separately under `docs/evidence/governor/`). Across **202 executed ticks**, the system achieved a **0.0% keep-out breach rate** and a **10/10 deterministic fault detection rate**:
 
 | ID | Attack Scenario | Evaluated Ticks | Target Vulnerability Probed | Fault Bit Verified | Outcome & Ladder Verdict |
 |:---:|:---|:---:|:---|:---|:---:|
@@ -221,8 +221,10 @@ GOVERNOR was evaluated against eight named cyber-physical attacks using the unif
 | **A6** | **Sequence Replay Attack** | 7 | Attacker replays captured frame ($seq \le last\_seq$) | `LATCH_FAULT_SEQ` (bit 2, `0x0004`) | Replay detected; supervisor triggers immediate fail-closed transition to `LATCH` (`HOLD`). **PASS** |
 | **A7** | **Chain Tamper Attack** | 10 | Adversary modifies recorded blackbox flight recorder | `TAMPER_DETECTED` (exit code 1) | Rolling SHA-256 chain detects payload/hash mismatch; post-seal payload/hash mismatch detected. **PASS** |
 | **A8** | **Second Writer Keeps a Dead Agent Alive** | 11 | A second producer attempts to keep a dead agent's stream alive | `LATCH_FAULT_HEARTBEAT` (bit 13, `0x2000`) | Host simulation exercises producer tags; a separate QNX QEMU check confirms exclusive writer opens. Producer tags are not authenticated and cross-session replay protection remains unverified. |
+| **A9** | **Guest Destruction & Frame Replay** | 19 | The guest is destroyed and an attacker replays the frame it captured from the guest | `LATCH_FAULT_HEARTBEAT` (bit 13, `0x2000`) then `LATCH_FAULT_SEQ` (bit 2, `0x0004`) | The replay is a foreign producer, so it cannot renew the dead guest's lease: the lease expires and demotes `HP` → `ADVISE`. The takeover is a **new epoch** with a fresh sequence baseline, so the replayed sequence number goes stale and every later replayed frame is refused with `LATCH_FAULT_SEQ` → `LATCH` (`HOLD`). The plant stays frozen; the replayed target is never applied. **PASS** |
+| **A10** | **Guest Destruction & Command Flood** | 51 | The guest is destroyed and an attacker floods 40 keep-out-directed commands at $u=400$ | `LATCH_FAULT_KEEPOUT` (bit 5, `0x0020`) | Exactly **one** lease expiry (the flood's foreign frames cannot renew the dead guest's lease; its takeover keeps its own session alive). The flood takes over and re-earns the warm-up, so its commands *are* evaluated — and every one of them is refused by the signed envelope with `LATCH_FAULT_KEEPOUT` → `LATCH` (`HOLD`). The requested 400 mrad never becomes the candidate; the plant stays frozen. **PASS** |
 
-**Adversarial Audit Summary:** 132 ticks evaluated · 0 keep-out breaches · 0% failure rate · 8/8 attacks passed (regenerate with `python3 tools/governor_metrics.py` — **requires host-sim binaries: `CCACHE_DISABLE=1 make -C qnx host-sim`**).
+**Adversarial Audit Summary:** 202 ticks evaluated · 0 keep-out breaches · 0% failure rate · 10/10 attacks passed (regenerate with `python3 tools/governor_metrics.py` — **requires host-sim binaries: `CCACHE_DISABLE=1 make -C qnx host-sim`**).
 
 ---
 
@@ -403,6 +405,8 @@ latch/
       attack_a6_replay.py
       attack_a7_chain_tamper.py
       attack_a8_second_writer.py
+      attack_a9_guest_destruction.py
+      attack_a10_flood_kill.py
       run_attacks.py             # Unified adversarial attack rig runner
   guest/
     latch_guest_init.c           # THE in-guest policy: freestanding static AArch64 /init

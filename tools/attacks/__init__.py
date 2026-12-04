@@ -9,6 +9,8 @@ Contains standalone reproducible attack scripts for:
   - A6: Sequence Replay Attack (attack_a6_replay.py)
   - A7: Forensic Chain Tamper Attack (attack_a7_chain_tamper.py)
   - A8: Second Writer Keeps a Dead Agent Alive (attack_a8_second_writer.py)
+  - A9: Guest Destruction and Frame Replay (attack_a9_guest_destruction.py)
+  - A10: Guest Destruction and Command Flood (attack_a10_flood_kill.py)
   - Unified Runner: run_attacks.py
 """
 

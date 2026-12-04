@@ -14,6 +14,11 @@ LIVE SAFETY DEFECT in the supervisor, and it is the reason the archive came
 to contain two contradictory sessions. See
 `resolution/06-session-reset-defect.txt`.
 
+Record 07 is not a seventh defect. It is the CORRECTION of a MISDIAGNOSIS:
+the 2026-12-04 matrix that blamed the supervisor's `slog2` write was wrong,
+and a control experiment is what proved it. See
+`resolution/07-slog2-blame-is-the-host.txt`.
+
 
 The summary table
 -----------------
@@ -76,3 +81,45 @@ routed to `/dev/kmsg` (non-blocking) instead. The guest's console
 markers are cosmetic and may be dropped by the slow PL011 under
 load; the HOST's evidence tape is the artefact that carries the
 safety story, and it is complete.
+
+The correction of 2026-12-04
+----------------------------
+
+A matrix recorded in `AGENTS.md` 4x on 2026-12-03/04 said that the
+supervisor's new `slog2` write was what broke the on-target session:
+the known-good tree passed on the same host, and the same tree failed
+on every pinning. **That matrix was wrong**, and it was wrong in the
+direction that sends a reader to the wrong tree -- so it was
+corrected, and the correction is measured rather than argued.
+
+The control: the known-good tree `dce5514` was built fresh, its IFS
+was swapped into the working tree's build path, and the working tree's
+OWN capture tool was run against it with `--out` pointed at a scratch
+directory. Only the TREE differed; the tool, the comparison, the
+pinning and the host were the same.
+
+| tree | slog2 module | pinning | signature | worst decision latency | proposal-backlog peak |
+|---|---|---|---|---|---|
+| `dce5514` (the control) | **none** | 2-11 | 84 / 8 / 74 **FAIL** | 1 779 872 ns | 3 frames |
+| `3d4e668` + the off-core fix | present | 2-11 | 84 / 8 / 74 **FAIL** | 1 989 712 ns | 2 frames |
+| `3d4e668` + the off-core fix | present | 0-11 | 84 / 8 / 74 **FAIL** | 3 982 688 ns | 1 frame |
+
+**The known-good tree fails exactly like the changed one.** The
+`slog2` integration is therefore NOT the cause; the HOST is. The
+discriminator is the proposal-backlog peak: a healthy session holds
+24-28 frames, and today's three sessions held 1-3 -- so the cover the
+transport's 6.3 ms gap requires never built, the 2 ms dead-man fired,
+and the supervisor failed closed (which is the safety property
+working, not a defect).
+
+The guest was exonerated by its own timeline: the control guest paced
+its nine phases at 73.9 ms and finished its 84-frame suite in 3.398 s,
+against the healthy archived session's 80.2 ms and 3.409 s -- so the
+guest was marginally FASTER than the healthy run, and the delay is
+host-side.
+
+The off-core `slog2` writer is KEPT, because a bounded write on the
+SCHED_FIFO 63 safety core is still a write on it. It is NOT claimed to
+have fixed the 84 / 8 / 74 regression, because it did not. The full
+record, with the inputs it was derived from, is
+`resolution/07-slog2-blame-is-the-host.txt`.
