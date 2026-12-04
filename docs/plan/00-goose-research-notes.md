@@ -42,8 +42,15 @@ binds. Corrections to earlier assumptions are marked **CORRECTION**.
 ## Security policy (P2 4.4)
 
 8. **CORRECTION — `secpolpush` is unchecked in 8 buildfiles**, not the 7
-   the Independent Validation report counted. The fail-closed fix must cover
-   all 8.
+   the Independent Validation report counted. Verified against the
+   tracked set: `git ls-files qnx/ | grep '\.build$'` returns **8**
+   (`latch_qemu`, `latch_qemu_fbprobe`, `latch_qemu_fbverdict`,
+   `latch_qemu_governor`, `latch_qemu_infer`, `latch_qemu_latency`,
+   `latch_qemu_trace`, `latch_rpi4`) and **all 8** call
+   `secpolpush /proc/boot/secpol.bin` with no error check. The eighth
+   is `latch_qemu_trace.build` — the count differs from the report's
+   because the tracelogger profile was added after the report was
+   written. The fail-closed fix must cover all 8.
 
 ## Claims (P2 4.6)
 
@@ -59,9 +66,20 @@ binds. Corrections to earlier assumptions are marked **CORRECTION**.
     (the report assumed it existed as the enforcement point).
 11. Teardown currently ends `return EXIT_SUCCESS` at `latchd.c:3784` — the
     concrete line defect 4.2 attacks.
-12. Guest `Image` is **already pinned** (sha256 `646594cc…`) — P2 4.7 is
-    therefore "wire the pin into the acquisition script and every capture",
-    not "first pin it".
+12. **CORRECTION — the guest `Image` is NOT pinned in this tree.** An
+    earlier note in this file said it was "already pinned (sha256
+    `646594cc…`)". It is not. `grep -r 646594cc` over the repository
+    returns **nothing** — the digest appears only in the EXTERNAL review
+    document `review_verification/INDEPENDENT_REVIEW.md`, which is not
+    part of the shipped tree. Meanwhile `tools/capture_evidence.py:66`
+    still derives its default from the author's own home directory
+    (`~/Downloads/linux-6.12/arch/arm64/boot/Image`) and
+    `qnx/Makefile`'s `check-guest-image` only checks that the file
+    *exists*, never its digest. So defect 4.7 is **fully open**, and P2
+    must *create* the pin rather than "verify" one. (The reviewed IFS
+    build in that review quotes guest-kernel digest `646594cc…`, so that
+    is the digest a correct script would pin — but the tree must carry
+    the pin itself, and the capture must record the digest it used.)
 13. SLIRP + `hostfwd 22` exist only in the **x86_64** branch of
     `run_qemu.sh:224`; the AArch64 path this submission uses does not carry
     them. Doc wording (4.8) must say that precisely rather than "no
@@ -84,11 +102,14 @@ binds. Corrections to earlier assumptions are marked **CORRECTION**.
 
 ## Mutation battery
 
-17. Empirical runtime: **524 mutations = 7 h 29 m** (10:16→17:45,
-    2026-12-04), ~51 s each ⇒ 564 ≈ 8 h. The sprint plan's "~17 min" is
+17. Empirical runtime: a **524-mutation** run took **7 h 29 m** (10:16→17:45,
+    2026-12-04), ~51 s each, so a full run of the battery as it stood then
+    was ≈ 8 h. The sprint plan's "~17 min" is
     wrong. The battery copies the repo to scratch, mutates there, and
     asserts the real tree is byte-identical start-to-finish — hence
-    "LAST and ALONE" and hence the P5 scheduling constraint.
+    "LAST and ALONE" and hence the P5 scheduling constraint. The battery's
+    CURRENT size is derived — `python3 tools/mutation_check.py --list` — and
+    is never written down in a document (consistency gate 16).
 18. Battery verdict classes: a checker crash is a **MISSING PROOF**, never a
     catch (`judge_mutation()`); a STALE mutation (anchor gone) is reported
     stale, not passed — both behaviours landed in `e956efc`.
