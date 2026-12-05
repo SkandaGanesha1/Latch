@@ -2618,6 +2618,99 @@ MUTATIONS = [
      [("    match = re.search(r\"^Host CPU set\\s*:\\s*(.*)$\", infer_text, re.M)\n",
        "    match = re.search(r\"^Host CPU Set\\s*:\\s*(.*)$\", infer_text, re.M)\n")]),
 
+    # --- ONE MUTATION PER REMAINING RULE -------------------------------
+    #
+    # The rules above are the ones the family already covered.  These are
+    # the rest, and they are here because the gate's own proof is now
+    # SENSITIVE TO EACH RULE INDIVIDUALLY: every rule reports a stable
+    # CODE, and the proof demands the SPECIFIC code for each synthetic
+    # tree.  A rule that is neutered therefore loses its code, the proof
+    # for that rule fails, and the gate says so -- which is the property
+    # this batch exists to prove.
+    #
+    # The codes are what make this work.  Before the codes, the proof
+    # asked "did the rule produce SOME problem?", and a rule swapped for
+    # a DIFFERENT rule still produced a problem -- so the proof was
+    # satisfied and the mutation survived.  The mutation battery found
+    # that hole in the probe's prefix check; the codes close it for every
+    # rule at once.
+
+    ("PIN-1: the gate stops noticing that the shared module is MISSING, so a "
+     "tree with no derivation at all passes every rule below it",
+     "tools/consistency_check.py",
+     [("    if not facts.get(\"module_exists\"):\n",
+       "    if False:\n")]),
+
+    ("PIN-1: the gate stops noticing that the shared module does not DEFINE "
+     "the derivation, so the set a measurement is pinned to has no owner",
+     "tools/consistency_check.py",
+     [("        if \"def capture_host_cpus(\" not in module_text:\n",
+       "        if False:\n")]),
+
+    ("PIN-1: the gate stops noticing that a reader does not read the shared "
+     "derivation AT ALL, so a QEMU that floats across the host's cores "
+     "looks like a measurement",
+     "tools/consistency_check.py",
+     [("        if \"capture_host_cpus\" not in imported and \\\n"
+       "                \"qemu_command\" not in imported:\n",
+       "        if False:\n")]),
+
+    ("PIN-1: the gate stops noticing a SECOND implementation that does BOTH, "
+     "so the worst version of the defect slips through",
+     "tools/consistency_check.py",
+     [("        if names_command and defines_copy:\n",
+       "        if False:\n")]),
+
+    ("PIN-1: the gate stops noticing a SECOND implementation that names the "
+     "`taskset` command, so a second pin of its own looks like no pin",
+     "tools/consistency_check.py",
+     [("        elif names_command:\n",
+       "        elif False:\n")]),
+
+    ("PIN-1: the gate stops noticing a SECOND implementation that defines its "
+     "own COPY of the derivation, so the second opinion looks like no "
+     "second opinion",
+     "tools/consistency_check.py",
+     [("        else:\n"
+       "            problems.append(\n"
+       "                (_PIN_CODE_COPY_DERIVATION,\n",
+       "        elif False:\n"
+       "            problems.append(\n"
+       "                (_PIN_CODE_COPY_DERIVATION,\n")]),
+
+    ("PIN-1: the gate stops noticing a LITERAL host CPU list recommended to a "
+     "reader, so a list of one machine's cores looks portable",
+     "tools/consistency_check.py",
+     [("    for rel, hits in facts.get(\"literal_list_sites\") or []:\n",
+       "    for rel, hits in ():\n")]),
+
+    ("PIN-1: the gate's probe stops noticing that the PIN and the DERIVATION "
+     "disagree, so the report can name a set the measurement did not use",
+     "tools/consistency_check.py",
+     [("        if len(cmd) > 2 and cmd[2] != probe.get(\"derived\"):\n",
+       "        if False:\n")]),
+
+    ("PIN-1: the gate's probe stops noticing that the QEMU BINARY is not "
+     "after the pin, so a command that pins nothing looks pinned",
+     "tools/consistency_check.py",
+     [("        if len(cmd) > 3 and cmd[3] != \"qemu-system-aarch64\":\n",
+       "        if False:\n")]),
+
+    ("PIN-1: the gate's probe stops noticing that the refusal without "
+     "`taskset` is not LOUD, so a silent refusal looks like a refusal",
+     "tools/consistency_check.py",
+     [("    elif probe.get(\"closed_error\") not in (\"RuntimeError\", \"OSError\"):\n",
+       "    elif False:\n")]),
+
+    ("PIN-1: the gate's probe reports a MISLEADING code for the case where "
+     "the probe could not run at all, so the proof for that branch asks "
+     "about a rule that is not the one being claimed",
+     "tools/consistency_check.py",
+     [("    if probe is None:\n"
+       "        return [(_PIN_PROBE_CODE_MALFORMED,\n",
+       "    if probe is None:\n"
+       "        return [(_PIN_PROBE_CODE_QUIET,\n")]),
+
     ("D-4: a SECOND video storyboard appears (two storyboards are two "
      "scripts, one of them stale, and an operator filming from the wrong "
      "file films a storyboard the code contradicts)",
