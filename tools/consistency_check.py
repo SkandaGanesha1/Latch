@@ -27022,10 +27022,24 @@ def _verify_the_pinning_rule_is_non_vacuous():
     for entry in probe_probes:
         label = entry[0]
         probe = entry[1]
-        if not _pin_probe_problems(probe):
-            fail("the pinning gate's own probe does not notice %s. The probe "
-                 "is the gate's evidence, and evidence that cannot fail is "
-                 "not evidence." % label)
+        want_code = entry[2]
+        codes = [code for code, _msg in _pin_probe_problems(probe)]
+        if want_code not in codes:
+            fail("the pinning gate's own probe does not notice %s (it "
+                 "reported %r, not %r). The probe is the gate's evidence, "
+                 "and evidence that cannot fail is not evidence -- and "
+                 "evidence that fails for the WRONG REASON is not the "
+                 "evidence being claimed." % (label, codes, want_code))
+
+    # ... and a probe that CANNOT RUN is its own failure, with its own
+    # code -- so the proof covers the "the probe did not run at all"
+    # branch as well.
+    codes = [code for code, _msg in _pin_probe_problems(None)]
+    if _PIN_PROBE_CODE_MALFORMED not in codes:
+        fail("the pinning gate's own probe does not notice that it could "
+             "not run at all (it reported %r, not %r). A probe that cannot "
+             "run proves nothing, and a gate that cannot run its proof is "
+             "not a gate." % (codes, _PIN_PROBE_CODE_MALFORMED))
 
 
 def verify_the_host_cpu_set_is_derived_once():
@@ -27041,7 +27055,7 @@ def verify_the_host_cpu_set_is_derived_once():
     facts = _pin_module_facts()
     problems = _pinning_problems(facts)
     if problems:
-        for problem in problems:
+        for _code, problem in problems:
             fail(problem)
 
     # The non-vacuity proof is UNCONDITIONAL: it must run even when the
@@ -27055,7 +27069,7 @@ def verify_the_host_cpu_set_is_derived_once():
     probe = _pin_run_probe(module_path)
     probe_problems = _pin_probe_problems(probe)
     if probe_problems:
-        for problem in probe_problems:
+        for _code, problem in probe_problems:
             fail(problem)
 
     # The ARCHIVE binds the pin: the infer capture is the measurement
