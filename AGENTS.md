@@ -454,9 +454,32 @@ wrong.
   GIC vdev is linked into the `qvm` binary and `qvm` links `libqh.so.1`.
   `tools/consistency_check.py` verifies the buildfile payloads against the
   installed sysroot rather than a hardcoded list.
-- **`mlockall()` is a no-op on SDP 8.0** ("all memory is locked for the
-  entire duration of the process"). Never present it as a determinism
-  technique.
+- **`mlockall()` is a no-op on SDP 8.0** ("These calls will silently
+  succeed, but in this release all memory is **superlocked**" — the
+  System Architecture guide's "Locking memory" section, which also says
+  the locking APIs are supported "only for compatibility reasons" and that
+  `MAP_LAZY` is silently ignored). Never present it as a determinism
+  technique. **AND A SHARED-MEMORY OBJECT DOES NOT NEED IT.** The
+  Programmer's Guide says "Shared memory objects that are populated with
+  `shm_ctl()` are implicitly locked", and the 8.0 Abilities Reference says
+  the `mem_phys` ability — the one that covers `SHMCTL_PHYS` — is "not
+  needed" when `MAP_ANON` is specified. So a cross-process buffer on SDP
+  8.0 needs **no** typed memory, **no** physical-memory pool and **no**
+  privileged ability: `shm_open()` + `shm_ctl(fd, SHMCTL_ANON, 0, size)`
+  + `mmap(MAP_SHARED)` is the whole mechanism. **TYPED MEMORY PROPER IS
+  THE HEAVY TIER**, and it is not what a consumer needs: its pool is an
+  **asinfo** segment added **only in startup** with `as_add()`, its name
+  comes from that segment rather than from the shared-memory namespace,
+  and `posix_typed_mem_open()` needs `PROCMGR_AID_MEM_PHYS` over the whole
+  range (`EPERM` otherwise). `SHMCTL_PHYS` — direct physical mapping — is
+  what the 8.0 reference calls "extremely dangerous, and you should avoid
+  it", and `SHMCTL_GET_FLAGS` exists so a physical address can be detected
+  before an object is handed to an unknown client. `SHMCTL_SEAL` is a
+  **layout** lock, not a write lock: "A sealed object is not
+  write-protected." **SDP 7.1's `mem_global` ability and `SHMCTL_GLOBAL`
+  DO NOT EXIST IN 8.0** — never cite them for this platform. (Researched
+  2026-12-05 against the QNX SDP 8.0 documentation; `docs/sprint_plan.md`
+  §7 carries the URLs and the P4 decision record carries the reasoning.)
 - **The minimal IFS has no `sleep`.** Driving the QNX shell from a script
   means the script must run on the **host** and its *stdout* must be piped
   into QEMU's stdin. Sending the script text into the guest instead makes

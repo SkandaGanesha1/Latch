@@ -217,14 +217,19 @@ to the wrong tree costs more than no diagnosis at all.
 
 ### P4 — H-R12 typed memory / `mlockall` / cross-process sharing
 
-**Decision: NO-GO for code in this sprint; document as a gap.**
+**Decision: NO-GO for code in this sprint; document as a gap. The
+rationale below was researched against the QNX SDP 8.0 documentation on
+2026-12-05 and CORRECTED: the blocker is not the platform, and the
+earlier wording overstated what typed memory would cost. The decision
+itself did not change.**
 
 Reasons:
 
 - The current publish ring and actuator target already use C11 atomics, explicit fences, a whole-tick guard, and a session flush epoch. They are same-process structures.
-- QNX 8.0 supports `mlockall`, `shm_open`, `MAP_SHARED`, and typed-memory allocation, but availability does not establish a product requirement.
-- There is no acceptance criterion requiring a separate process to consume the ring. Adding typed memory would introduce physical-memory pool setup, security-policy/configuration surface, and a new failure mode without increasing the safety invariant.
-- The existing atomic publication path is already tested; a speculative rewrite would violate the “smallest honest increment” and “one architecture” rules.
+- **`mlockall()` is a documented no-op on QNX SDP 8.0.** The System Architecture guide's "Locking memory" section says the POSIX memory-locking APIs are supported "only for compatibility reasons" and "will silently succeed, but in this release all memory is superlocked"; `MAP_LAZY` is silently ignored in the same breath. The call `qnx/latchd.c` makes in `main()` therefore buys no determinism and is not credited as one anywhere in this tree.
+- **The mechanism IS implementable, and the cheap tier needs no new surface at all.** Cross-process shared memory does **not** require typed memory, a physical-memory pool or a privileged ability: `shm_open()` + `shm_ctl(fd, SHMCTL_ANON, 0, size)` + `mmap(MAP_SHARED)` is enough, `SHMCTL_ANON` on its own only "requests mostly contiguous memory", and the SDP 8.0 Abilities Reference says the `mem_phys` ability — the one that covers `SHMCTL_PHYS` — is "not needed" when `MAP_ANON` is specified. The objects such a call creates are **implicitly locked** — "Shared memory objects that are populated with shm_ctl() are implicitly locked" — so the no-op `mlockall()` is not a hole in that design either.
+- **Typed memory proper IS heavier, and it is not what a cross-process buffer needs.** A typed-memory object derives from an **asinfo** segment created **only in startup** via `as_add()`, its name comes from that segment rather than from the shared-memory namespace, and `posix_typed_mem_open()` needs `PROCMGR_AID_MEM_PHYS` covering the whole address range (`EPERM` otherwise). Direct physical mapping (`SHMCTL_PHYS`) is what QNX's own reference calls "extremely dangerous, and you should avoid it"; `SHMCTL_GET_FLAGS` exists so a physical address can be detected before an object is handed to an unknown client. (SDP 7.1's `mem_global` ability and `SHMCTL_GLOBAL` do **not** exist in 8.0, so neither may be cited here.)
+- **The blocker is the missing consumer, and it is this sprint's own exit criterion.** Nothing in the envelope, the wire contract or the signed contract requires a separate process to consume the ring, and there is no **named, separately tested** cross-process consumer with specified failure and ownership semantics. Without one, the cost is not a pool to configure but a **new, untested participant on the supervisor's data path**, and a consumer nobody has specified is a larger change than the buffer itself would be. The existing atomic publication path is already tested; a speculative rewrite of it would violate the "smallest honest increment" and "one architecture" rules.
 
 Exit criterion for reconsideration: a named, separately tested cross-process consumer is required and its failure/ownership semantics are specified. Until then, H-R12 remains a documented gap.
 
@@ -345,14 +350,25 @@ prompt-injection attack is the archived, measured evidence.
 
 ### QNX POSIX/shared/typed memory
 
-- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/mlockall.html — lock current/future mappings.
-- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/s/shm_open.html — named shared-memory objects.
-- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/mmap.html — `MAP_SHARED` and typed-memory mapping behavior.
-- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/typed_memory_overview.html — typed memory is backed by a configured physical-memory pool.
-- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/p/posix_typed_mem_open.html — POSIX typed-memory allocation.
-- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/s/shm_ctl.html — `SHMCTL_TYMEM` allocation path.
+Re-researched against the QNX SDP 8.0 documentation on 2026-12-05, after
+P4's rationale was found to be overstated. Every URL below was fetched and
+read on that date.
 
-**Implication:** the API exists, but P4 remains NO-GO for code because the current architecture has no cross-process acceptance requirement.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.sys_arch/topic/proc_memmgr.html — "Locking memory": the POSIX memory-locking APIs are supported "only for compatibility reasons" and "will silently succeed, but in this release all memory is superlocked"; `MAP_LAZY` is silently ignored.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/mlockall.html — lock current/future mappings.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/s/shm_open.html — named shared-memory objects; the namespace is `/dev/shmem/`, and `SHM_ANON` selects an anonymous object.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/mmap.html — `MAP_SHARED` and typed-memory mapping behavior.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/s/shm_ctl.html — `SHMCTL_ANON` alone "requests mostly contiguous memory"; `SHMCTL_GET_FLAGS` detects a physical address "before it is given to unknown clients"; direct physical sharing is "extremely dangerous, and you should avoid it"; `SHMCTL_SEAL` is a layout lock ("A sealed object is not write-protected"); `SHMCTL_TYMEM` requires `SHMCTL_ANON` and a `posix_typed_mem_open()` pool.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/shared_memory.html — "Shared memory objects that are populated with shm_ctl() are implicitly locked."
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/shared_memory_anon.html — an anonymous object needs no publicly visible name and no `/dev/shmem` entry.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/shared_memory_secure.html — the platform's own secure-handoff recipe: `shm_open(SHM_ANON, …)` + `SHMCTL_REVOCABLE` + `SHMCTL_SEAL` + `shm_create_handle()` / `mmap_handle()` / `shm_revoke()`.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/typed_memory_overview.html — typed memory is backed by a configured physical-memory pool; `PROCMGR_AID_MEM_PHYS` must cover the whole range.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/typed_memory_direct_allocation.html — "Your system's startup program can reserve memory pools to be used for special purposes."
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/typed_memory_examples.html — the pool is an **asinfo** segment added **only in startup**, with `as_add()`.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/p/posix_typed_mem_open.html — typed-memory names are derived from the asinfo segments; `EPERM` without `PROCMGR_AID_MEM_PHYS` for the range.
+- https://www.qnx.com/developers/docs/8.0/com.qnx.doc.security.system/topic/manual/abilities_reference.html — the 8.0 ability names: `mem_phys` is for physical mapping and is "not needed" with `MAP_ANON`; `mem_lock` covers `mlock()`/`mlockall()` only. **8.0 has no `mem_global`**, and 8.0 `shm_ctl` has no `SHMCTL_GLOBAL` — neither may be cited for 8.0.
+
+**Implication:** the mechanism IS implementable on QNX SDP 8.0 in two tiers, and tier 1 — plain shared memory — needs **no** typed memory, **no** physical-memory pool and **no** privileged ability, so it would add no build or security-policy surface. P4 nevertheless remains **NO-GO for code**, because the blocker is not the platform: there is no named, separately tested cross-process consumer with specified failure and ownership semantics, which is the exit criterion P4 names. The earlier rationale, which said typed memory *would* require a pool and a boot- and policy surface, was correct only about typed memory and was corrected here.
 
 ### QEMU TCG timing
 

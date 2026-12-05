@@ -875,7 +875,7 @@ A gap that is written down is a limitation a reader can plan around. The four be
 | Gap | Matrix row | Status |
 |---|---|---|
 | The diagnostic tape and the hash chain do not survive power loss — the ring and the live `slog2` buffer set are RAM, and the chain is computed at dump time over what was in RAM | `H-R07` | Documented limitation (§8.1) |
-| Typed memory, `mlockall()` and cross-process sharing are not used: `mlockall()` is a **no-op on SDP 8.0**, the sharing that exists is same-process C11 atomics, and no acceptance criterion requires a second process | `H-R12` | **NO-GO for code** — documented gap (§8.2) |
+| Typed memory, `mlockall()` and cross-process sharing are not used: `mlockall()` is a **no-op on SDP 8.0**, the sharing that exists is same-process C11 atomics, and no acceptance criterion requires a second process — the mechanism itself **is** implementable on SDP 8.0, so what blocks it is the missing named consumer, not the platform | `H-R12` | **NO-GO for code** — documented gap (§8.2) |
 | Every latency figure is a **QEMU/TCG observation** and **none of them is a WCET**; the real-time setup is contract-governed (`SCHED_FIFO 63` on CPU 0), is **read back**, and a refusal to pin or to set the priority is **fatal to the decision loop** (fail-closed) | `H-R14` | Documented limitation (§8.3) |
 | The agent loop is an **API fallback plus scripted replay** — there is no LangGraph-style closed observe loop, so the agent cannot learn from a veto in flight | `G-10` | **NO-GO for a new framework** — documented gap (§8.4) |
 
