@@ -27000,20 +27000,28 @@ def _verify_the_pinning_rule_is_non_vacuous():
 
     probe_probes = [
         ("the override is not honoured verbatim",
-         dict(clean_probe, override="0-11")),
+         dict(clean_probe, override="0-11"),
+         _PIN_PROBE_CODE_OVERRIDE),
         ("the two lowest CPUs are not dropped",
-         dict(clean_probe, dropped="0-4")),
+         dict(clean_probe, dropped="0-4"),
+         _PIN_PROBE_CODE_DROPPED),
         ("the builder does not prefix the pin",
-         dict(clean_probe, cmd=["qemu-system-aarch64", "-M", "virt"])),
+         dict(clean_probe, cmd=["qemu-system-aarch64", "-M", "virt"]),
+         _PIN_PROBE_CODE_PREFIX),
         ("the pin and the derivation disagree",
          dict(clean_probe, cmd=["taskset", "-c", "0-11", "qemu-system-aarch64",
-                                "-M", "virt"])),
+                                "-M", "virt"]),
+         _PIN_PROBE_CODE_PIN_MISMATCH),
         ("the builder does not refuse without taskset",
-         dict(clean_probe, closed=False)),
+         dict(clean_probe, closed=False),
+         _PIN_PROBE_CODE_OPEN),
         ("the refusal is not loud",
-         dict(clean_probe, closed_error="ValueError")),
+         dict(clean_probe, closed_error="ValueError"),
+         _PIN_PROBE_CODE_QUIET),
     ]
-    for label, probe in probe_probes:
+    for entry in probe_probes:
+        label = entry[0]
+        probe = entry[1]
         if not _pin_probe_problems(probe):
             fail("the pinning gate's own probe does not notice %s. The probe "
                  "is the gate's evidence, and evidence that cannot fail is "
