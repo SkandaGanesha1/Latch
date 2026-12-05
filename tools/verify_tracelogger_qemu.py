@@ -44,6 +44,14 @@ import tempfile
 import time
 from pathlib import Path
 
+# The QEMU command line is PINNED to a derived host CPU set: a TCG
+# measurement whose emulator floats across the host's cores is a
+# measurement whose result depends on the host's scheduler.  The
+# derivation lives in `tools/host_cpus.py` because the capture tool
+# reads the SAME set for ITS QEMU.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from host_cpus import qemu_command  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Host traceprinter binary (SDP 8.0 x86_64 HOST tools).
@@ -223,16 +231,15 @@ def main() -> int:
     transcript_path.parent.mkdir(parents=True, exist_ok=True)
     transcript = open(transcript_path, "wb", buffering=0)
 
-    cmd = [
-        "qemu-system-aarch64",
-        "-M", "virt,virtualization=on,gic-version=2",
-        "-cpu", "cortex-a76",
-        "-smp", "4",
-        "-m", "2048",
-        "-nographic",
-        "-serial", "mon:stdio",
-        "-kernel", str(ifs_path),
-    ]
+    cmd = qemu_command(
+        os.environ.get("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64"),
+        ["-M", "virt,virtualization=on,gic-version=2",
+         "-cpu", "cortex-a76",
+         "-smp", "4",
+         "-m", "2048",
+         "-nographic",
+         "-serial", "mon:stdio",
+         "-kernel", str(ifs_path)])
 
     master_fd, slave_fd = pty.openpty()
     proc = subprocess.Popen(

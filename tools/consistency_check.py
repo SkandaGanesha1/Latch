@@ -26032,6 +26032,23 @@ def verify_the_slog2_transcript_is_archived():
              % _SLOG2_CAPTURE_REL)
     bound = {rel for _label, rel in capture_inputs}
     required = _slog2_required_inputs()
+    # THE DERIVATION MUST NOT BE VACUOUS.  `required` is what the gate
+    # REQUIRES the capture to bind by digest.  If the derivation ever
+    # returned an EMPTY set, then `unbound` would be empty too, and the
+    # digest rule would pass on a capture that binds NOTHING -- a rule
+    # that cannot fail is a rule that proves nothing.  So the derivation
+    # itself is checked: it must name the verifier (the run that produced
+    # the archive) and it must not be empty.
+    if not required:
+        fail("the slog2 gate's own required-input derivation returned NOTHING. "
+             "With an empty required set the digest rule would pass on a "
+             "capture that binds no input at all, so the gate would prove "
+             "nothing.")
+    if _SLOG2_VERIFIER_REL not in required:
+        fail("the slog2 gate's own required-input derivation does not name "
+             "%r. The verifier is the run that produced the archived report, "
+             "so a report that does not bind it by digest is not tied to the "
+             "code it claims to be about." % _SLOG2_VERIFIER_REL)
     unbound = [rel for rel in required if rel not in bound]
     if unbound:
         fail("the slog2 capture's own input list does not bind %s. A capture "

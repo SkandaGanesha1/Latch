@@ -88,6 +88,28 @@ import tempfile
 import time
 from pathlib import Path
 
+# THE CPU SET THIS QEMU IS PINNED TO.
+#
+# The derivation lives in `tools/host_cpus.py`, because the on-target
+# capture (`tools/capture_evidence.py`) reads the SAME set for ITS QEMU.
+# Two derivations would be two opinions nobody cross-checked.
+#
+# WHY IT MATTERS HERE, MEASURED ON 2026-12-05.  This verifier used to
+# boot QEMU UNPINNED, while the on-target capture pinned its own.  Two
+# identical runs then failed with the same signature: the guest policy's
+# heartbeat interval RAMPED from 13 supervisor ticks to 100, the signed
+# 100-tick lease expired, the supervisor demoted itself out of HP, and
+# the capture refused to publish.  The guest's own boot was also twice
+# as slow as the archived November capture's (16.0 s against 8.0 s) and
+# the model took 161 s to its first proposal against 77 s -- i.e. the
+# WHOLE guest was slower, not one step of it.  An UNPINNED QEMU runs one
+# TCG thread per emulated CPU (four) plus its I/O threads, and lets
+# the host's scheduler put them wherever it likes -- including on the
+# cores the browser and the compositor are using.  The signed lease is
+# 100 ticks, and the documented TCG heartbeat jitter (median 13, maximum
+# 66 -- AGENTS.md §4a) already spends two thirds of it.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__))))
+from host_cpus import capture_host_cpus, qemu_command  # noqa: E402
 
 # The fault bits the supervisor sets, from qnx/latch_protocol.h.
 LATCH_FAULT_KEEPOUT = 1 << 5
@@ -148,6 +170,8 @@ def format_report(report: dict[str, object]) -> str:
     add("Contract SHA-256  : %s" % report["contract_sha256"])
     add("Started           : %s" % report["started"])
     add("QEMU              : %s" % report["qemu"])
+    add("Host CPU set      : %s (derived; override with LATCH_CAPTURE_CPUS)"
+        % report.get("host_cpus", "(unrecorded)"))
     add("")
 
     add("-" * 78)
@@ -250,6 +274,7 @@ def main() -> int:
         "contract_sha256": sha256_file(contract_path),
         "started": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
         "qemu": os.environ.get("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64"),
+        "host_cpus": capture_host_cpus(),
         "model_lines": [],
         "policy_markers": [],
         "guest_console_lines": [],
@@ -284,9 +309,14 @@ def main() -> int:
     transcript_file = open(transcript_path, "wb")
 
     qemu = os.environ.get("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64")
-    cmd = [qemu, "-M", "virt,virtualization=on,gic-version=2", "-cpu", "cortex-a76",
-           "-smp", "4", "-m", "2048", "-accel", "tcg,thread=multi", "-nographic",
-           "-serial", "mon:stdio", "-kernel", str(ifs)]
+    cpus = capture_host_cpus()
+    print("[INFER_QEMU] the QEMU process is pinned to host CPUs %s (derived; "
+          "override with LATCH_CAPTURE_CPUS)" % cpus)
+    cmd = qemu_command(qemu, ["-M", "virt,virtualization=on,gic-version=2",
+                              "-cpu", "cortex-a76",
+                              "-smp", "4", "-m", "2048",
+                              "-accel", "tcg,thread=multi", "-nographic",
+                              "-serial", "mon:stdio", "-kernel", str(ifs)])
     master, slave = pty.openpty()
     proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
     os.close(slave)

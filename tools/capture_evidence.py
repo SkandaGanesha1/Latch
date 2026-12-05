@@ -5351,72 +5351,15 @@ def _read_section(path, start, end):
     return data
 
 
-def capture_host_cpus():
-    """The host CPUs the capture's QEMU process is pinned to, as a taskset list.
-
-    WHY THE PIN EXISTS AT ALL.  The capture is a MEASUREMENT: the guest's
-    frames have to reach the supervisor faster than the supervisor's
-    dead-man window, or the watchdog fires, retracts the plant, and the
-    guest's later frames come back as spurious RATE vetoes.  The
-    canonical session's signature (84 / 12 / 7) is only reproducible on a
-    host that can carry the traffic, so the capture pins QEMU to a SET
-    OF CORES IT CAN COUNT ON -- it cannot count on "the scheduler will
-    probably leave me alone" while a browser is running.
-
-    WHY THE SET IS DERIVED AND NOT WRITTEN DOWN.  A literal list is a
-    list of one machine's cores.  `tools/verify_qemu_aarch64.py` -- the
-    SHIPPED verifier -- recommends `taskset -c 3,4,6,7,9,11` for a
-    twelve-core host, i.e. "the cores that are NOT the host's
-    housekeeping", and a judge with a different core count must not be
-    handed a list that names cores this machine does not have.  So the
-    set is derived from the CPUs this process is actually allowed to run
-    on (`sched_getaffinity`), minus the LOWEST TWO.
-
-    THE LOWEST TWO ARE LEFT ALONE ON PURPOSE.  On Linux, CPU 0 carries
-    the interrupt handling and the kernel's own housekeeping, and CPU 1
-    carries most of the rest; a measurement that pins its emulator onto
-    those two cores is asking the kernel's busiest paths to share the
-    measurement's cores with the measurement.
-
-    **THIS WAS A REAL DEFECT, MEASURED ON 2026-12-03.**  The capture
-    pinned QEMU to `-c 0,1` -- TWO cores -- while QEMU runs one TCG
-    thread per emulated CPU (four, for the QNX host's four CPUs) plus
-    its I/O threads.  The result on a twelve-core host with 7.5 GiB
-    available was the STARVED signature: the session came back
-    **84 / 8 / 74** instead of the designed **84 / 12 / 7**, with a
-    proposal backlog of 35 frames (the cover was working) and a worst
-    decision latency of 1 453 696 ns -- INSIDE the signed 2 000 000 ns
-    dead-man window, so the harness's own starvation diagnosis could
-    not attribute it.  The archived canonical session, captured with
-    QEMU UNPINNED, holds 84 / 12 / 7 on the same code.
-
-    `LATCH_CAPTURE_CPUS` overrides the derivation (e.g. `0-11`, or
-    `3,4,6`), so a reader can reproduce a run on a machine whose
-    housekeeping cores matter.
-    """
-    override = os.environ.get("LATCH_CAPTURE_CPUS", "").strip()
-    if override:
-        return override
-    try:
-        allowed = sorted(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        allowed = list(range(os.cpu_count() or 1))
-    if len(allowed) > 3:
-        allowed = allowed[2:]
-    if not allowed:
-        allowed = [0]
-    # taskset's list syntax: a contiguous run becomes "a-b", the rest are
-    # comma-separated.  A single CPU is "n".
-    parts = []
-    start = prev = allowed[0]
-    for cpu in allowed[1:]:
-        if cpu == prev + 1:
-            prev = cpu
-            continue
-        parts.append(str(start) if start == prev else "%d-%d" % (start, prev))
-        start = prev = cpu
-    parts.append(str(start) if start == prev else "%d-%d" % (start, prev))
-    return ",".join(parts)
+# THE CPU SET A CAPTURE'S QEMU IS PINNED TO.
+#
+# The derivation lives in `tools/host_cpus.py`, because there is a
+# SECOND reader: `tools/verify_infer_qemu.py` boots its own QEMU for the
+# experimental inference profile.  Two derivations would be two opinions
+# nobody cross-checked, and the second one would be the one that is wrong
+# when the host's core count changes.
+sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+from host_cpus import capture_host_cpus, qemu_command  # noqa: E402,F401
 
 
 def scenario_on_target(args):
@@ -5453,18 +5396,16 @@ def scenario_on_target(args):
     cpus = capture_host_cpus()
     print("[ON-TARGET] the QEMU process is pinned to host CPUs %s (derived; "
           "override with LATCH_CAPTURE_CPUS)" % cpus)
-    cmd = [
-        "taskset", "-c", cpus,
-        "qemu-system-aarch64",
-        "-M", "virt,virtualization=on,gic-version=2",
-        "-cpu", "cortex-a76",
-        "-smp", "4",
-        "-m", "2048",
-        "-accel", "tcg,thread=multi",
-        "-display", "none",
-        "-serial", "stdio",
-        "-kernel", ifs,
-    ]
+    cmd = qemu_command(
+        os.environ.get("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64"),
+        ["-M", "virt,virtualization=on,gic-version=2",
+         "-cpu", "cortex-a76",
+         "-smp", "4",
+         "-m", "2048",
+         "-accel", "tcg,thread=multi",
+         "-display", "none",
+         "-serial", "stdio",
+         "-kernel", ifs])
 
     raw_capture = os.path.join("/tmp", "latch_capture_raw_%s.txt" % ts)
     print("[ON-TARGET] booting (this takes a few minutes under TCG)...")

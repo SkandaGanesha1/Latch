@@ -59,10 +59,10 @@ docs/evidence/
       linux_baseline_tape.csv
       linux_baseline_tape.csv.sha256
   build/
-      20261204-210925-ifs.txt
-      20261204-210925-ifs.txt.sha256
-      20261204-210925-initrd.txt
-      20261204-210925-initrd.txt.sha256
+      20261205-003122-ifs.txt
+      20261205-003122-ifs.txt.sha256
+      20261205-003122-initrd.txt
+      20261205-003122-initrd.txt.sha256
   bundle/
       EVIDENCE-BUNDLE.sha256
       EVIDENCE-BUNDLE.tsv
@@ -130,10 +130,10 @@ docs/evidence/
       secpol-audit.txt
       secpol-audit.txt.sha256
   host-sim/
-      20261204-210907-consistency.txt
-      20261204-210907-consistency.txt.sha256
-      20261204-210907-host-sim.txt
-      20261204-210907-host-sim.txt.sha256
+      20261205-003103-consistency.txt
+      20261205-003103-consistency.txt.sha256
+      20261205-003103-host-sim.txt
+      20261205-003103-host-sim.txt.sha256
   on-target/
       01-guest-boot-console.txt
       01-guest-boot-console.txt.sha256

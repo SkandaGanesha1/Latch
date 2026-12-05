@@ -2,12 +2,12 @@
 LATCH GOVERNOR -- THE VERIFICATION CHAIN
   wire conformance (guest packer vs host parser) + event-chain replay
 ==============================================================================
-Date: 20261204-210933
+Date: 20261205-003130
 Host: Linux fedora 7.3.6-300.fc45.x86_64
 Compiler: gcc (host)
 
 PROVENANCE -- the exact artefacts this capture ran:
-  Tree HEAD commit                           : 3d4e668e0b46213a7d8f15537364cef035e4bb7e
+  Tree HEAD commit                           : 236e6d18387bae7c8088ebad5e4c2823c85dab74
   tools/gov_replay.py                        SHA-256 : 3b5fb45497e191bd7d5e01c85eed2e074b6dbf9b9b81d1127ad7046c64c49363
   tools/gov_replay_hardening_test.py         SHA-256 : 1fe8fdee2e8a2083494078ec8ab2fc3e0c756e7ff02ce1fdaf3908fa82346ea6
   qnx/latch_wire_conformance_test.c          SHA-256 : eef08f35b1e825931a92c0a945e031b2ab1d0bafdf743740dc5bc77fabe3882e
@@ -74,7 +74,7 @@ Command : python3 tools/gov_replay_hardening_test.py
 
 ...
 ----------------------------------------------------------------------
-Ran 3 tests in 0.235s
+Ran 3 tests in 0.233s
 
 OK
 

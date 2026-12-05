@@ -2429,6 +2429,13 @@ MUTATIONS = [
      [("        \"summary_marker\": marker_v.strip(),",
        "        \"summary_marker\": marker_v.strip() + \" \",")]),
 
+    ("SLOG2-1: the gate's own required-input derivation stops naming the "
+     "VERIFIER, so the digest rule no longer binds the run that produced the "
+     "archive",
+     "tools/consistency_check.py",
+     [("    required = [_SLOG2_VERIFIER_REL]\n",
+       "    required = []\n")]),
+
     ("D-4: a SECOND video storyboard appears (two storyboards are two "
      "scripts, one of them stale, and an operator filming from the wrong "
      "file films a storyboard the code contradicts)",

@@ -62,6 +62,14 @@ import sys
 import time
 from pathlib import Path
 
+# The QEMU command line is PINNED to a derived host CPU set: a TCG
+# measurement whose emulator floats across the host's cores is a
+# measurement whose result depends on the host's scheduler.  The
+# derivation lives in `tools/host_cpus.py` because the capture tool
+# reads the SAME set for ITS QEMU.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from host_cpus import qemu_command  # noqa: E402
+
 
 # The fields the guest's report MUST carry.  A report that is missing one
 # of them is not a report; it is a fragment, and a fragment is not a
@@ -201,9 +209,11 @@ def main() -> int:
             f.write(format_report(report))
 
     qemu = os.environ.get("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64")
-    cmd = [qemu, "-M", "virt,virtualization=on,gic-version=2", "-cpu", "cortex-a76",
-           "-smp", "4", "-m", "2048", "-accel", "tcg,thread=multi", "-nographic",
-           "-serial", "mon:stdio", "-kernel", str(ifs)]
+    cmd = qemu_command(qemu, ["-M", "virt,virtualization=on,gic-version=2",
+                              "-cpu", "cortex-a76",
+                              "-smp", "4", "-m", "2048",
+                              "-accel", "tcg,thread=multi", "-nographic",
+                              "-serial", "mon:stdio", "-kernel", str(ifs)])
     master, slave = pty.openpty()
     proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
     os.close(slave)

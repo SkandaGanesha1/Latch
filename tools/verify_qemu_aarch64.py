@@ -88,9 +88,12 @@ def report_failure(text: str, headline: str) -> int:
     print("WHAT TO DO WITH IT:", file=sys.stderr)
     if diagnosis.startswith("THE HOST STARVED THE SUPERVISOR"):
         print("  This is an ENVIRONMENT condition, not a defect in LATCH.  "
-              "Re-run on a host that is not saturated, and pin the QEMU "
-              "process (e.g. `taskset -c 3,4,6,7,9,11 "
-              "qemu-system-aarch64 ...`).", file=sys.stderr)
+              "Re-run on a host that is not saturated, and PIN the QEMU "
+              "process to a derived host CPU set -- the derivation lives in "
+              "`tools/host_cpus.py` and is used by every capture tool and "
+              "verifier in this tree, so the CPU list is never written down "
+              "for a machine that is not this one.  Set LATCH_CAPTURE_CPUS to "
+              "override it.", file=sys.stderr)
     elif diagnosis.startswith("THE GUEST'S FRAMES DID NOT REACH THE SUPERVISOR"):
         print("  This is NOT a guest defect: the guest sent every frame the "
               "policy designs, and the supervisor retracted the plant on its "
