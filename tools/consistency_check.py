@@ -16714,6 +16714,20 @@ def main():
     # See `verify_the_slog2_transcript_is_archived()`.
     verify_the_slog2_transcript_is_archived()
 
+    # 29. ONE derivation of the host CPU set a TCG measurement is PINNED to.
+    #
+    # The in-guest inference capture failed twice, identically, on
+    # 2026-12-05 because its verifier booted QEMU UNPINNED while the
+    # on-target capture pinned its own: an unpinned TCG emulator lands its
+    # threads on the host's busiest cores, the guest's heartbeat interval
+    # ramped past the signed 100-tick lease, and the run failed.  The fix
+    # is ONE derivation and ONE builder -- and this gate is what keeps
+    # them one.  The obligation set is DERIVED (the verifiers the capture
+    # tool names, plus the capture tool), and the proof is BEHAVIOURAL:
+    # the gate runs the shipped module and asks it four questions.
+    # See `verify_the_host_cpu_set_is_derived_once()`.
+    verify_the_host_cpu_set_is_derived_once()
+
     print("\n[SUCCESS] All architectural consistency checks PASSED with 0 "
           "errors.")
 
@@ -26098,6 +26112,833 @@ def verify_the_slog2_transcript_is_archived():
                "measured in the archived console (the event arrived live; a "
                "later follower got no replay)"
                % (len(labels), _SLOG2_VERIFIER_REL, len(required)))
+
+
+# ---------------------------------------------------------------------------
+# 29. ONE DERIVATION OF THE HOST CPU SET A TCG MEASUREMENT IS PINNED TO.
+# ---------------------------------------------------------------------------
+#
+# WHY THIS GATE EXISTS.  On 2026-12-05 the in-guest inference capture
+# failed twice, IDENTICALLY, with the guest policy's heartbeat interval
+# ramping from 13 supervisor ticks to 100 and the signed 100-tick lease
+# expiring.  The cause was that the inference verifier booted its QEMU
+# UNPINNED while the on-target capture pinned its own: an unpinned TCG
+# emulator lands its threads wherever the host's scheduler likes, and the
+# host's busiest cores are the ones the browser and the compositor are
+# using.  Pinning the verifier's QEMU to the SAME derived set made the
+# capture pass.
+#
+# THE RULE THIS GATE ENCODES.  The host CPU set is ONE derivation, and
+# EVERY reader of it goes through ONE builder.  Two derivations are two
+# opinions nobody cross-checked, and the second one is the one that is
+# wrong when the host's core count changes.
+#
+# THE OBLIGATION SET IS DERIVED, NOT WRITTEN DOWN.  It is the set of
+# verifiers the capture tool NAMES (a verifier the capture tool does not
+# name is not a verifier the capture tool runs), plus the capture tool
+# itself.  A verifier added to the capture tool is therefore covered the
+# moment it is added, with no edit to this gate.
+#
+# THE PROOF IS BEHAVIOURAL, NOT A STRING MATCH.  The gate runs the
+# SHIPPED module and asks it four questions: does the override come back
+# verbatim, are the two lowest CPUs dropped, does the builder prefix the
+# command with the pin, and does it REFUSE to build a command when
+# `taskset` is not on PATH.  A source-level "there is a taskset in there"
+# is a CLAIM; the command the shipped module actually builds is the
+# EVIDENCE.  (The same shape as §4w's fence rule and §4u's toolchain
+# rule: a source-level assertion is a claim, and the generated thing is
+# the evidence.)
+
+#: The ONE module that owns the derivation.
+_PIN_MODULE_REL = "tools/host_cpus.py"
+
+#: This gate.  It is exempt from the tree-wide scan below, because the
+#: scan keeps the very string literals the gate is looking for.
+_PIN_GATE_REL = "tools/consistency_check.py"
+
+#: The name of the builder every reader must go through.
+_PIN_BUILDER = "qemu_command"
+
+#: The environment variable that overrides the derivation.
+_PIN_OVERRIDE_ENV = "LATCH_CAPTURE_CPUS"
+
+#: The marker that says a file READS the shared derivation.
+_PIN_IMPORT_MARKER = "from host_cpus import"
+
+#: A literal host CPU list, as a reader-facing recommendation.
+#:
+#: The CPU LIST is what must never be written down: it is a list of one
+#: machine's cores.  The command's own name and flag are fine -- the
+#: module builds them -- so the pattern requires DIGITS after the flag.
+_PIN_LITERAL_LIST_RE = re.compile(r"taskset\s+-c\s+[\d]+(?:[,-][\d]+)*")
+
+#: The file kinds a reader-facing recommendation can live in.
+#:
+#: A literal host CPU list in a TOOL or a SCRIPT is an INSTRUCTION, and
+#: an instruction that names one machine's cores is wrong on the next
+#: machine.  A hand-written RECORD may STATE the set it measured --
+#: `AGENTS.md` §4x's control matrix does, and has to, because a
+#: measurement's conditions are part of what was measured.  So the scan
+#: covers the files that INSTRUCT and leaves the files that RECORD
+#: alone.
+_PIN_SCAN_SUFFIXES = (".py", ".sh")
+
+
+def _pin_read(path):
+    """The file's text, or None if it cannot be read."""
+    try:
+        with io.open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except (IOError, OSError):
+        return None
+
+
+def _pin_obligation_set():
+    """The tools that must read the ONE derivation.  DERIVED.
+
+    The set is the verifiers the capture tool NAMES, plus the capture
+    tool itself.  It is derived from the capture tool's own source, so a
+    verifier the capture tool gains is covered the moment it is gained.
+    """
+    capture_src = _pin_read(os.path.join(REPO_ROOT, "tools",
+                                         "capture_evidence.py"))
+    if capture_src is None:
+        return []
+    names = set(re.findall(r"verify_[a-z0-9_]+\.py", capture_src))
+    rels = sorted("tools/" + n for n in names)
+    rels.append("tools/capture_evidence.py")
+    return rels
+
+
+def _pin_imported_names(tree):
+    """The names a module imports FROM `host_cpus`, as a set.
+
+    DERIVED with `ast`, because the question is "is the name BOUND in
+    this module", and a source-level grep cannot tell a bound name from
+    a call to an unbound one.  (That distinction is not academic: a
+    reader that CALLS `qemu_command` without IMPORTING it fails at run
+    time, with a NameError, in the middle of a five-minute capture.)
+    """
+    if tree is None:
+        return set()
+    out = set()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.ImportFrom) and
+                node.module == "host_cpus"):
+            for alias in node.names:
+                out.add(alias.name)
+    return out
+
+
+def _pin_builder_calls(tree):
+    """The number of calls to the shared builder in a module."""
+    if tree is None:
+        return 0
+    count = 0
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == _PIN_BUILDER):
+            count += 1
+    return count
+
+
+def _pin_literal_taskset_literals(tree):
+    """The string literals in a module that name the `taskset` command.
+
+    A reader that carries the command's name is building its own pin --
+    a second implementation of the one rule this gate exists to keep
+    single.
+    """
+    if tree is None:
+        return 0
+    count = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and node.value == "taskset":
+            count += 1
+    return count
+
+
+def _pin_tree_wide_pin_sites():
+    """The shipped Python files that implement a pin of their own.
+
+    This is TREE-WIDE on purpose, and it is narrower than "any file that
+    asks the host for its affinity".  A file that reports the host's
+    affinity as a MEASUREMENT'S PROVENANCE -- `tools/benchmark_linux_native.py`
+    prints "CPU affinity : [...]" so a reader knows what machine produced
+    the number -- is doing something else entirely, and it must not be
+    caught by a rule about pins.
+
+    The defect this forbids is a SECOND IMPLEMENTATION of the pin: a
+    file that names the command and builds the command line itself, or a
+    file that DEFINES its own copy of `capture_host_cpus()`.
+
+    THE GATE ITSELF IS EXEMPT, and it has to be: this function is where
+    the gate keeps the very string literals it is looking for, so a scan
+    that did not exempt it would report the gate as the first offender.
+    """
+    sites = []
+    tools_dir = os.path.join(REPO_ROOT, "tools")
+    if not os.path.isdir(tools_dir):
+        return sites
+    for name in sorted(os.listdir(tools_dir)):
+        if not name.endswith(".py"):
+            continue
+        rel = "tools/" + name
+        if rel in (_PIN_MODULE_REL, _PIN_GATE_REL):
+            continue
+        text = _pin_read(os.path.join(tools_dir, name))
+        if text is None:
+            continue
+        try:
+            tree = ast.parse(text, filename=rel)
+        except SyntaxError:
+            tree = None
+        names_the_command, defines_a_copy = _pin_file_implements_its_own_pin(
+            text, tree)
+        if names_the_command or defines_a_copy:
+            sites.append((rel, names_the_command, defines_a_copy))
+    return sites
+
+
+def _pin_defines_copy(tree):
+    """Whether a module DEFINES a function named `capture_host_cpus`."""
+    if tree is None:
+        return False
+    for node in ast.walk(tree):
+        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name == "capture_host_cpus"):
+            return True
+    return False
+
+
+def _pin_file_implements_its_own_pin(text, tree):
+    """Whether a module implements a pin of its OWN.
+
+    PURE: it takes the module's TEXT and PARSE TREE and answers with
+    the two facts the rule needs.  The gate's non-vacuity proof calls
+    it with SYNTHETIC sources, so a mutation that stops the scan from
+    RECOGNISING a second implementation is caught by the proof rather
+    than by the rule.
+
+    That distinction matters, and it is the difference between a rule
+    and a wish.  A scan that quietly stopped recognising the defect it
+    exists to find would report "no second implementation anywhere",
+    the rule would never fire, and every tree would be green.  The
+    synthetic sources below are what make the scan's RECOGNITION
+    itself a checked property rather than an assumption.
+    """
+    names_command = _pin_literal_taskset_literals(tree) > 0
+    defines_copy = _pin_defines_copy(tree)
+    return names_command, defines_copy
+
+
+def _pin_module_facts():
+    """Everything the rule function needs, DERIVED from the tree.
+
+    Returns a dict.  `ok` is False when the tree could not be read at
+    all, and the reason says why -- a gate that silently passes on a
+    tree it could not read is a gate that proves nothing.
+    """
+    facts = {
+        "ok": False,
+        "reason": None,
+        "module_rel": _PIN_MODULE_REL,
+        "module_exists": False,
+        "module_text": "",
+        "obligations": [],
+        "obligation_imports": {},
+        "obligation_calls": {},
+        "obligation_own_taskset": {},
+        "obligation_literal_lists": {},
+        "second_derivations": [],
+        "literal_list_sites": [],
+    }
+
+    module_path = os.path.join(REPO_ROOT, _PIN_MODULE_REL)
+    if not os.path.isfile(module_path):
+        facts["reason"] = ("the shared module %s is missing" % _PIN_MODULE_REL)
+        return facts
+    module_text = _pin_read(module_path)
+    if module_text is None:
+        facts["reason"] = "the shared module %s could not be read" % _PIN_MODULE_REL
+        return facts
+    facts["module_exists"] = True
+    facts["module_text"] = module_text
+
+    # -- the obligation set, and what each member does with the builder ---
+    for rel in _pin_obligation_set():
+        facts["obligations"].append(rel)
+        path = os.path.join(REPO_ROOT, rel)
+        text = _pin_read(path)
+        if text is None:
+            facts["obligation_imports"][rel] = set()
+            facts["obligation_calls"][rel] = 0
+            facts["obligation_own_taskset"][rel] = 0
+            facts["obligation_literal_lists"][rel] = []
+            continue
+        try:
+            tree = ast.parse(text, filename=rel)
+        except SyntaxError:
+            tree = None
+        facts["obligation_imports"][rel] = _pin_imported_names(tree)
+        facts["obligation_calls"][rel] = _pin_builder_calls(tree)
+        facts["obligation_own_taskset"][rel] = _pin_literal_taskset_literals(tree)
+        facts["obligation_literal_lists"][rel] = sorted(
+            set(_PIN_LITERAL_LIST_RE.findall(text)))
+
+    # -- a SECOND implementation of the pin, anywhere in the tree ---------
+    facts["second_derivations"] = _pin_tree_wide_pin_sites()
+
+    # -- a LITERAL CPU list recommended to a reader, anywhere --------------
+    for root, dirs, files in os.walk(REPO_ROOT):
+        dirs[:] = [d for d in dirs
+                   if d not in (".git", "__pycache__", "build", "odd",
+                                ".pytest_cache", ".mypy_cache")]
+        for fn in files:
+            if not fn.endswith(_PIN_SCAN_SUFFIXES):
+                continue
+            rel = os.path.relpath(os.path.join(root, fn),
+                                  REPO_ROOT).replace(os.sep, "/")
+            if rel == _PIN_MODULE_REL:
+                continue
+            text = _pin_read(os.path.join(root, fn))
+            if text is None:
+                continue
+            hits = sorted(set(_PIN_LITERAL_LIST_RE.findall(text)))
+            if hits:
+                facts["literal_list_sites"].append((rel, hits))
+
+    facts["ok"] = True
+    return facts
+
+
+def _pinning_problems(facts):
+    """The problems with the tree's pinning arrangement, as a list.
+
+    PURE: it takes the DERIVED facts and answers with the list of things
+    that are wrong.  Nothing here touches the filesystem, so the gate's
+    own probes can call it with synthetic facts -- which is what makes
+    these rules PROVABLE rather than merely asserted.
+    """
+    problems = []
+
+    if not facts.get("ok"):
+        problems.append(
+            "the pinning gate could not read the tree: %s. A gate that "
+            "cannot read the tree it is gating proves nothing."
+            % facts.get("reason"))
+
+    # --- P1: the ONE module exists and exports both names ---------------
+    if not facts.get("module_exists"):
+        problems.append(
+            "the shared CPU-set module %s is missing. The host CPU set a TCG "
+            "measurement is pinned to has to be derived in ONE place, and "
+            "that place is %s."
+            % (_PIN_MODULE_REL, _PIN_MODULE_REL))
+    else:
+        module_text = facts.get("module_text") or ""
+        if "def capture_host_cpus(" not in module_text:
+            problems.append(
+                "%s does not define `capture_host_cpus()`. The derivation is "
+                "the function that computes the set; without it there is "
+                "nothing to derive." % _PIN_MODULE_REL)
+        if "def %s(" % _PIN_BUILDER not in module_text:
+            problems.append(
+                "%s does not define `%s()`. Every reader is supposed to go "
+                "through ONE builder, and this is the builder."
+                % (_PIN_MODULE_REL, _PIN_BUILDER))
+        if _PIN_OVERRIDE_ENV not in module_text:
+            problems.append(
+                "%s does not mention %s. The derivation has to be "
+                "OVERRIDABLE, or a reader on a machine whose housekeeping "
+                "cores matter cannot move the measurement at all."
+                % (_PIN_MODULE_REL, _PIN_OVERRIDE_ENV))
+
+    # --- P2: the obligation set is not EMPTY -----------------------------
+    obligations = facts.get("obligations") or []
+    if not obligations:
+        problems.append(
+            "the pinning gate's own obligation derivation returned NOTHING. "
+            "With an empty obligation set every rule below would pass on a "
+            "tree in which no reader reads the shared derivation at all, so "
+            "the gate would prove nothing.")
+
+    # --- P3: every obligation READS the shared derivation -----------------
+    for rel in obligations:
+        imported = (facts.get("obligation_imports") or {}).get(rel) or set()
+        if _PIN_BUILDER not in imported:
+            problems.append(
+                "%s does not import `%s` from `host_cpus`. A reader that "
+                "CALLS the builder without importing it fails at run time "
+                "with a NameError -- in the middle of a capture that takes "
+                "minutes." % (rel, _PIN_BUILDER))
+        if "capture_host_cpus" not in imported and \
+                "qemu_command" not in imported:
+            problems.append(
+                "%s does not read the shared CPU-set derivation at all. It "
+                "is one of the tools the capture tool names, so its QEMU is "
+                "one of the measurements whose result depends on where the "
+                "host's scheduler put the emulator's threads." % rel)
+
+    # --- P4: every obligation GOES THROUGH the builder --------------------
+    for rel in obligations:
+        calls = (facts.get("obligation_calls") or {}).get(rel, 0)
+        if calls == 0:
+            problems.append(
+                "%s never calls `%s()`. It is one of the tools the capture "
+                "tool names, so it boots a QEMU; a QEMU that is not pinned "
+                "to the derived set is a measurement whose result depends "
+                "on the host's scheduler." % (rel, _PIN_BUILDER))
+
+    # --- P5: no obligation builds its OWN pin -----------------------------
+    for rel in obligations:
+        own = (facts.get("obligation_own_taskset") or {}).get(rel, 0)
+        if own:
+            problems.append(
+                "%s carries the `taskset` command's name itself, so it "
+                "builds a pin of its own. The pin is ONE derivation with ONE "
+                "builder; a second spelling of it is a second opinion "
+                "nobody cross-checked." % rel)
+
+    # --- P6: no SECOND implementation of the pin --------------------------
+    for entry in facts.get("second_derivations") or []:
+        if isinstance(entry, (list, tuple)):
+            rel = entry[0]
+            names_command = entry[1] if len(entry) > 1 else False
+            defines_copy = entry[2] if len(entry) > 2 else False
+        else:
+            rel = entry
+            names_command = True
+            defines_copy = False
+        if names_command and defines_copy:
+            problems.append(
+                "%s names the `taskset` command AND defines its own copy of "
+                "`capture_host_cpus()`. The pin is ONE derivation with ONE "
+                "builder; a second spelling of it is a second opinion nobody "
+                "cross-checked." % rel)
+        elif names_command:
+            problems.append(
+                "%s names the `taskset` command itself, so it builds a pin of "
+                "its own. The pin is ONE derivation with ONE builder, and "
+                "that builder lives in %s." % (rel, _PIN_MODULE_REL))
+        else:
+            problems.append(
+                "%s defines its own copy of `capture_host_cpus()`. The "
+                "derivation belongs to %s alone: a copy is a second "
+                "opinion nobody cross-checked, and it is the copy that is "
+                "wrong when the host's core count changes."
+                % (rel, _PIN_MODULE_REL))
+
+    # --- P7: no LITERAL CPU list is recommended to a reader ----------------
+    for rel, hits in facts.get("literal_list_sites") or []:
+        problems.append(
+            "%s recommends a literal host CPU list (%s). A literal list is "
+            "a list of ONE machine's cores, and a reader on a different "
+            "machine is handed cores that do not exist. The set is derived "
+            "in %s and overridden with %s."
+            % (rel, ", ".join(hits), _PIN_MODULE_REL, _PIN_OVERRIDE_ENV))
+
+    return problems
+
+
+def _pin_probe_source():
+    """The gate's OWN probe of the shipped module.
+
+    The gate writes this at run time and runs it against
+    `tools/host_cpus.py`.  It is the gate's own statement of the
+    property, in the gate's own terms -- the project's own test is run
+    too, but it is not the proof (the same rule §4x applies to the
+    slog2 probe).
+
+    The probe asks FOUR questions of the SHIPPED module:
+
+      1. does the override come back VERBATIM?
+      2. are the TWO LOWEST CPUs dropped?
+      3. does the builder prefix the command with the pin?
+      4. does the builder REFUSE when `taskset` is not on PATH?
+
+    Question 4 is the one that matters most: a measurement whose QEMU
+    silently ran unpinned would be a measurement whose result depends on
+    where the host's scheduler happened to put the emulator's threads,
+    which is exactly the property the pin exists to remove.  So the
+    absence of `taskset` is an ERROR, not a reason to measure something
+    else.
+    """
+    return '''
+import importlib.util, json, os, shutil, sys
+
+module_path = sys.argv[1]
+spec = importlib.util.spec_from_file_location("latch_host_cpus", module_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+facts = {}
+
+# 1. the override comes back VERBATIM
+os.environ["LATCH_CAPTURE_CPUS"] = "3,4,6"
+facts["override"] = mod.capture_host_cpus()
+del os.environ["LATCH_CAPTURE_CPUS"]
+
+# 2. the TWO LOWEST CPUs are dropped
+_real_affinity = os.sched_getaffinity
+os.sched_getaffinity = lambda pid: {0, 1, 2, 3, 4}
+try:
+    facts["dropped"] = mod.capture_host_cpus()
+finally:
+    os.sched_getaffinity = _real_affinity
+
+# 3. the builder prefixes the command with the pin
+facts["derived"] = mod.capture_host_cpus()
+cmd = mod.qemu_command("qemu-system-aarch64", ["-M", "virt"])
+facts["cmd"] = list(cmd)
+
+# 4. it REFUSES when taskset is not on PATH
+_real_which = shutil.which
+shutil.which = lambda name: None if name == "taskset" else _real_which(name)
+try:
+    mod.qemu_command("qemu-system-aarch64", ["-M", "virt"])
+    facts["closed"] = False
+except Exception as exc:
+    facts["closed"] = True
+    facts["closed_error"] = type(exc).__name__
+finally:
+    shutil.which = _real_which
+
+print(json.dumps(facts))
+'''
+
+
+def _pin_run_probe(module_path):
+    """Run the gate's own probe against the shipped module.
+
+    Returns the probe's facts, or None if the probe could not be run at
+    all (which is a FAILURE, not a skip: a probe that cannot run proves
+    nothing).
+    """
+    import subprocess
+    import tempfile
+
+    src = _pin_probe_source()
+    with tempfile.TemporaryDirectory(prefix="latch-pin-probe-") as tmp:
+        probe = os.path.join(tmp, "probe.py")
+        with io.open(probe, "w", encoding="utf-8") as f:
+            f.write(src)
+        try:
+            proc = subprocess.run([sys.executable, probe, module_path],
+                                  cwd=tmp, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        try:
+            import json
+            return json.loads(proc.stdout.decode("utf-8", "replace"))
+        except ValueError:
+            return None
+
+
+def _pin_probe_problems(probe):
+    """The problems with the probe's ANSWERS, as a list."""
+    problems = []
+    if probe is None:
+        return [
+            "the pinning gate's own probe could not be run against %s. A "
+            "probe that cannot run proves nothing, and a gate that cannot "
+            "run its proof is not a gate." % _PIN_MODULE_REL]
+
+    if probe.get("override") != "3,4,6":
+        problems.append(
+            "the shared module does not return the %s override VERBATIM (it "
+            "returned %r). An override the derivation rewrites is not an "
+            "override, and a reader on a machine whose housekeeping cores "
+            "matter cannot move the measurement."
+            % (_PIN_OVERRIDE_ENV, probe.get("override")))
+
+    if probe.get("dropped") != "2-4":
+        problems.append(
+            "the shared module does not drop the TWO LOWEST host CPUs (with "
+            "an affinity of {0,1,2,3,4} it returned %r, not '2-4'). The two "
+            "lowest cores carry the host's interrupt handling and its "
+            "housekeeping, and a measurement that pins its emulator onto "
+            "them is asking the kernel's busiest paths to share the "
+            "measurement's cores with the measurement."
+            % (probe.get("dropped"),))
+
+    cmd = probe.get("cmd") or []
+    if not isinstance(cmd, list):
+        cmd = []
+    # THE PIN PREFIX IS DECIDED ONCE, AND EVERY INDEX BELOW IS GUARDED.
+    #
+    # A gate that raises IndexError on a MALFORMED answer is a gate that
+    # CRASHES instead of reporting -- and a crash is not a catch (the
+    # battery's own rule), so the proof would be missing exactly where it
+    # is needed most.  So the branch that reads cmd[2] and cmd[3] is
+    # guarded by its own length checks, and the "is it pinned?" question
+    # is a separate, self-contained decision.
+    pinned = (len(cmd) >= 4 and cmd[0] == "taskset" and cmd[1] == "-c")
+    if not pinned:
+        problems.append(
+            "the shared module's builder does not prefix the QEMU command "
+            "with the pin (it returned %r). A QEMU that floats across the "
+            "host's cores is a measurement whose result depends on the "
+            "host's scheduler." % (cmd,))
+    else:
+        if len(cmd) > 2 and cmd[2] != probe.get("derived"):
+            problems.append(
+                "the shared module's builder pins the QEMU to %r while its "
+                "own derivation says %r. The pin and the derivation must be "
+                "the same set, or the report names a set the measurement "
+                "did not use." % (cmd[2], probe.get("derived")))
+        if len(cmd) > 3 and cmd[3] != "qemu-system-aarch64":
+            problems.append(
+                "the shared module's builder does not put the QEMU binary "
+                "after the pin (it returned %r)." % (cmd,))
+
+    if not probe.get("closed"):
+        problems.append(
+            "the shared module's builder builds a command even when "
+            "`taskset` is not on PATH. A measurement whose QEMU silently ran "
+            "UNPINNED would be a measurement whose result depends on where "
+            "the host's scheduler happened to put the emulator's threads, "
+            "so the absence of `taskset` has to be an ERROR rather than a "
+            "reason to measure something else.")
+    elif probe.get("closed_error") not in ("RuntimeError", "OSError"):
+        problems.append(
+            "the shared module's builder refuses without `taskset`, but with "
+            "%r rather than a RuntimeError. The refusal has to be loud: a "
+            "silent refusal is a reader that believes it pinned the "
+            "measurement." % probe.get("closed_error"))
+
+    return problems
+
+
+def _verify_the_pinning_rule_is_non_vacuous():
+    """Prove that every rule of the pinning gate can FAIL.
+
+    A gate that cannot fail is a gate that proves nothing (§3), so each
+    rule gets a synthetic tree that BREAKS it, and the gate checks that
+    the rule notices.  The synthetic facts are built from a CLEAN tree's
+    facts, so each probe breaks exactly ONE thing.
+
+    This is called UNCONDITIONALLY from the gate's body, so a mutation
+    that stops a rule from RUNNING is caught here rather than by the
+    rule.
+    """
+    clean = {
+        "ok": True,
+        "reason": None,
+        "module_rel": _PIN_MODULE_REL,
+        "module_exists": True,
+        "module_text": ("def capture_host_cpus(): pass\n"
+                        "def qemu_command(qemu, args): pass\n"
+                        "LATCH_CAPTURE_CPUS\n"),
+        "obligations": ["tools/verify_a_qemu.py", "tools/capture_evidence.py"],
+        "obligation_imports": {"tools/verify_a_qemu.py": {"qemu_command"},
+                               "tools/capture_evidence.py": {"qemu_command"}},
+        "obligation_calls": {"tools/verify_a_qemu.py": 1,
+                             "tools/capture_evidence.py": 1},
+        "obligation_own_taskset": {"tools/verify_a_qemu.py": 0,
+                                    "tools/capture_evidence.py": 0},
+        "obligation_literal_lists": {"tools/verify_a_qemu.py": [],
+                                     "tools/capture_evidence.py": []},
+        "second_derivations": [],
+        "literal_list_sites": [],
+    }
+
+    def broken(**changes):
+        out = dict(clean)
+        for key, value in changes.items():
+            out[key] = value
+        return out
+
+    probes = [
+        ("the module is missing",
+         broken(module_exists=False, module_text="")),
+        ("the module does not export the builder",
+         broken(module_text="def capture_host_cpus(): pass\nLATCH_CAPTURE_CPUS\n")),
+        ("the module does not export the derivation",
+         broken(module_text="def qemu_command(qemu, args): pass\nLATCH_CAPTURE_CPUS\n")),
+        ("the module does not honour the override",
+         broken(module_text="def capture_host_cpus(): pass\n"
+                            "def qemu_command(qemu, args): pass\n")),
+        ("the obligation set is empty",
+         broken(obligations=[])),
+        ("an obligation does not import the BUILDER",
+         broken(obligation_imports={"tools/verify_a_qemu.py": {"capture_host_cpus"},
+                                    "tools/capture_evidence.py": {"qemu_command"}})),
+        ("an obligation does not read the derivation at all",
+         broken(obligation_imports={"tools/verify_a_qemu.py": set(),
+                                    "tools/capture_evidence.py": {"qemu_command"}})),
+        ("an obligation never calls the builder",
+         broken(obligation_calls={"tools/verify_a_qemu.py": 0,
+                                  "tools/capture_evidence.py": 1})),
+        ("an obligation builds its own pin",
+         broken(obligation_own_taskset={"tools/verify_a_qemu.py": 1,
+                                        "tools/capture_evidence.py": 0})),
+        ("a second implementation of the pin appeared",
+         broken(second_derivations=[("tools/verify_b_qemu.py", True, False)])),
+        ("a copy of the derivation appeared",
+         broken(second_derivations=[("tools/verify_b_qemu.py", False, True)])),
+        ("a literal CPU list is recommended to a reader",
+         broken(literal_list_sites=[("tools/verify_c_qemu.py", ["1,2,3"])])),
+    ]
+
+    for label, facts in probes:
+        if not _pinning_problems(facts):
+            fail("the pinning gate's own non-vacuity proof says the rule "
+                 "that catches %s does NOT fire on a tree that has it. A "
+                 "rule that cannot fire is a rule that proves nothing."
+                 % label)
+
+    # ... and the SCANS have to RECOGNISE the defects they look for.  A
+    # scan that quietly stopped recognising the defect would report "no
+    # second implementation anywhere" and "no literal list anywhere", the
+    # rules above would never fire, and every tree would be green.  So
+    # the scans are exercised against SYNTHETIC sources, here.
+    def _parsed(src):
+        try:
+            return ast.parse(src)
+        except SyntaxError:
+            return None
+
+    # THE SYNTHETIC LITERAL IS ASSEMBLED AT RUN TIME, NOT WRITTEN DOWN.
+    # This gate scans the WHOLE tree for a literal host CPU list, and the
+    # gate is part of the tree -- so a literal written down here would be
+    # found by the gate's own scan and the BASELINE would be red.  (This
+    # is the same rule §4o applies to the battery's home-path prefix:
+    # the harness is not an exception to the rule, and the string exists
+    # only as a VALUE.)
+    _pin_probe_literal = "taskset" + " -c 3,4,6"
+
+    recognition = [
+        ("a module that names the `taskset` command",
+         'cmd = ["' + "taskset" + '", "-c", cpus]\n', True, False),
+        ("a module that defines its own copy of the derivation",
+         'def capture_host_cpus():\n    return "0-3"\n', False, True),
+        ("a module that does neither",
+         'cmd = [qemu, "-M", "virt"]\n', False, False),
+    ]
+    for label, src, want_names, want_copy in recognition:
+        names, copy = _pin_file_implements_its_own_pin(src, _parsed(src))
+        if names != want_names or copy != want_copy:
+            fail("the pinning gate's own scan does not recognise %s (it said "
+                 "names_command=%r, defines_copy=%r; it should have said %r "
+                 "and %r). A scan that cannot recognise the defect it exists "
+                 "to find finds nothing, and a rule that never fires is a "
+                 "rule that proves nothing."
+                 % (label, names, copy, want_names, want_copy))
+
+    if not _PIN_LITERAL_LIST_RE.findall('cmd = "%s"\n' % _pin_probe_literal):
+        fail("the pinning gate's literal-list pattern does not match a "
+             "literal host CPU list, so the rule that forbids one can never "
+             "fire. A pattern that matches nothing forbids nothing.")
+    if _PIN_LITERAL_LIST_RE.findall('cmd = ["' + "taskset" + '", "-c", cpus]\n'):
+        fail("the pinning gate's literal-list pattern matches the SHAPE of "
+             "the command rather than a literal LIST, so it would report a "
+             "list where there is none. A rule that cries wolf is noise.")
+
+    # ... and the CLEAN tree must NOT trip any rule, or the rules are
+    # vacuous in the other direction.
+    spurious = _pinning_problems(clean)
+    if spurious:
+        fail("the pinning gate's own non-vacuity proof says the CLEAN tree "
+             "trips %d rule(s) that it should not: %s. A rule that fires on "
+             "a correct tree is not a rule; it is noise."
+             % (len(spurious), "; ".join(spurious)))
+
+    # ... and the probe's four questions must be able to fail too.
+    clean_probe = {"override": "3,4,6", "dropped": "2-4",
+                   "derived": "2-11",
+                   "cmd": ["taskset", "-c", "2-11", "qemu-system-aarch64",
+                           "-M", "virt"],
+                   "closed": True, "closed_error": "RuntimeError"}
+    if _pin_probe_problems(clean_probe):
+        fail("the pinning gate's own probe says the CLEAN module trips %d "
+             "rule(s) that it should not."
+             % len(_pin_probe_problems(clean_probe)))
+
+    probe_probes = [
+        ("the override is not honoured verbatim",
+         dict(clean_probe, override="0-11")),
+        ("the two lowest CPUs are not dropped",
+         dict(clean_probe, dropped="0-4")),
+        ("the builder does not prefix the pin",
+         dict(clean_probe, cmd=["qemu-system-aarch64", "-M", "virt"])),
+        ("the pin and the derivation disagree",
+         dict(clean_probe, cmd=["taskset", "-c", "0-11", "qemu-system-aarch64",
+                                "-M", "virt"])),
+        ("the builder does not refuse without taskset",
+         dict(clean_probe, closed=False)),
+        ("the refusal is not loud",
+         dict(clean_probe, closed_error="ValueError")),
+    ]
+    for label, probe in probe_probes:
+        if not _pin_probe_problems(probe):
+            fail("the pinning gate's own probe does not notice %s. The probe "
+                 "is the gate's evidence, and evidence that cannot fail is "
+                 "not evidence." % label)
+
+
+def verify_the_host_cpu_set_is_derived_once():
+    """29. ONE derivation of the host CPU set a TCG measurement is pinned to.
+
+    See the block comment above for the whole story.  The short version:
+    the in-guest inference capture failed twice, identically, because its
+    verifier booted QEMU unpinned while the on-target capture pinned its
+    own -- and the host's scheduler put the emulator's threads on the
+    cores the browser was using.  The fix is ONE derivation and ONE
+    builder, and this gate is what keeps them one.
+    """
+    facts = _pin_module_facts()
+    problems = _pinning_problems(facts)
+    if problems:
+        for problem in problems:
+            fail(problem)
+
+    # The non-vacuity proof is UNCONDITIONAL: it must run even when the
+    # tree is clean, because a rule that has stopped RUNNING is exactly
+    # the hole this proof exists to find.
+    _verify_the_pinning_rule_is_non_vacuous()
+
+    # The BEHAVIOURAL half: the gate runs the SHIPPED module and asks it
+    # its four questions.
+    module_path = os.path.join(REPO_ROOT, _PIN_MODULE_REL)
+    probe = _pin_run_probe(module_path)
+    probe_problems = _pin_probe_problems(probe)
+    if probe_problems:
+        for problem in probe_problems:
+            fail(problem)
+
+    # The ARCHIVE binds the pin: the infer capture is the measurement
+    # that failed unpinned, so its archived report has to say which CPU
+    # set it ran on.  A report that does not say cannot be compared with
+    # another one.
+    infer_rel = "governor/infer-qemu.txt"
+    infer_path = os.path.join(REPO_ROOT, "docs", "evidence", infer_rel)
+    if not os.path.isfile(infer_path):
+        fail("the archived in-guest inference report %s is missing, so the "
+             "pin the measurement ran on cannot be read back out of the "
+             "archive." % infer_rel)
+    infer_text = _pin_read(infer_path) or ""
+    match = re.search(r"^Host CPU set\s*:\s*(.*)$", infer_text, re.M)
+    if not match:
+        fail("the archived in-guest inference report does not carry a "
+             "'Host CPU set' line. The pin is part of the measurement's "
+             "conditions, so a report that does not name it cannot be "
+             "compared with another run of the same capture.")
+    recorded = match.group(1).strip()
+    if not recorded or recorded == "(unrecorded)":
+        fail("the archived in-guest inference report records its host CPU "
+             "set as %r. The set has to be RECORDED, because the whole "
+             "point of the pin is that the measurement's result depends on "
+             "it." % recorded)
+
+    pass_check("the host CPU set a TCG measurement is pinned to is derived "
+               "in ONE place (%s) and read by all %d reader(s); the "
+               "archived inference report records the set it ran on (%s)."
+               % (_PIN_MODULE_REL, len(facts.get("obligations") or []),
+                  recorded))
 
 
 if __name__ == "__main__":

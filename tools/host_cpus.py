@@ -15,12 +15,18 @@ browser is running.
 WHY THE SET IS DERIVED AND NOT WRITTEN DOWN
 --------------------------------------------
 A literal list is a list of one machine's cores.  `tools/verify_qemu_aarch64.py`
--- the SHIPPED verifier -- recommends `taskset -c 3,4,6,7,9,11` for a
+-- the SHIPPED verifier -- used to recommend a literal six-core list for a
 twelve-core host, i.e. "the cores that are NOT the host's housekeeping",
 and a judge with a different core count must not be handed a list that
 names cores this machine does not have.  So the set is derived from the
 CPUs this process is actually allowed to run on (`sched_getaffinity`),
-minus the LOWEST TWO.
+minus the LOWEST TWO.  **No shipped TOOL may write a CPU list down**:
+the one place the set is computed is this module, and
+`tools/consistency_check.py` fails the build if a second place computes
+it or if a shipped script recommends a literal list to a reader.  A
+hand-written RECORD may STATE the set it measured -- this repository's
+`AGENTS.md` §4x control matrix does, and has to, because a
+measurement's conditions are part of what was measured.
 
 THE LOWEST TWO ARE LEFT ALONE ON PURPOSE.  On Linux, CPU 0 carries the
 interrupt handling and the kernel's own housekeeping, and CPU 1 carries
@@ -42,12 +48,15 @@ code.
 
 WHY THIS IS A SEPARATE MODULE
 -----------------------------
-TWO readers, ONE derivation:
+ONE derivation, MANY readers.  The readers are the capture tool itself
+and every verifier it names:
 
   * `tools/capture_evidence.py` -- the on-target capture, which pins
     the QEMU it boots for the plain guest's suite;
   * `tools/verify_infer_qemu.py` -- the in-guest inference verifier,
-    which boots a SECOND QEMU for the EXPERIMENTAL inference profile.
+    which boots a SECOND QEMU for the EXPERIMENTAL inference profile;
+  * the feedback, latency, slog2 and tracelogger verifiers, which boot
+    their own QEMU each.
 
 Two derivations would be two opinions nobody cross-checked, and the
 second one would be the one that is wrong when the host's core count

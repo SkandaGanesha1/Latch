@@ -550,6 +550,55 @@ wrong.
     free and it lets an older document keep resolving. That is a
     *resolver* behaviour, not a licence to write the prefix again.
 
+- **A TCG MEASUREMENT'S QEMU HAS TO BE PINNED, AND THE PIN HAS TO BE
+  DERIVED IN ONE PLACE.** Measured on 2026-12-05, while refreshing the
+  in-guest inference capture. The capture failed twice, IDENTICALLY, with
+  the guest policy's heartbeat interval ramping from 13 supervisor ticks to
+  100 — the signed 100-tick lease — and `LATCH_FAULT_HEARTBEAT` during the
+  25 s hold. The cause was not the guest: it was that the inference
+  verifier booted its QEMU **unpinned** while the on-target capture pinned
+  its own. An unpinned TCG emulator lands its threads wherever the host's
+  scheduler likes, and the host's busiest cores are the ones the browser
+  and the compositor are using. The guest's boot was **twice** as slow as
+  the November capture's (16.0 s against 8.0 s) and the model took
+  **~158–161 s** to its first proposal against **77 s** in the archive.
+
+  **THE PIN IS NOT A LITERAL LIST, IT IS A DERIVATION.** A literal list is
+  a list of ONE machine's cores, and a judge with a different core count
+  must not be handed cores that do not exist. `tools/host_cpus.py` derives
+  the set from `sched_getaffinity(0)`, **minus the LOWEST TWO** (CPU 0
+  carries the kernel's interrupt handling and CPU 1 most of the rest), and
+  `LATCH_CAPTURE_CPUS` overrides it for a machine whose housekeeping cores
+  matter. The builder **fails closed** when `taskset` is not on `PATH`: a
+  measurement whose QEMU silently ran unpinned is a measurement whose
+  result depends on where the host's scheduler happened to put the
+  emulator's threads, so the absence of the command is an ERROR rather
+  than a reason to measure something else.
+
+  **TWO READERS OF ONE PROPERTY ARE TWO OPINIONS, AND THE SECOND ONE IS
+  THE ONE NOBODY CROSS-CHECKED.** The capture tool pinned its QEMU and the
+  inference verifier did not; the two disagreed about the same property and
+  nobody noticed, because each was internally consistent. The tree now has
+  ONE derivation, ONE builder, and a gate that keeps it that way.
+
+  **THE PIN DID NOT MAKE THE MODEL FASTER, AND THE RECORD MUST NOT SAY IT
+  DID.** With the pin in place the model still took **~159 s** to its first
+  proposal. The pin removed the host-contention jitter whose tail was
+  crossing the lease — a different thing, and the only one the measurement
+  supports. **THE LIMIT OF THE ATTRIBUTION:** the unpinned failures and the
+  pinned success were not run under an identical ambient host state
+  (`MemAvailable` moved 4.27 GiB → 4.30 GiB → 5.07 GiB, and the zram swap
+  grew 2.3 GB → 5.1 GB), so "the pin is the cause" rests on the MECHANISM
+  and not on a strictly paired A/B. The paired experiment is a
+  same-session unpinned re-run on a quiet host.
+
+  **A RECORD MAY STATE THE SET IT MEASURED.** `AGENTS.md` §4x's control
+  matrix names the CPU sets its three runs used, and it has to: a
+  measurement's conditions are part of what was measured. What may NOT
+  happen is a shipped **TOOL** recommending a literal list to a reader.
+  The gate scans the tools and the scripts for that and leaves the records
+  alone.
+
 ### 4b. Facts about the `secpolgenerate` audit
 
 These were measured on the QEMU AArch64 target on 2026-11-26. They cost

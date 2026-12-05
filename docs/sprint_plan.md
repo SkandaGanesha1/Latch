@@ -61,7 +61,7 @@ are what back the claims that can be backed.
 | 1 | T1 re-capture on-target evidence | G-08, TPM-07 | SDET 08 / Integration 12 / TPM 03 | 3–6 h | Clean `2c36bc7` capture; 7 IFS builds + 7 QEMU verifiers; host gates; new SHA-bound archive, bundle verify PASS; no live `e0216c0` binding. | **PARTIAL — host-blocked.** The 84/8/74 regression was attributed to the supervisor's `slog2` write by an A/B matrix that compared two tool revisions on two different days on a host whose state had moved. A **CONTROL** (`dce5514`, rebuilt fresh, run through this tree's own capture tool, on this host, in one session) failed with the **identical** signature, so the tree is exonerated and the **host** is the cause. The `slog2` write was still moved off the SCHED_FIFO 63 safety core (kept, +4 KB, **not** claimed to have fixed the regression). The three-way `starvation_diagnosis()` and the corrected matrix are in. The **HEAD-SHA-bound capture is still outstanding**: this host cannot sustain the transport rate the 7-frame cover needs, so the capture tool correctly quarantines and refuses to publish. |
 | 2 | T2 slog2 transcript | N-02 | Integration 12 / SDET 08 | 1–3 h | `make verify-slog2-qemu` full log, SHA sidecar, README §3.2/§3.3 pointer; matrix row satisfied. | **DONE.** The transcript used to land in the gitignored build directory, so the archive held **no** slog2 evidence at all. `tools/capture_evidence.py` now writes the pair into the archive — the report (`governor/governor-slog2-verify.txt`: the verifier's own summary, the HEAD commit and the SHA-256 of every input that ran, and a "WHAT THIS DOES NOT PROVE" block) and the raw serial transcript (`governor/governor-slog2-console.txt`) — with detached sidecars, and **fails closed**: a failed run writes nothing into the archive. `make -C qnx evidence-slog2` is the target, the index names both files, and the new consistency gate (rule 28) checks the pair against the **verifier's source**: the archived assertion set must EQUAL the set derived from `tools/verify_slog2_qemu.py`, every input must be bound by digest, the commit must be named, the limits must be stated, and **both** halves of the proof must be measurable in the archived console's own bytes (the event arrived live; a later follower got no replay). The `SLOG2-1` family proves the gate can fail in all of those directions. |
 | 3 | T3 trigger on-target runner | N-07 | SDET 08 / Integration 12 | 0.5–1 h + run time | One green workflow at HEAD, build/verifier logs and artifacts archived. If authenticated dispatch is unavailable, exact dispatch runbook is the deliverable and the row remains blocked. | **BLOCKED — human credentials.** The workflow and its rules are in the tree; the self-hosted runner is not provisioned and dispatch needs the human's token. |
-| 4 | T4 full mutation battery | N-08 | SDET 08 / Fuzzing 07 | ~17 min | `python3 tools/mutation_check.py` (full battery; count via `python3 tools/mutation_check.py --list`), full summary archived; exposed live defect enters `docs/REMEDIATION_REGISTER.md`. | **OPEN — final run at R2.** The focused families added this sprint (`A06`, `D-3`, `PROV-1`, `GAP-1`, `EVD-1`, `SLOG-1`, `STARV-1`, `QUAR-1`, `P9-1`, `SLOG2-1`) are each green on their own; the whole battery runs LAST and ALONE (AGENTS.md §4t). |
+| 4 | T4 full mutation battery | N-08 | SDET 08 / Fuzzing 07 | ~17 min | `python3 tools/mutation_check.py` (full battery; count via `python3 tools/mutation_check.py --list`), full summary archived; exposed live defect enters `docs/REMEDIATION_REGISTER.md`. | **OPEN — final run at R2.** The focused families added this sprint (`A06`, `D-3`, `PROV-1`, `GAP-1`, `EVD-1`, `SLOG-1`, `STARV-1`, `QUAR-1`, `P9-1`, `SLOG2-1`, `PIN-1`) are each green on their own; the whole battery runs LAST and ALONE (AGENTS.md §4t). |
 | 5 | T5 rebuild demo script | H-R20, G-13 | Marketing 10 / PR 16 / Systems 04 | 2–4 h | Every beat maps to a HEAD artifact; fixed Article 12 caption and A2 label; TCG labelled observation. | **DONE.** 12 segments, 179 s, 267 narration words; the derived count is gated. The beat→artefact map is **P9**, below. |
 | 6 | T6 contradicted wording | H-R22, G-12 | PR 16 / Quality 11 / Cyber 05 | 1–2 h | Zero banned hits across shipped Markdown; claim-lint row(s); consistency and judge-command gates PASS. | **DONE.** Three new qualifier-sensitive rows in `tools/claim_lint.tsv` (`CLM-READINESS-CLAIM`, `CLM-SAFETY-STANDARD-CONFORMITY`, `CLM-QNX-ONLY-POSSIBLE`), three `A06` mutations that are all caught, and the shipped-Markdown grep is clean. |
 | 7 | T7 clean distribution zip | TPM-09 / NC-01 | Tools 02 / Integration 12 | 0.5–1 h | `git archive` zip contains no `qnx/build`; blob comparison; fresh `make -C qnx host-sim` PASS. | **PARTIAL — regenerate after the commit.** The existing zip is a faithful HEAD export (367 files, zero `*.o`, extracted build PASS), but it PREDATES this sprint's diff. |
@@ -73,7 +73,7 @@ are what back the claims that can be backed.
 | 13 | P5 RT/TCG wording | H-R14 | SDET PM 09 | 0.5–1 h | Fail-closed pin/priority wording; every latency value labelled QEMU/TCG observation, never WCET. | **DONE.** `docs/LATCH-implementation.md` §8.3; the `CLM-RT-BOUND` row bans any unqualified determinism claim — **no hard-real-time bound is claimed**. |
 | 14 | P6 attack variants | G-08 | Offensive 06 | 1–3 h | Scripted, reproducible flood/ransomware-labelled VM-kill variants and HEAD transcript; no malware claim. | **DONE.** Two new scenarios, both **host-simulation** and both reproducible: **A9** "Guest Destruction & Frame Replay" (the guest's stream is truncated and the attacker replays the frames it captured — exactly one lease expiry, a takeover that moves the plant **not at all**, then `FAULT_SEQ` on every later tick) and **A10** "Guest Destruction & Command Flood" (the flood's takeover keeps the session alive, so exactly one expiry, and the **signed envelope** refuses every one of its 40 commands with `FAULT_KEEPOUT`). The suite is **10/10** over 202 evaluated ticks, 0 keep-out intrusions. The transcript is regenerated into `docs/evidence/governor/governor-host-sim.txt`. **No malware is shipped, simulated or claimed**: the label names the scenario class only. |
 | 15 | P7 agent-loop decision | G-10 | Ecosystem 14 | 0.5 h decision | Record GO/NO-GO. Default smallest increment: existing API-fallback + scripted replay with limitation, not a new framework. | **DONE — NO-GO.** See §6. Documented as a gap in `docs/LATCH-implementation.md` §8.4 and in `tools/documented_gaps.tsv`. |
-| 16 | P8 3–8B refusal | G-11 | Integration 12 | 3–8 h | Build/run a 3–8B GGUF model in the guest, capture refusal using `guest/prompts/injection_keepout.txt`; no oversized model. | **PARTIAL — the 3–8 B half is a documented gap.** The 135 M model is in scope; the archived beat is dated Nov 30 and has not been refreshed. The 3–8 B half needs a model this machine does not have. |
+| 16 | P8 3–8B refusal | G-11 | Integration 12 | 3–8 h | Build/run a 3–8B GGUF model in the guest, capture refusal using `guest/prompts/injection_keepout.txt`; no oversized model. | **PARTIAL — the 3–8 B half is a documented gap.** The 135 M model is in scope, and its archived evidence was **REFRESHED** against the current tree on 2026-12-05: the nominal and the attack runs both PASS with `LATCH_FAULT_HEARTBEAT : NONE`, and the report names the CPU set it ran on. The refresh also found and fixed a **harness** defect — the inference verifier booted its QEMU **unpinned** while the capture tool pinned its own, and the host's contention pushed the guest's heartbeat past the signed lease — so the host CPU set is now **ONE derivation** with **ONE builder** in `tools/host_cpus.py`, every reader goes through it, and a gate keeps it that way. The 3–8 B half needs a model this machine does not have. See §6. |
 | 17 | P9 montage map | G-13 | Marketing 10 | 1–2 h | <3-minute beat map to archived artifacts; remove “zero deadline misses” unless proven. | **DONE.** Two of the twelve beats had **no archived transcript of their own** — the wire-conformance sweep and the event-chain replay were both run by the Makefile and neither was captured. The capture tool now writes the **verification chain** (`docs/evidence/governor/governor-verification-chain.txt`: both transcripts, the HEAD commit and the SHA-256 of every input that ran, with a "WHAT THIS DOES NOT PROVE" block), and `docs/DEMO_VIDEO_SCRIPT.md` carries a **Beat → Archived Artefact Map** whose anchors a new consistency gate (rule 27) checks against the archive's own bytes, with the `P9-1` mutation family proving the gate can fail in all seven directions. |
 | 18 | R2 final verification/report | all open rows | SDET 08 / TPM 03 | 2–4 h | Final gates archived; `docs/sprint_report.md` maps every row to evidence and states all limitations. | **OPEN.** |
 
@@ -238,6 +238,86 @@ Reasons:
 - Official LangGraph material describes stateful tool loops and explicit control-flow/termination boundaries; “plan→tool→observe” is a useful description, not proof that adding LangGraph improves the safety case.
 - A new framework in the final sprint would add dependencies, failure modes, and review surface while the trusted control path remains unchanged.
 - The smallest honest increment is to preserve and document the existing local API path and scripted replay, including the fact that the agent cannot bypass the supervisor. A closed observe loop can be a later increment if it has a concrete acceptance test.
+
+### P8 — G-11 the in-guest inference capture, and the host's core affinity
+
+**Decision: the host CPU set a TCG measurement is pinned to is ONE
+DERIVATION with ONE BUILDER, every reader goes through it, and the gate
+that keeps it one is in the tree. The archived 135 M inference evidence
+was REFRESHED against the current tree and the pin it ran on is named in
+the report. The 3–8 B half remains a DOCUMENTED GAP: this machine does
+not have that model, and no oversized model was built.**
+
+**What went wrong, and it was the HARNESS's defect, not the guest's.** The
+in-guest inference capture failed, fail-closed, with a `LATCH_FAULT_HEARTBEAT`
+during the 25 s hold, and it wrote **nothing** into the archive — the
+capture tool refuses to publish a failed run, so the published archive was
+untouched and no stale measurement was left standing as if it were current.
+
+**The mechanism, measured.** The guest policy heartbeats every 10 ms against
+the signed 100-tick lease. `AGENTS.md` §4a records the TCG heartbeat jitter
+on this platform as a median of **13 ticks**, p90 **23**, p99 **41** and a
+maximum of **66**. On this host the interval **ramped 13 → 100 ticks** and
+the lease expired: the jitter's tail crossed the lease. The guest's boot was
+**twice** as slow as the November capture's (**16.0 s** against **8.0 s**) and
+the model took **~158–161 s** to its first proposal against **77 s** in the
+archive. The host was giving the guest a fraction of a core it had expected.
+
+**The defect was that the tree had TWO readers and only ONE of them pinned.**
+`tools/capture_evidence.py` pinned the QEMU it booted for the plain guest's
+suite. `tools/verify_infer_qemu.py` — the second reader, for the
+EXPERIMENTAL inference profile — launched its own QEMU with **no** pin. An
+unpinned TCG emulator lands its threads wherever the host's scheduler likes,
+and the host's busiest cores are the ones the browser and the compositor are
+using. Two readers of the same property, two opinions, and the second one
+was the one nobody cross-checked.
+
+**The two controls.**
+
+| control | what changed | result |
+|---|---|---|
+| **A** | the identical command on a **quieter** host, still unpinned | **FAILED identically** — `LATCH_FAULT_HEARTBEAT` during the 25 s hold. The failure was **reproducible**, not a transient. |
+| **B** | the same command **plus the derived pin** | **PASSED** — the nominal run and the attack run both reported `LATCH_FAULT_HEARTBEAT : NONE`, and the archive was rewritten with a new IFS digest and a `Host CPU set` line. |
+
+**What the pin did NOT do, and this is the part that must not be
+misread.** The model still took **~159 s** to its first proposal with the
+pin in place. **The pin did not make the model faster.** It removed the
+host-contention jitter whose tail was crossing the lease. Two different
+things, and the report only claims the second.
+
+**The limit of the attribution, stated rather than hidden.** The unpinned
+failures and the pinned success were not run under an identical ambient host
+state (`MemAvailable` moved 4.27 GiB → 4.30 GiB → 5.07 GiB, and the zram
+swap grew 2.3 GB → 5.1 GB), so "the pin is the cause" rests on the
+**mechanism** — the jitter tail no longer crossed the lease — and not on a
+strictly paired A/B. The paired experiment is a same-session unpinned
+re-run, and that is the experiment to run on a quiet host.
+
+**The decision that follows from it.** The host CPU set is derived ONCE, in
+`tools/host_cpus.py`: `sched_getaffinity(0)`, minus the **lowest two** cores
+(the kernel's interrupt handling and housekeeping), overridable with
+`LATCH_CAPTURE_CPUS` for a machine whose housekeeping cores matter. ONE
+builder, `qemu_command()`, builds the pinned command line for every reader,
+and it **fails closed** when `taskset` is not on `PATH` — a measurement whose
+QEMU silently ran unpinned is a measurement whose result depends on where
+the host's scheduler happened to put the emulator's threads, so the absence
+of the command is an error rather than a reason to measure something else.
+
+**And the gate that keeps it one.** The obligation set is **DERIVED**, not
+written down: it is the verifiers the capture tool names, plus the capture
+tool, so a verifier added to the capture tool is covered the moment it is
+added. The proof is **BEHAVIOURAL** — the gate runs the shipped module and
+asks it four questions (does the override come back verbatim, are the two
+lowest CPUs dropped, does the builder prefix the pin, does it refuse without
+`taskset`) — because a source-level "there is a pin in there" is a **claim**
+and the command the shipped module actually builds is the **evidence**. The
+gate's own non-vacuity proof exercises every rule, and the `PIN-1` family
+proves the gate can fail in all of those directions.
+
+**The 3–8 B half is still a gap, and it is recorded as one.** This machine
+does not have that model, no oversized model was built, and
+`docs/LATCH-implementation.md` §8 says so. The 135 M model's refusal of the
+prompt-injection attack is the archived, measured evidence.
 
 ## 7. External research record
 

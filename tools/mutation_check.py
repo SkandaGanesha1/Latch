@@ -2436,6 +2436,188 @@ MUTATIONS = [
      [("    required = [_SLOG2_VERIFIER_REL]\n",
        "    required = []\n")]),
 
+    # ===================== PIN-1: THE HOST CPU SET ========================
+    #
+    # WHY THIS FAMILY EXISTS.  On 2026-12-05 the in-guest inference capture
+    # failed TWICE, identically, because its verifier booted QEMU UNPINNED
+    # while the on-target capture pinned its own.  An unpinned TCG emulator
+    # lands its threads on the host's busiest cores; the guest policy's
+    # heartbeat interval ramped from 13 supervisor ticks to 100, the signed
+    # 100-tick lease expired, and the run failed.  Pinning the verifier's
+    # QEMU to the SAME derived set made it pass.
+    #
+    # THE RULE: the host CPU set a TCG measurement is pinned to is ONE
+    # derivation, and EVERY reader goes through ONE builder.  Two
+    # derivations are two opinions nobody cross-checked, and the second one
+    # is the one that is wrong when the host's core count changes.
+    #
+    # THE FAMILY HAS TWO HALVES, and the second half is the one that is
+    # easy to forget.  The first half attacks the PRODUCER -- the shared
+    # module and the readers -- and the gate's RULES catch them.  The
+    # second half attacks the GATE ITSELF: a rule that has been weakened,
+    # or a scan that has stopped RECOGNISING the defect it exists to find,
+    # would leave a tree with no pinning at all looking green.  Those are
+    # caught by the gate's own NON-VACUITY PROOF, which is called
+    # UNCONDITIONALLY from the gate's body precisely so that a rule that
+    # has stopped RUNNING is caught by the proof rather than by the rule.
+
+    ("PIN-1: a reader defines its OWN COPY of the derivation, so the pin is "
+     "two opinions and nobody cross-checked them",
+     "tools/verify_governor_qemu.py",
+     [("from host_cpus import qemu_command  # noqa: E402",
+       "from host_cpus import qemu_command  # noqa: E402\n"
+       "\n"
+       "\n"
+       "def capture_host_cpus():\n"
+       "    \"\"\"A second opinion about the host's cores.\"\"\"\n"
+       "    return \"0-3\"\n")]),
+
+    ("PIN-1: a reader names the `taskset` command itself, so it builds a pin "
+     "of its own instead of going through the one builder",
+     "tools/verify_fb_qemu.py",
+     [("from host_cpus import qemu_command  # noqa: E402",
+       "from host_cpus import qemu_command  # noqa: E402\n"
+       "\n"
+       "# The pin, spelled out again:\n"
+       "_TASKSET = \"taskset\"\n")]),
+
+    ("PIN-1: the builder pins the QEMU to a LITERAL CPU list instead of the "
+     "derived one, so the report names a set the measurement did not use",
+     "tools/host_cpus.py",
+     [("    return [\"taskset\", \"-c\", capture_host_cpus()] + [qemu] + [str(a) for a in args]",
+       "    return [\"taskset\", \"-c\", \"0-3\"] + [qemu] + [str(a) for a in args]")]),
+
+    ("PIN-1: the builder returns the bare QEMU command, so the emulator "
+     "floats across the host's cores and the measurement depends on the "
+     "host's scheduler",
+     "tools/host_cpus.py",
+     [("    return [\"taskset\", \"-c\", capture_host_cpus()] + [qemu] + [str(a) for a in args]",
+       "    return [qemu] + [str(a) for a in args]")]),
+
+    ("PIN-1: the module IGNORES the override, so a reader on a machine whose "
+     "housekeeping cores matter cannot move the measurement at all",
+     "tools/host_cpus.py",
+     [("    override = os.environ.get(OVERRIDE_ENV, \"\").strip()\n"
+       "    if override:\n"
+       "        return override\n",
+       "    override = os.environ.get(OVERRIDE_ENV, \"\").strip()\n"
+       "    if override:\n"
+       "        override = \"\"\n")]),
+
+    ("PIN-1: the module stops dropping the TWO LOWEST host CPUs, so the "
+     "emulator is pinned onto the cores that carry the kernel's own "
+     "housekeeping",
+     "tools/host_cpus.py",
+     [("    if len(allowed) > 3:\n"
+       "        allowed = allowed[2:]\n",
+       "    if len(allowed) > 3:\n"
+       "        allowed = allowed\n")]),
+
+    ("PIN-1: the module stops REFUSING to build a command when `taskset` is "
+     "missing, so a measurement whose QEMU silently ran unpinned looks like "
+     "a measurement",
+     "tools/host_cpus.py",
+     [("    if shutil.which(\"taskset\") is None:\n",
+       "    if False:\n")]),
+
+    ("PIN-1: the module stops exporting the builder, so every reader's "
+     "import is a lie -- and the tree's EARLIER gate, which imports the "
+     "module to derive the guest policy's designed signature, notices it "
+     "FIRST",
+     "tools/host_cpus.py",
+     [("def qemu_command(qemu, args):\n",
+       "def qemu_command_v2(qemu, args):\n")]),
+
+    ("PIN-1: a reader CALLS the builder without IMPORTING it, which fails at "
+     "run time with a NameError in the middle of a five-minute capture",
+     "tools/capture_evidence.py",
+     [("from host_cpus import capture_host_cpus, qemu_command  # noqa: E402,F401",
+       "from host_cpus import capture_host_cpus  # noqa: E402,F401")]),
+
+    ("PIN-1: a reader stops going THROUGH the builder, so its QEMU is not "
+     "pinned to the derived set",
+     "tools/verify_latency_qemu.py",
+     [("    cmd = qemu_command(qemu, [\"-M\", \"virt,virtualization=on,gic-version=2\",\n",
+       "    cmd = [qemu, \"-M\", \"virt,virtualization=on,gic-version=2\",\n"),
+      ("                              \"-serial\", \"mon:stdio\", \"-kernel\", str(ifs)])\n",
+       "                              \"-serial\", \"mon:stdio\", \"-kernel\", str(ifs)]\n")]),
+
+    # --- the GATE'S OWN RULES, weakened ----------------------------------
+    #
+    # These ten are caught by the gate's own NON-VACUITY PROOF, not by the
+    # rule they attack: they stop a rule from RUNNING, and the proof is
+    # what notices that the rule can no longer fail.
+
+    ("PIN-1: the gate's own obligation derivation is neutered, so an EMPTY "
+     "set of readers passes every rule below it",
+     "tools/consistency_check.py",
+     [("    rels.append(\"tools/capture_evidence.py\")\n"
+       "    return rels\n",
+       "    return []\n")]),
+
+    ("PIN-1: the gate stops requiring every reader to IMPORT the builder, so "
+     "a reader can call it unbound",
+     "tools/consistency_check.py",
+     [("        if _PIN_BUILDER not in imported:\n",
+       "        if False:\n")]),
+
+    ("PIN-1: the gate stops requiring every reader to CALL the builder, so a "
+     "reader can stop pinning its QEMU",
+     "tools/consistency_check.py",
+     [("        calls = (facts.get(\"obligation_calls\") or {}).get(rel, 0)\n"
+       "        if calls == 0:\n",
+       "        calls = (facts.get(\"obligation_calls\") or {}).get(rel, 0)\n"
+       "        if False:\n")]),
+
+    ("PIN-1: the gate stops requiring a reader to build its pin through the "
+     "shared builder",
+     "tools/consistency_check.py",
+     [("        own = (facts.get(\"obligation_own_taskset\") or {}).get(rel, 0)\n"
+       "        if own:\n",
+       "        own = (facts.get(\"obligation_own_taskset\") or {}).get(rel, 0)\n"
+       "        if False:\n")]),
+
+    ("PIN-1: the gate's SCAN stops recognising a module that implements a pin "
+     "of its own, so the scan finds nothing and the rule never fires",
+     "tools/consistency_check.py",
+     [("    names_command = _pin_literal_taskset_literals(tree) > 0\n"
+       "    defines_copy = _pin_defines_copy(tree)\n"
+       "    return names_command, defines_copy\n",
+       "    names_command = False\n"
+       "    defines_copy = False\n"
+       "    return names_command, defines_copy\n")]),
+
+    ("PIN-1: the gate's literal-list PATTERN stops matching a literal host "
+     "CPU list, so the rule that forbids one forbids nothing",
+     "tools/consistency_check.py",
+     [("_PIN_LITERAL_LIST_RE = re.compile(r\"taskset\\s+-c\\s+[\\d]+(?:[,-][\\d]+)*\")",
+       "_PIN_LITERAL_LIST_RE = re.compile(r\"taskset\\s+-c\\s+[x]+(?:[,-][x]+)*\")")]),
+
+    ("PIN-1: the gate's probe stops checking that the builder PREFIXES the "
+     "pin, so an unpinned command looks correct",
+     "tools/consistency_check.py",
+     [("    pinned = (len(cmd) >= 4 and cmd[0] == \"taskset\" and cmd[1] == \"-c\")\n",
+       "    pinned = True\n")]),
+
+    ("PIN-1: the gate's probe stops checking that the builder REFUSES "
+     "without `taskset`, so a measurement that silently ran unpinned looks "
+     "correct",
+     "tools/consistency_check.py",
+     [("    if not probe.get(\"closed\"):\n",
+       "    if False:\n")]),
+
+    ("PIN-1: the gate's probe EXPECTATION for the dropped CPUs drifts, so the "
+     "gate stops noticing that the two lowest cores were pinned",
+     "tools/consistency_check.py",
+     [("    if probe.get(\"dropped\") != \"2-4\":\n",
+       "    if probe.get(\"dropped\") != \"0-4\":\n")]),
+
+    ("PIN-1: the gate's ARCHIVE rule drifts, so the archived report stops "
+     "having to name the CPU set its measurement ran on",
+     "tools/consistency_check.py",
+     [("    match = re.search(r\"^Host CPU set\\s*:\\s*(.*)$\", infer_text, re.M)\n",
+       "    match = re.search(r\"^Host CPU Set\\s*:\\s*(.*)$\", infer_text, re.M)\n")]),
+
     ("D-4: a SECOND video storyboard appears (two storyboards are two "
      "scripts, one of them stale, and an operator filming from the wrong "
      "file films a storyboard the code contradicts)",
