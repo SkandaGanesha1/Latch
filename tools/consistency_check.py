@@ -8617,7 +8617,16 @@ def verify_on_target_capture_is_honest():
     # The DEPLOYMENT image cannot run the verification at all: its operator
     # shell does not hold `latch/propose`.  A capture that boots it and
     # expects a verification is a capture that cannot succeed.
-    if "latch_qemu_legacy_verify.ifs" not in cap:
+    #
+    # THE NEEDLE IS THE QUOTED LITERAL -- the executable reference -- and
+    # NOT the bare name.  The bare name also occurs in this file's own
+    # control-experiment narrative (a PRINTED string, which boots nothing),
+    # so a bare-substring test stayed GREEN after the boot line had been
+    # pointed at the deployment image: prose satisfied a gate about what
+    # the capture RUNS.  (Measured 2026-12-05: the mutation that replaces
+    # the quoted literal reported "the gate did NOT notice" until the
+    # needle was tightened to it.)
+    if '"latch_qemu_legacy_verify.ifs"' not in cap:
         fail("tools/capture_evidence.py does not boot the typed-launcher image "
              "(latch_qemu_legacy_verify.ifs). The DEPLOYMENT image cannot run "
              "the verification: its operator shell does not hold the "
@@ -8698,13 +8707,37 @@ def verify_on_target_capture_is_honest():
     # QUARANTINED run left the archive's QUOTABLE derived numbers describing
     # a session the archive did not contain.  A check that runs after the
     # write has already written.
-    at_check = cap.find("expected = guest_expected_signature()")
-    at_write = cap.find('write(os.path.join(args.out, "derived", "on-target-metrics.txt")')
+    #
+    # SCOPED TO THE ON-TARGET SCENARIO, because an unscoped find read the
+    # FIRST `expected = ...` in the FILE -- which sits in
+    # `starvation_diagnosis()`, defined BEFORE the scenario -- and compared
+    # it with the first write, in the scenario.  Two positions taken from
+    # two different functions cannot express an order inside one of them: a
+    # write inserted above the scenario's own derivation still sat BELOW
+    # the diagnosis's line, so the gate stayed green over the very defect it
+    # exists to catch.  (Measured 2026-12-05: the mutation that inserts the
+    # write before the scenario's derivation reported "the gate did NOT
+    # notice" until the find was scoped.)
+    _at_fn = cap.find("def scenario_on_target")
+    if _at_fn < 0:
+        fail("tools/capture_evidence.py no longer defines "
+             "scenario_on_target(), so the order between the signature "
+             "check and the derived-file write cannot be checked.")
+    _at_end = cap.find("\ndef ", _at_fn)
+    _scope = cap[_at_fn:] if _at_end < 0 else cap[_at_fn:_at_end]
+    at_check = _scope.find("expected = guest_expected_signature()")
+    at_write = _scope.find('write(os.path.join(args.out, "derived", "on-target-metrics.txt")')
     if at_write < 0:
         fail("tools/capture_evidence.py no longer writes "
              "`derived/on-target-metrics.txt` for the on-target session, so "
              "the order between the signature check and the derived-file "
              "write cannot be checked.")
+    elif at_check < 0:
+        fail("tools/capture_evidence.py's on-target scenario no longer "
+             "derives the guest policy's DESIGNED signature "
+             "(`expected = guest_expected_signature()`), so there is no "
+             "check for the derived-file write to follow. An order whose "
+             "check does not exist is not an order that holds.")
     elif at_check > at_write:
         fail("tools/capture_evidence.py writes the DERIVED on-target metrics "
              "BEFORE it checks the new session's signature. A quarantined "
@@ -16563,6 +16596,31 @@ def main():
     # See `verify_the_archived_fuzz_summary_is_what_the_generator_produces()`.
     verify_the_archived_fuzz_summary_is_what_the_generator_produces()
 
+    # 21e. The ARCHIVED MUTATION-BATTERY RECORD is what its GENERATOR
+    # produces.
+    #
+    # The battery is the gate ON the gate, and until now its result lived
+    # only on stdout: nothing in the repository recorded that it had ever
+    # been run, and a reader asking "does it pass?" had to run it -- which
+    # copies the whole tree and re-runs the whole checker once per
+    # mutation. The record is the fuzz record's arrangement applied to the
+    # battery: the log carries the battery's verbatim stdout, the summary
+    # is a PURE FUNCTION of that log, and this gate re-derives and DIFFs
+    # it. It also requires the battery's own verdict markers to be in the
+    # log, because a summary whose PASS is not backed by the battery's
+    # words is the attested-stale-claim defect this arrangement exists to
+    # remove.
+    #
+    # There is deliberately NO currency check comparing the log's battery
+    # source digest against the current tools/mutation_check.py: the
+    # battery's baseline IS this checker, so a gate that demanded the
+    # archived run's mutation set match the current one would make the
+    # record impossible to refresh. The record is dated, it names its
+    # battery source by digest, and it points at the command that derives
+    # the current set.
+    # See `verify_the_archived_mutation_record_is_what_the_generator_produces()`.
+    verify_the_archived_mutation_record_is_what_the_generator_produces()
+
     # 22. The PRIORITY-CLAIM linter is qualifier-sensitive, and it is live.
     #
     # The review's banned-term list includes `first`, and it also says the
@@ -21696,6 +21754,187 @@ def verify_the_archived_fuzz_summary_is_what_the_generator_produces():
                "`check-asan` recipe, the summary states its own input, and "
                "the summary carries NO \"N/N fail-closed\" claim"
                % (log_name, summary_name, len(expected_suites)))
+
+
+def verify_the_archived_mutation_record_is_what_the_generator_produces():
+    """The archived battery summary is a pure function of the archived log."""
+    derived_dir = os.path.join(REPO_ROOT, "docs", "evidence", "derived")
+    generator_path = os.path.join(REPO_ROOT, "tools", "mutation_summary.py")
+
+    if not os.path.isdir(derived_dir):
+        fail("docs/evidence/derived does not exist, so the archived "
+             "mutation-battery record cannot be checked.")
+    if not os.path.isfile(generator_path):
+        fail("tools/mutation_summary.py does not exist, so the archived "
+             "mutation-battery record has no generator and cannot be "
+             "re-derived.")
+
+    # --- 1. EXACTLY ONE LOG AND EXACTLY ONE SUMMARY -----------------------
+    names = sorted(os.listdir(derived_dir))
+    logs = [n for n in names
+            if n.startswith("mutation-campaign-") and n.endswith(".log")]
+    summaries = [n for n in names
+                 if n.startswith("mutation-summary-") and n.endswith(".txt")]
+    if len(logs) != 1:
+        fail("docs/evidence/derived holds %d `mutation-campaign-*.log` "
+             "file(s); the archive must hold EXACTLY ONE battery log, "
+             "because two dated logs leave a reader choosing between them "
+             "and the older one is a superseded result." % len(logs))
+    if len(summaries) != 1:
+        fail("docs/evidence/derived holds %d `mutation-summary-*.txt` "
+             "file(s); the archive must hold EXACTLY ONE summary, because "
+             "two dated summaries leave a reader choosing between them and "
+             "the older one is a superseded result." % len(summaries))
+    log_name = logs[0]
+    summary_name = summaries[0]
+
+    log_path = os.path.join(derived_dir, log_name)
+    summary_path = os.path.join(derived_dir, summary_name)
+    with io.open(log_path, encoding="utf-8", errors="replace") as f:
+        log_text = f.read()
+    with io.open(summary_path, encoding="utf-8", errors="replace") as f:
+        summary_text = f.read()
+
+    sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+    try:
+        import mutation_summary
+    except Exception as exc:                                  # noqa: BLE001
+        fail("tools/mutation_summary.py cannot be imported (%s), so the "
+             "archived mutation-battery record cannot be re-derived." % exc)
+
+    # --- 2. THE DECLARED NAMES AND THE DATES AGREE ------------------------
+    #
+    # The log declares the two file names it is written beside and carries
+    # its date twice (the header the generator parses, and the `Campaign
+    # date` line a reader reads).  A declaration that points at another
+    # file is provenance pointing at nothing, and two dates in one record
+    # mean one of them is stale -- the exact defect this record exists to
+    # remove.
+    try:
+        declared_log = mutation_summary.log_name(log_text)
+        declared_summary = mutation_summary.log_summary_name(log_text)
+    except Exception as exc:                                  # noqa: BLE001
+        fail("%s does not declare the file names it was written beside "
+             "(%s), so the record's provenance cannot be checked."
+             % (log_name, exc))
+    if declared_log != "derived/%s" % log_name:
+        fail("%s declares its own name as `%s`, but it is written as "
+             "`derived/%s`. The log must name the file it is in: a record "
+             "whose provenance points at another file describes a run that "
+             "is not in the archive."
+             % (log_name, declared_log, log_name))
+    if declared_summary != "derived/%s" % summary_name:
+        fail("%s names its summary as `%s`, but the summary beside it is "
+             "`derived/%s`. The log must name the summary it produced."
+             % (log_name, declared_summary, summary_name))
+
+    try:
+        header_date = mutation_summary.log_date(log_text)
+    except Exception as exc:                                  # noqa: BLE001
+        fail("%s has no readable `LATCH MUTATION BATTERY LOG - <date>` "
+             "header (%s), so the record's date cannot be checked."
+             % (log_name, exc))
+    m_cam = re.search(r"^Campaign date\s*:\s*(\S+)\s*$", log_text, re.M)
+    if not m_cam:
+        fail("%s carries no `Campaign date :` line, so the date a reader "
+             "sees cannot be checked against the header." % log_name)
+    if m_cam.group(1) != header_date:
+        fail("%s says `Campaign date : %s` but its own header says %s. A "
+             "record with two dates has a stale sentence in it, and the "
+             "reader cannot tell which date is the run's."
+             % (log_name, m_cam.group(1), header_date))
+    m_log_name_date = re.search(r"^mutation-campaign-(\d{8})\.log$",
+                                log_name)
+    m_sum_date = re.search(r"^mutation-summary-(\d{8})\.txt$", summary_name)
+    if not m_log_name_date or not m_sum_date:
+        fail("the archived battery record's file names must carry a "
+             "YYYYMMDD date (`mutation-campaign-<date>.log` and "
+             "`mutation-summary-<date>.txt`), so the record can be matched "
+             "to the run it describes.")
+    compact = header_date.replace("-", "")
+    if m_log_name_date.group(1) != compact:
+        fail("%s carries the date %s but the log's own header says %s. A "
+             "file named for one date and headed with another is two "
+             "records in one." % (log_name, m_log_name_date.group(1),
+                                  header_date))
+    if m_sum_date.group(1) != compact:
+        fail("%s carries the date %s but the log's own header says %s. A "
+             "summary dated differently from its input is a summary of "
+             "something else."
+             % (summary_name, m_sum_date.group(1), header_date))
+
+    # --- 3. THE SUMMARY IS WHAT THE GENERATOR PRODUCES --------------------
+    #
+    # The GENERATOR is imported and its pure function is called.  This is
+    # the re-derivation, and it is what makes the gate cheap: no battery is
+    # re-run, and a hand-edit to the summary is a byte difference.
+    try:
+        rederived = mutation_summary.summary_from_log(log_text)
+    except Exception as exc:                                  # noqa: BLE001
+        fail("tools/mutation_summary.py's `summary_from_log()` refuses the "
+             "archived log (%s), so the archived summary cannot be what the "
+             "generator produces." % exc)
+    if rederived != summary_text:
+        a = summary_text.splitlines()
+        b = rederived.splitlines()
+        detail = ""
+        for i in range(max(len(a), len(b))):
+            la = a[i] if i < len(a) else "<missing>"
+            lb = b[i] if i < len(b) else "<missing>"
+            if la != lb:
+                detail = ("  line %d\n    archived : %s\n    re-derived: %s"
+                          % (i + 1, la, lb))
+                break
+        fail("%s is NOT what tools/mutation_summary.py produces from %s. "
+             "The summary is a PURE FUNCTION of the log, so a byte "
+             "difference means the summary was hand-edited (or the "
+             "generator changed and the archive was not regenerated).\n%s"
+             % (summary_name, log_name, detail))
+
+    # --- 4. THE LOG CARRIES THE BATTERY'S OWN VERDICT MARKERS -------------
+    #
+    # A summary whose PASS is not backed by the battery's own words is the
+    # attested-stale-claim defect this whole arrangement exists to remove:
+    # `summary_from_log()` already refuses such a log, and this check keeps
+    # the requirement visible in the gate even if the generator's own
+    # refusal is ever loosened.
+    for marker in (mutation_summary.BATTERY_PASS_MARKER,
+                   mutation_summary.TREE_INTACT_MARKER):
+        if marker not in log_text:
+            fail("%s does not carry the battery's own verdict marker `%s`, "
+                 "so the record's PASS is not backed by the battery's "
+                 "words." % (log_name, marker))
+
+    # --- 5. THE SUMMARY STATES ITS OWN INPUT ------------------------------
+    m_input = re.search(r"^Input\s*:\s*(\S+)\s*$", summary_text, re.M)
+    if not m_input:
+        fail("%s does not state its own INPUT, so a reader cannot tell "
+             "which battery log it describes. The rule is that a generated "
+             "artefact that cannot be re-run must carry its own input."
+             % summary_name)
+    if m_input.group(1) != "derived/%s" % log_name:
+        fail("%s names its input as `%s`, but the log beside it is "
+             "`derived/%s`. The summary must name the log it was derived "
+             "from." % (summary_name, m_input.group(1), log_name))
+
+    # NOTE: there is deliberately NO currency check comparing the log's
+    # `Battery source SHA-256` against the current tools/mutation_check.py.
+    # The battery's baseline IS this checker, so a gate that demanded the
+    # archived run's mutation set match the current one would make the
+    # record impossible to refresh.  The record is DATED, it names its
+    # battery source by digest, and it points at the command that derives
+    # the current set -- see tools/mutation_summary.py's docstring.
+
+    pass_check("the archived mutation-battery record is what the generator "
+               "produces: docs/evidence/derived holds exactly ONE battery "
+               "log (%s) and ONE summary (%s), the log declares the file "
+               "names it is written beside, the header date, the "
+               "`Campaign date` line and both file names agree, the "
+               "summary is BYTE-FOR-BYTE what tools/mutation_summary.py's "
+               "`summary_from_log()` re-derives from that log, the log "
+               "carries the battery's own PASS and tree-intact markers, "
+               "and the summary states its own input"
+               % (log_name, summary_name))
 
 
 # ---------------------------------------------------------------------------
@@ -27012,6 +27251,22 @@ def _verify_the_pinning_rule_is_non_vacuous():
          dict(clean_probe, cmd=["taskset", "-c", "0-11", "qemu-system-aarch64",
                                 "-M", "virt"]),
          _PIN_PROBE_CODE_PIN_MISMATCH),
+        # THE QEMU BINARY HAS TO BE AFTER THE PIN, AND THE PROOF DEMANDS
+        # ITS OWN CODE FOR IT.
+        #
+        # The synthetic command below is pinned (it starts with the pin and
+        # carries the DERIVED set), so the "prefix" and the "pin-mismatch"
+        # rules do NOT fire on it -- which is exactly what makes it a
+        # one-rule probe: the ONLY thing wrong with it is that the QEMU
+        # binary is not where the pin says it should be.
+        #
+        # Without this entry the "binary" rule had NO proof at all: the
+        # mutation battery found that neutering it changed nothing the
+        # gate could see, because every other probe fired for a different
+        # reason.  A rule with no proof is a rule that may not exist.
+        ("the QEMU binary is not after the pin",
+         dict(clean_probe, cmd=["taskset", "-c", "2-11", "-M", "virt"]),
+         _PIN_PROBE_CODE_BINARY),
         ("the builder does not refuse without taskset",
          dict(clean_probe, closed=False),
          _PIN_PROBE_CODE_OPEN),

@@ -177,6 +177,16 @@ def _archived_fuzz_summary():
     return _one_archived("fuzz-summary-*.txt", "summary")
 
 
+def _archived_mutation_log():
+    """The archived mutation-battery LOG, found rather than typed in."""
+    return _one_archived("mutation-campaign-*.log", "campaign log")
+
+
+def _archived_mutation_summary():
+    """The archived mutation-battery SUMMARY, found rather than typed in."""
+    return _one_archived("mutation-summary-*.txt", "summary")
+
+
 def _shipped_transport_key():
     """The transport the shipped on-target configuration actually uses.
 
@@ -2002,7 +2012,17 @@ MUTATIONS = [
        "                         (\"envelope_vetoes\", r\"Envelope Vetoes\\s*"
        ":\\s*(\\d+)\")):\n"
        "        _m = re.search(_pattern, status_text)\n"
-       "        got[_key] = int(_m.group(1)) if _m else None")]),
+       "        got[_key] = int(_m.group(1)) if _m else None",
+       # "all", BECAUSE THE GATE IS A SUBSTRING TEST OVER THE WHOLE FILE.
+       # The shared parser is called at TWO sites -- the quarantine's
+       # verdict and the on-target scenario's own comparison -- and the
+       # gate asks whether the call text occurs ANYWHERE in this file, so
+       # replacing one site would leave the other satisfying it.  The
+       # mutation has to model its own label: the capture stops using the
+       # parser AT ALL.  (Measured 2026-12-05: with the default count of 1
+       # the battery reported SKIP -- the anchor occurs 2 times -- and a
+       # SKIP is a hole in the proof, not a pass.)
+       "all")]),
 
     # ---------------------------------------------------------------------
     # QUAR-1: THE QUARANTINE RULE, AND THE PRODUCER'S WITHDRAWAL BANNER
@@ -5286,7 +5306,12 @@ MUTATIONS = [
     # BEFORE it prunes the archived family or writes any derived file, and
     # records the guest binary's digest from the guest initramfs.
     #
-    # Ten rules, one mutation each.
+    # One mutation per rule, and TWO for R5a -- the write moved above the
+    # check, and the check removed altogether -- because a scoped find can
+    # fail in both directions and each direction needs its own proof.  The
+    # family's size is whatever `python3 tools/mutation_check.py --list`
+    # reports; a number written here would rot the moment the next
+    # mutation lands.
 
     ("ON-TARGET-CAPTURE: the capture boots the DEPLOYMENT image instead of "
      "the typed-launcher one, whose operator shell cannot run the "
@@ -5352,10 +5377,37 @@ MUTATIONS = [
      "checked, so a quarantined run leaves the archive's quotable numbers "
      "describing a session the archive does not contain",
      "tools/capture_evidence.py",
-     [("    expected = guest_expected_signature()\n",
+     # THE ANCHOR CARRIES THE PRECEDING LINE ON PURPOSE.  The bare
+     # `expected = guest_expected_signature()` occurs THREE times in this
+     # file (the diagnosis, the quarantine's default-argument path, and the
+     # on-target scenario), so a mutation anchored on it alone cannot be
+     # applied -- and applying it at the wrong site would move the write
+     # into a function that never writes one.  The preceding
+     # `status_text = section("status", "verify")` line occurs exactly
+     # once, immediately before the scenario's own derivation, so the
+     # two-line anchor pins the mutation to the site the gate watches.
+     # (Measured 2026-12-05: the bare anchor reported SKIP -- occurs 3
+     # times -- and a SKIP is a hole in the proof, not a pass.)
+     [('    status_text = section("status", "verify")\n'
+       '    expected = guest_expected_signature()\n',
+       '    status_text = section("status", "verify")\n'
        '    write(os.path.join(args.out, "derived", "on-target-metrics.txt"),\n'
        '          "the session has not been checked yet")\n'
        '    expected = guest_expected_signature()\n')]),
+
+    # AND THE OTHER DIRECTION: THE CHECK REMOVED FROM THE SCENARIO
+    # ALTOGETHER.  R5a's scoped find now FAILS when the derivation is not
+    # in `scenario_on_target` at all -- a find that comes back empty has
+    # established nothing, so it must not read as "the order holds".  This
+    # mutation is what proves that branch can fire: without it the branch
+    # would be unexercised code in a gate that exists to be able to fail.
+    ("ON-TARGET-CAPTURE: the on-target scenario stops deriving the guest "
+     "policy's DESIGNED signature entirely, so nothing in the capture "
+     "compares the session with what the guest was supposed to send",
+     "tools/capture_evidence.py",
+     [('    status_text = section("status", "verify")\n'
+       '    expected = guest_expected_signature()\n',
+       '    status_text = section("status", "verify")\n')]),
 
     ("ON-TARGET-CAPTURE: the capture's PROVENANCE digest is computed over "
      "the QNX image instead of the guest binary, so the archive's claim to "
@@ -6149,6 +6201,61 @@ MUTATIONS = [
        "                        fuzz_counts.group(2), fuzz_counts.group(3),",
        "                     % (fuzz_counts.group(1), fuzz_counts.group(1),\n"
        "                        fuzz_counts.group(2), fuzz_counts.group(3),")]),
+
+
+    # ================ THE ARCHIVED MUTATION-BATTERY RECORD ================
+    #
+    # `tools/mutation_summary.py` archives the battery's own transcript as
+    # `mutation-campaign-<YYYYMMDD>.log` and derives the summary beside it
+    # as a PURE FUNCTION of that log; the consistency gate re-derives and
+    # DIFFs, and separately requires the battery's own verdict markers to
+    # be in the log.  This is the fuzz record's arrangement applied to the
+    # battery -- the gate ON the gate, archived the same way.
+    #
+    # FIVE rules, FIVE mutations.  Note the PATHS are CALLABLES for the
+    # same reason the fuzz record's are: the archive stamps its artefacts
+    # with the capture's date, so a typed-in path would go STALE the
+    # moment the record is refreshed -- and a stale mutation is a hole in
+    # the proof.
+    #
+    #   1. the summary is BYTE-FOR-BYTE what the generator produces;
+    #   2. the log carries the battery's own PASS and tree-intact markers;
+    #   3. the dates agree (the header, the `Campaign date` line, and both
+    #      file names);
+    #   4. the log declares the file names it is written beside;
+    #   5. the log records a PASSING exit status.
+
+    ("MUTATION-RECORD: the archived battery summary is HAND-EDITED, so the "
+     "archive states a battery result the battery log does not carry",
+     _archived_mutation_summary,
+     [("Verdict: PASS — the battery's own verdict line is in the log, and",
+       "Verdict: PASS — this line was hand-edited after generation, and")]),
+
+    ("MUTATION-RECORD: the archived battery log loses the battery's own "
+     "PASS marker, so the record's PASS is not backed by the battery's "
+     "words",
+     _archived_mutation_log,
+     [("[MUTATION BATTERY PASSED]", "[MUTATION BATTERY FINISHED]")]),
+
+    ("MUTATION-RECORD: the archived battery log's `Campaign date` line is "
+     "changed, so it disagrees with the log's own header and with both "
+     "file names -- two dates in one record, and the reader cannot tell "
+     "which is the run's",
+     _archived_mutation_log,
+     [("Campaign date : ", "Campaign date : 2000-01-01 (was ")]),
+
+    ("MUTATION-RECORD: the archived battery log declares a DIFFERENT log "
+     "file name than the one it is written beside, so the record's "
+     "provenance points at a file that is not there",
+     _archived_mutation_log,
+     [("Log file      : derived/",
+       "Log file      : derived/MUTATED-")]),
+
+    ("MUTATION-RECORD: the archived battery log records a FAILING exit "
+     "status, so the record is a record of a run that did not pass",
+     _archived_mutation_log,
+     [("Exit status: 0\n--- mutation-check output begin ---",
+       "Exit status: 1\n--- mutation-check output begin ---")]),
 
     # ===================== PM-01: THE CPU THE CONTRACT NAMES ===============
     #

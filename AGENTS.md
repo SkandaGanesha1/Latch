@@ -246,6 +246,37 @@ Rules for the archive:
   `python3 tools/evidence_bundle.py build`, twice, to a fixed point). CI
   **verifies** the record; it does not rewrite it.
 
+- **The MUTATION BATTERY's result is archived the same way.** The battery
+  is the gate ON the gate, and until now its result lived only on stdout:
+  nothing in the repository recorded that it had ever been run, and a
+  reader asking "does it pass?" had to run it — which copies the whole
+  tree and re-runs the whole checker once per mutation. So its result is
+  archived in TWO files: the **log**
+  (`docs/evidence/derived/mutation-campaign-<YYYYMMDD>.log`) holds the
+  battery's verbatim stdout, and the **summary**
+  (`docs/evidence/derived/mutation-summary-<YYYYMMDD>.txt`) is a **pure
+  function of that log**, re-derivable in milliseconds and DIFFable. The
+  consistency checker enforces it the same way it enforces the fuzz
+  record: it re-derives the summary from the archived log and compares it
+  **byte for byte**, and it requires the battery's own verdict markers to
+  be in the log.
+  **The summary does NOT state the battery's size.** The set of mutations
+  is a fact about the code, so a copied number is a stale sentence rather
+  than a failing build; the summary states what ONE run found and points
+  at `python3 tools/mutation_check.py --list` for the current set, and
+  names the battery's own source **by digest** so a reader can tell which
+  battery produced the record. That is also why there is no currency gate
+  on the record: the battery's baseline IS the consistency checker, so a
+  gate that demanded the archived run's set match the current one would
+  make the record impossible to refresh.
+  **Refreshing it is an ACT, not a check** — it rewrites the committed
+  record and it runs the battery itself, so it is RECORD-exempted in
+  `tools/ci_exemptions.tsv` and is not run by CI. The maintainer runs
+  `make -C qnx mutation-summary-capture`, then rebuilds the archive
+  (`python3 tools/capture_evidence.py index` and
+  `python3 tools/evidence_bundle.py build`, twice, to a fixed point). CI
+  **verifies** the record; it does not rewrite it.
+
 ---
 
 ## 4. QNX 8.0 platform facts (proven on this tree)

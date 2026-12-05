@@ -76,6 +76,10 @@ docs/evidence/
       fuzz-summary-20261202.txt.sha256
       host-sim-signature.txt
       host-sim-signature.txt.sha256
+      mutation-campaign-20261205.log
+      mutation-campaign-20261205.log.sha256
+      mutation-summary-20261205.txt
+      mutation-summary-20261205.txt.sha256
       on-target-metrics.txt
       on-target-metrics.txt.sha256
       on-target-numbers.txt

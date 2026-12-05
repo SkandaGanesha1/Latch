@@ -1,0 +1,46 @@
+MUTATION BATTERY RECORD — 2026-12-05
+========================================
+
+**This file is GENERATED.** Its generator is
+`tools/mutation_summary.py`, and it is a PURE FUNCTION of the
+battery log beside it. Re-derive it and DIFF it, and a
+hand-edit fails the build.
+
+Provenance
+----------
+Input                : derived/mutation-campaign-20261205.log
+Input SHA-256        : 62924891543a3e858403e1469be8778298731f9eacdeb79493fdf4b51ee7433d
+Generator            : tools/mutation_summary.py (summary_from_log)
+Battery source       : tools/mutation_check.py
+Battery source SHA-256: b14af0eb20bb1f241933028b4c027cc6138b92e446dfb61fb768d2a4ac9902b1
+
+=== THE BATTERY'S OWN VERDICT ===
+Command: python3 tools/mutation_check.py
+Verdict: PASS — the battery's own verdict line is in the log, and
+it says that every mutation THE RUN applied WAS caught.
+Tree integrity: the battery states that the real tree was
+byte-identical to how it started, so the run measured the tree it
+was asked to measure and did not write to it.
+
+**THE BATTERY'S SIZE IS NOT WRITTEN DOWN HERE.**
+The set of mutations is a fact about the CODE, so it changes every
+time a gate is added or a mutation is written, and a copied number
+is a stale sentence rather than a failing build. This record
+states what ONE RUN found; the CURRENT set is derived by
+
+    python3 tools/mutation_check.py --list
+
+The battery's own source is named BY DIGEST above, so a reader can
+tell which battery produced this record without the record
+quoting a size.
+
+=== WHAT THIS DOES NOT PROVE ===
+- It does NOT prove the battery is still the same battery. It
+  proves what ONE run found, on the date above.
+- It does NOT prove the mutated trees were SAFE to run. Each
+  mutation is a DEFECT INJECTED INTO A SCRATCH COPY of the tree,
+  and the copy is deleted when the run ends.
+- It does NOT prove anything about the QNX target: the battery
+  runs the consistency checker, which reads the tree.
+- It certifies nothing. It is a measurement on one host, and the
+  verdict above is that host's.

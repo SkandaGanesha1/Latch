@@ -105,7 +105,7 @@ GUESTD_BIN    := $(OUT_DIR)/latch_guestd
 MANIFEST_OBJ  := $(OUT_DIR)/latch_manifest.o
 IPC_OBJ       := $(OUT_DIR)/latch_ipc.o
 
-.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check judge-commands-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check latch-wire-conformance-check latch-cpu-check latch-clock-check latch-slog-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check evidence-bundle verify-evidence-bundle secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check secpol-trace ifs-qemu-trace verify-tracelogger-qemu evidence-trace evidence-slog2
+.PHONY: all rpi4 x86_64 native host-sim check check-governor mutation-check judge-commands-check clean dirs qemu guest-initrd guest-initrd-ship guest-governor-initrd guest-governor-infer-initrd guest-governor-feedback-initrd guest-governor-feedback-verdict-initrd guest-governor-latency-soak-initrd fb-pump fbprobe-secpol ifs-qemu-fbprobe verify-fb-qemu ifs-qemu-fbverdict verify-fbverdict-qemu ifs-qemu-latency verify-latency-qemu guest-disk-image guest-disk-image-attack check-guest-initrd check-governor-initrd check-latency-initrd check-guest-disk check-guest-disk-attack governor-policy-check governor-wire-check latch-ipc-check governor-gate-check governor-homeostat-check latch-feedback-check latch-fb-decode-check latch-fb-reader-check latch-rm-attr-check latch-rm-notify-check latch-feedback-pub-check latch-manifest-check latch-action-check latch-wire-conformance-check latch-cpu-check latch-clock-check latch-slog-check governor-e2e-check homeostat-e2e-check gov-replay-check verify-governor-qemu verify-governor-qemu-prebuilt ifs-qemu-infer ifs-qemu-infer-attack verify-infer-qemu verify-infer-qemu-attack stack-usage evidence evidence-host-sim evidence-on-target evidence-rederive-on-target evidence-build evidence-history evidence-tape evidence-resolution evidence-governor evidence-governor-qemu evidence-governor-vm-kill evidence-governor-feedback evidence-governor-latency evidence-baseline evidence-index evidence-check evidence-bundle verify-evidence-bundle secpol-dump evidence-secpol-audit latch-soak-pace-check latch-hold-check latch-hex-check latch-guestctl-guard-check latch-ingest-start-check latch-guest-child-check latch-console-follow-check latch-rt-health-check latch-infer-angle-check secpol-trace ifs-qemu-trace verify-tracelogger-qemu evidence-trace evidence-slog2 mutation-summary-capture
 
 ifeq ($(GUESTD_OK),1)
 all: $(LATCHD_BIN) $(INGEST_BIN) $(LATCHCTL_BIN) $(LATCHLOG_BIN) $(VERIFY_BIN) $(GUESTD_BIN)
@@ -1738,6 +1738,35 @@ verify-evidence-bundle:
 fuzz-summary-capture:
 	@echo "[FUZZ SUMMARY] capturing the campaign under $(EVIDENCE_OUT)/derived/"
 	@python3 ../tools/fuzz_summary.py capture
+
+# THE ARCHIVED MUTATION-BATTERY RECORD.
+#
+# The battery is the gate ON the gate: it mutates every property the
+# consistency checker checks and requires the checker to fail on every
+# one.  Until now its result lived only on stdout, so nothing in the
+# repository recorded that it had ever been run and a reader asking
+# "does it pass?" had to run it -- which copies the whole tree and
+# re-runs the whole checker once per mutation.
+#
+# The record is archived under $(EVIDENCE_OUT)/derived/ as a LOG (the
+# battery's verbatim stdout) and a SUMMARY (a pure function of that log).
+# `tools/consistency_check.py` re-derives the summary from the archived
+# log and DIFFs it, so a hand-edit fails the gate.
+#
+# THE SUMMARY DOES NOT STATE THE BATTERY'S SIZE.  The size is a fact
+# about the code, so a copied number is a stale sentence rather than a
+# failing build; the summary points at `python3 tools/mutation_check.py
+# --list` instead, and the archived log carries the run's own count as
+# part of the run's transcript.
+#
+# The target REWRITES the record -- the log and the summary live under
+# $(EVIDENCE_OUT) -- so it is a deliberate act, exactly like the captures
+# above it, and it is NOT a check.  The consistency gate VERIFIES the
+# record; it never rewrites it.  The exemption is recorded in
+# `tools/ci_exemptions.tsv`.
+mutation-summary-capture:
+	@echo "[MUTATION SUMMARY] capturing the battery under $(EVIDENCE_OUT)/derived/"
+	@python3 ../tools/mutation_summary.py capture
 
 clean:
 	rm -rf $(BUILD_DIR)
